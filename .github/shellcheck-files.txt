@@ -97,6 +97,7 @@ program	home/.local/lib/dotfiles/tests/dev/vscode-signature-merges.sh
 program	home/.local/lib/dotfiles/tests/gh-ci-status-test
 program	home/.local/lib/dotfiles/tests/git-shell-workflows-test
 program	home/.local/lib/dotfiles/tests/githook-test
+program	home/.local/lib/dotfiles/tests/github-transport-dev-test
 program	home/.local/lib/dotfiles/tests/gstack-register-test
 program	home/.local/lib/dotfiles/tests/hive-memory-config-test
 program	home/.local/lib/dotfiles/tests/lua-dev-test
