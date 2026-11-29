@@ -852,6 +852,17 @@
               ],
               "description": "Show session timeline"
             },
+            "session.find": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TuiKeybind.BindingValue"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Find in session"
+            },
             "session.fork": {
               "anyOf": [
                 {
