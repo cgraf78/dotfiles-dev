@@ -41,15 +41,21 @@ fields=$(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$record" | LC_ALL=C so
 _assert_eq 'record is exactly version 1 with SSH' 'transport=ssh version=1 ' "$fields"
 others=$(cd "$dev_repo/home/$family_rel" && find . -name '*.conf' -type f | LC_ALL=C sort | tr '\n' ' ')
 _assert_eq 'the default is the only dev transport record' "./default.replace/$record_name " "$others"
-# Dot keeps only the last-sorting default.replace file, so this record must
-# sort after the base default and the 50-<overlay> HTTPS default.
-last=$(printf '%s\n' 00-base.conf 50-personal.conf "$record_name" | LC_ALL=C sort | tail -n 1)
-_assert_eq 'record sorts after other overlay defaults' "$record_name" "$last"
 
 if [[ ! -f $hook || ! -f $base_default ]]; then
   echo "  SKIP: base github-transport hook is not installed in $source_home"
   _test_summary
 fi
+
+# Dot keeps only the last-sorting default.replace file, so every default the
+# installed overlays ship must sort before this record.
+last=$( (
+  printf '%s\n' "$record_name"
+  for installed in "$source_home/$family_rel/default.replace"/*.conf; do
+    [[ -e $installed ]] && printf '%s\n' "${installed##*/}"
+  done
+) | LC_ALL=C sort | tail -n 1)
+_assert_eq 'record sorts after every installed default' "$record_name" "$last"
 if ! _test_load_dot_merge_api; then
   _fail 'load the Dot merge API'
   _test_summary

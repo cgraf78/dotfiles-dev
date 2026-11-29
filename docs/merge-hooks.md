@@ -16,7 +16,7 @@ file; its `zz-` name and barrier scheduling keep it from racing that merge.
 as the default for the base `github-transport` hook. Only the `dev` profile
 selects this overlay, so every account that develops keeps pushing over SSH
 even when another overlay makes HTTPS the default with a lower-sorting
-`default.replace/` file such as `50-personal.conf`. Dot keeps only the
+`default.replace/` file such as `50-<overlay>.conf`. Dot keeps only the
 last-sorting file in that group, so keep this name above every other overlay's
 default. User and host records still override it, for example to put one
 development account on HTTPS. `github-transport-dev-test` pins the record and,
