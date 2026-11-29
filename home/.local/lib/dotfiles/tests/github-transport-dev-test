@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# github-transport-dev-test - the dev profile keeps GitHub over SSH even when
+# another overlay makes HTTPS the default.
+#
+# The record is data for the base-owned github-transport hook. Its shape and
+# sort position are checked everywhere. Where the base hook is installed (any
+# real client; not this overlay's standalone CI, whose fixture has no base
+# repository), the suite also runs that hook through Dot's real merge API over
+# a composed family, so the `default.replace/` precedence is exercised as
+# `dot update` applies it.
+
+set -o pipefail
+export NO_COLOR=1
+
+# shellcheck source=helpers.sh
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh"
+
+source_home=${DOT_TEST_SOURCE_HOME:-$HOME}
+# Resolve this checkout from the suite's own path, so a worktree run tests the
+# worktree's record rather than the installed one.
+test_source=${BASH_SOURCE[0]}
+if [[ -L $test_source ]]; then
+  link=$(readlink "$test_source") || exit 1
+  [[ $link == /* ]] || link=$(dirname "$test_source")/$link
+  test_source=$link
+fi
+dev_repo=$(CDPATH='' cd -P -- "$(dirname "$test_source")/../../../../.." && pwd -P)
+
+family_rel=.config/dot/merge-hooks.d/github-transport/policy.d
+record_name=60-dev.conf
+record=$dev_repo/home/$family_rel/default.replace/$record_name
+hook=$source_home/.local/lib/dotfiles/merge-hooks.d/github-transport.sh
+base_default=$source_home/$family_rel/default.replace/00-base.conf
+
+echo "=== record shape ==="
+_assert_file_exists 'dev ships the SSH default' "$record"
+[[ -f $record ]] || _test_summary
+fields=$(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$record" | LC_ALL=C sort | tr '\n' ' ')
+# A default record must not name a user or host; the hook rejects one that
+# does, which would fail every update on a dev host.
+_assert_eq 'record is exactly version 1 with SSH' 'transport=ssh version=1 ' "$fields"
+others=$(cd "$dev_repo/home/$family_rel" && find . -name '*.conf' -type f | LC_ALL=C sort | tr '\n' ' ')
+_assert_eq 'the default is the only dev transport record' "./default.replace/$record_name " "$others"
+
+if [[ ! -f $hook || ! -f $base_default ]]; then
+  echo "  SKIP: base github-transport hook is not installed in $source_home"
+  _test_summary
+fi
+
+# Dot keeps only the last-sorting default.replace file, so every default the
+# installed overlays ship must sort before this record.
+last=$( (
+  printf '%s\n' "$record_name"
+  for installed in "$source_home/$family_rel/default.replace"/*.conf; do
+    [[ -e $installed ]] && printf '%s\n' "${installed##*/}"
+  done
+) | LC_ALL=C sort | tail -n 1)
+_assert_eq 'record sorts after every installed default' "$record_name" "$last"
+if ! _test_load_dot_merge_api; then
+  _fail 'load the Dot merge API'
+  _test_summary
+fi
+
+fixture=$(_tmpdir)
+merge_home=$fixture/home
+policy=$merge_home/$family_rel
+
+# _compose [with-dev] builds the family: the base default, an HTTPS default
+# as another overlay would ship it, and optionally this record.
+_compose() {
+  rm -rf "$merge_home"
+  mkdir -p "$policy/default.replace" "$merge_home/.config/gh"
+  cp "$base_default" "$policy/default.replace/" || exit 1
+  printf 'version=1\ntransport=https\n' >"$policy/default.replace/50-overlay.conf"
+  if [[ ${1:-} == with-dev ]]; then
+    cp "$record" "$policy/default.replace/$record_name" || exit 1
+  fi
+  # HTTPS is installed only for an account that has a token.
+  printf 'fixture-token\n' >"$merge_home/.config/gh/github-pat"
+}
+
+# Print the transport the hook applies for USER on HOST: `https` when it wrote
+# the managed block, `ssh` when it left Git alone, `error` when it failed.
+_transport() (
+  fake_user=$1 fake_host=$2
+  export HOME=$merge_home XDG_CONFIG_HOME=$merge_home/.config
+  export GIT_CONFIG_NOSYSTEM=1
+  unset GIT_CONFIG_GLOBAL GIT_CONFIG_COUNT
+  # The hook and Dot's host helper call these; ShellCheck cannot see that.
+  # shellcheck disable=SC2329
+  id() {
+    if [[ $# -eq 1 && $1 == -un ]]; then
+      printf '%s\n' "$fake_user"
+    else
+      command id "$@"
+    fi
+  }
+  # shellcheck disable=SC2329
+  uname() {
+    if [[ $# -eq 1 && $1 == -n ]]; then
+      printf '%s\n' "$fake_host"
+    else
+      command uname "$@"
+    fi
+  }
+  rm -f "$HOME/.gitconfig"
+  # shellcheck source=/dev/null
+  . "$hook" || exit 1
+  if ! merge >/dev/null 2>&1; then
+    printf 'error\n'
+  elif grep -q '^# dot-managed:github-transport' "$HOME/.gitconfig" 2>/dev/null; then
+    printf 'https\n'
+  else
+    printf 'ssh\n'
+  fi
+)
+
+echo "=== composed with an HTTPS default ==="
+_compose
+_assert_eq 'without dev the HTTPS default applies' https "$(_transport someone somehost)"
+_compose with-dev
+_assert_eq 'dev keeps SSH over the HTTPS default' ssh "$(_transport someone somehost)"
+printf 'version=1\nuser=someone\nhost=somehost\ntransport=https\n' \
+  >"$policy/host-somehost.user-someone.conf"
+_assert_eq 'a user and host record still overrides dev' https \
+  "$(_transport someone somehost)"
+
+_test_summary

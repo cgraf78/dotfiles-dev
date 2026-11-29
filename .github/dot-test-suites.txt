@@ -18,6 +18,7 @@ home/.local/lib/dotfiles/tests/dev-vscode-signature-merges-test
 home/.local/lib/dotfiles/tests/gh-ci-status-test
 home/.local/lib/dotfiles/tests/git-shell-workflows-test
 home/.local/lib/dotfiles/tests/githook-test
+home/.local/lib/dotfiles/tests/github-transport-dev-test
 home/.local/lib/dotfiles/tests/gstack-register-test
 home/.local/lib/dotfiles/tests/hive-memory-config-test
 home/.local/lib/dotfiles/tests/lua-dev-test
