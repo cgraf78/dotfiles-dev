@@ -1042,23 +1042,31 @@ cat >"$_curl_bin/curl" <<'EOF'
 #!/usr/bin/env bash
 out=""
 prev=""
+write_out=""
+# Model a curlrc that enables redirects, which would hide the first hop.
+follow=yes
 for arg in "$@"; do
-  if [[ "$prev" == "-o" ]]; then
-    out=$arg
-    break
-  fi
+  case "$prev" in
+    -o) out=$arg ;;
+    -w) write_out=$arg ;;
+  esac
+  case "$arg" in
+    --no-location) follow=no ;;
+    -L | --location | -[^-]*L*) follow=yes ;;
+  esac
   prev=$arg
 done
 
 case "$*" in
-  *"/releases/latest"*)
+  *"https://github.com/google/google-java-format/releases/latest"*)
+    [[ $follow == no && $write_out == '%{redirect_url}' && $out == /dev/null ]] || exit 2
     if [[ ${DOT_TEST_CURL_FAIL_PHASE:-} == metadata ]]; then
       printf '%s\n' 'curl: (22) simulated metadata failure' >&2
       exit 22
     fi
-    printf '%s\n' '{"tag_name":"v1.27.0","assets":[{"browser_download_url":"https://example.test/google-java-format-all-deps.jar"}]}'
+    printf '%s\n' "${DOT_TEST_JAVA_RELEASE_REDIRECT-https://github.com/google/google-java-format/releases/tag/v1.27.0}"
     ;;
-  *)
+  *"https://github.com/google/google-java-format/releases/download/v1.27.0/google-java-format-1.27.0-all-deps.jar"*)
     [[ -n "$out" ]] || exit 1
     if [[ ${DOT_TEST_CURL_FAIL_PHASE:-} == asset ]]; then
       printf '%s\n' 'partial jar' >"$out"
@@ -1067,6 +1075,7 @@ case "$*" in
     fi
     printf '%s\n' "mock jar" >"$out"
     ;;
+  *) exit 22 ;;
 esac
 EOF
 chmod +x "$_curl_bin/curl"
@@ -1084,6 +1093,18 @@ _assert_not_contains "google-java-format: failed metadata warning omits its URL"
   "https://" "$(cat "$_google_java_format_warnings")"
 _assert_file_missing "google-java-format: failed metadata publishes no JAR" \
   "$_home/google-java-format/google-java-format.jar"
+
+for _java_redirect in '' 'https://example.test/google/google-java-format/releases/tag/v1.27.0' \
+  'https://github.com/google/google-java-format/releases/tag/v1.27.0/extra'; do
+  : >"$_shdeps_curl_calls"
+  if DOT_TEST_JAVA_RELEASE_REDIRECT="$_java_redirect" install 2>/dev/null; then
+    _fail "google-java-format: invalid redirect fails the install"
+  else
+    _pass "google-java-format: invalid redirect fails the install"
+  fi
+  _assert_not_contains "google-java-format: invalid redirect does not download an asset" \
+    "/releases/download/" "$(cat "$_shdeps_curl_calls")"
+done
 
 : >"$_google_java_format_warnings"
 if DOT_TEST_CURL_FAIL_PHASE=asset install 2>/dev/null; then
@@ -1117,12 +1138,14 @@ _assert_file_missing "google-java-format: successful install clears skip marker"
 _assert_contains "google-java-format: wrapper uses pinned Java" \
   "MOCK-JAVA -jar $_home/google-java-format/google-java-format.jar --version" \
   "$("$_bin/google-java-format" --version 2>/dev/null || true)"
-_assert_contains "google-java-format: downloads cross the Shdeps transport boundary" \
-  "https://api.github.com/repos/google/google-java-format/releases/latest" \
+_assert_contains "google-java-format: latest tag is resolved through the public release route" \
+  "https://github.com/google/google-java-format/releases/latest" \
   "$(cat "$_shdeps_curl_calls")"
-_assert_contains "google-java-format: asset crosses the Shdeps transport boundary" \
-  "https://example.test/google-java-format-all-deps.jar" \
+_assert_contains "google-java-format: asset URL uses the validated release version" \
+  "https://github.com/google/google-java-format/releases/download/v1.27.0/google-java-format-1.27.0-all-deps.jar" \
   "$(cat "$_shdeps_curl_calls")"
+_assert_not_contains "google-java-format: fallback never queries REST" \
+  "api.github.com" "$(cat "$_shdeps_curl_calls")"
 
 unset -f shdeps_curl
 
