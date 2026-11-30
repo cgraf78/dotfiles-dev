@@ -139,6 +139,40 @@
       ],
       "default": "post-packages"
     },
+    "bootstrap_git_value": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "integer"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "every value of a key Git allows more than once, such as safe.directory; [] removes the key"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "boolean"
+          },
+          "description": "every value of a key Git allows more than once"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "every value of a key Git allows more than once"
+        }
+      ]
+    },
     "bootstrap_hook": {
       "description": "command or commands to run for a bootstrap phase",
       "oneOf": [
@@ -3858,6 +3892,11 @@
           "description": "Show install progress in the terminal window's own progress indicator, with OSC 9;4 escape sequences.",
           "type": "boolean"
         },
+        "tool_request_limit": {
+          "default": 1000,
+          "description": "How many tool versions a config file, and the config files together, may request.",
+          "type": "integer"
+        },
         "tool_update": {
           "type": "object",
           "unevaluatedProperties": false,
@@ -3948,7 +3987,7 @@
         },
         "use_versions_host_track": {
           "default": true,
-          "description": "Send download statistics to mise-versions after installing a tool.",
+          "description": "[no effect] mise no longer reports installs to mise-versions.",
           "type": "boolean"
         },
         "verbose": {
@@ -4009,7 +4048,7 @@
           "unevaluatedProperties": false,
           "properties": {
             "dotfiles": {
-              "description": "Global config file where `mise dot add` creates new `[dotfiles]` entries.",
+              "description": "Global config file where `mise dot add` and `mise dot track` create new `[dotfiles]` entries.",
               "type": "string"
             },
             "packages": {
@@ -4478,9 +4517,6 @@
             },
             "^forgejo:": {
               "$ref": "#/$defs/tool_forgejo"
-            },
-            "^ubi:": {
-              "$ref": "#/$defs/tool_ubi"
             },
             "^http:": {
               "$ref": "#/$defs/tool_http"
@@ -6310,6 +6346,10 @@
         "npm_args": {
           "type": "string",
           "description": "extra arguments for npm installs (shell-split)"
+        },
+        "node": {
+          "type": "string",
+          "description": "mise-managed Node version this tool's executables always run on (embedded aube only)"
         }
       }
     },
@@ -7002,99 +7042,6 @@
           },
           "artifactbundle_asset": {
             "$ref": "#/$defs/tool_spm_options/properties/artifactbundle_asset"
-          }
-        }
-      }
-    },
-    "tool_ubi": {
-      "description": "a tool installed with the ubi backend",
-      "oneOf": [
-        {
-          "description": "version of the tool to install",
-          "type": "string"
-        },
-        {
-          "allOf": [
-            {
-              "$ref": "#/$defs/tool"
-            },
-            {
-              "$ref": "#/$defs/tool_ubi_options"
-            },
-            {
-              "properties": {
-                "platforms": {
-                  "description": "per-platform option overrides",
-                  "$ref": "#/$defs/tool_ubi_platforms"
-                },
-                "platform": {
-                  "description": "per-platform option overrides (alias of platforms)",
-                  "$ref": "#/$defs/tool_ubi_platforms"
-                }
-              }
-            }
-          ],
-          "type": "object"
-        }
-      ]
-    },
-    "tool_ubi_options": {
-      "type": "object",
-      "properties": {
-        "exe": {
-          "type": "string",
-          "description": "name of the executable inside the archive to extract"
-        },
-        "rename_exe": {
-          "type": "string",
-          "description": "name to give the extracted executable"
-        },
-        "matching": {
-          "type": "string",
-          "description": "substring to match release filenames when several match the os and arch"
-        },
-        "matching_regex": {
-          "type": "string",
-          "description": "regex release filenames must match before os and arch matching"
-        },
-        "provider": {
-          "type": "string",
-          "description": "forge used to fetch releases and assets",
-          "enum": [
-            "github",
-            "gitlab"
-          ]
-        },
-        "api_url": {
-          "type": "string",
-          "description": "provider api base url, for self-hosted instances"
-        },
-        "tag_regex": {
-          "type": "string",
-          "description": "regex release tags must match to be listed as versions"
-        },
-        "extract_all": {
-          "description": "extract every file in the archive instead of only the binary",
-          "$ref": "#/$defs/tool_bool"
-        },
-        "bin_path": {
-          "type": "string",
-          "description": "directory in the install containing binaries, used with extract_all"
-        }
-      }
-    },
-    "tool_ubi_platforms": {
-      "description": "per-platform option overrides keyed by <os>-<arch>, such as linux-x64 or macos-arm64",
-      "type": "object",
-      "propertyNames": {
-        "pattern": "^[A-Za-z]+-[A-Za-z0-9_]+$"
-      },
-      "additionalProperties": {
-        "description": "options for this platform, overriding the same options set for the whole tool",
-        "type": "object",
-        "properties": {
-          "bin_path": {
-            "$ref": "#/$defs/tool_ubi_options/properties/bin_path"
           }
         }
       }
@@ -9736,6 +9683,11 @@
                 "type": "string"
               }
             },
+            "vars": {
+              "type": "object",
+              "description": "default values for `{{ bootstrap.host.vars }}` on the hosts declared in this file; a host's\nown `vars` replace them key by key",
+              "additionalProperties": true
+            },
             "hosts": {
               "type": "object",
               "description": "remote bootstrap inventory keyed by target name",
@@ -9803,6 +9755,11 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "vars": {
+                    "type": "object",
+                    "description": "values the host's bootstrap templates read as `{{ bootstrap.host.vars.<name> }}`; they are\nsent to the host, so do not put secrets here",
+                    "additionalProperties": true
                   },
                   "install_mise": {
                     "description": "install the provisioned mise on this host instead of only staging it",
@@ -10179,6 +10136,12 @@
                     "minLength": 1,
                     "pattern": ".*\\S.*"
                   },
+                  "cask": {
+                    "type": "string",
+                    "description": "macos-app only: official Homebrew cask whose current version, download, checksum and app to install, e.g. figma; the cask must install only app bundles. Cannot be combined with url, sha256, artifact, or a version pin",
+                    "minLength": 1,
+                    "pattern": "^[a-z0-9_+@-][a-z0-9._+@-]*$"
+                  },
                   "channel": {
                     "type": "string",
                     "description": "snap only: channel to install from and track, e.g. latest/stable or 22/edge",
@@ -10211,6 +10174,34 @@
                     "artifact",
                     "version"
                   ]
+                },
+                "dependentSchemas": {
+                  "cask": {
+                    "properties": {
+                      "version": {
+                        "const": "latest"
+                      }
+                    },
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "url"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "sha256"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "artifact"
+                          ]
+                        }
+                      ]
+                    }
+                  }
                 }
               }
             ]
@@ -10477,7 +10468,181 @@
                       },
                       "kickstart": {
                         "type": "boolean",
-                        "description": "run `launchctl kickstart` after loading the agent",
+                        "description": "run `launchctl kickstart` after loading the job",
+                        "default": false
+                      }
+                    },
+                    "required": [
+                      "program"
+                    ],
+                    "not": {
+                      "required": [
+                        "keep_alive",
+                        "keep_alive_on_failure"
+                      ],
+                      "properties": {
+                        "keep_alive": {
+                          "const": true
+                        },
+                        "keep_alive_on_failure": {
+                          "const": true
+                        }
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z0-9._-]+$"
+                  }
+                },
+                "daemons": {
+                  "type": "object",
+                  "description": "macOS system LaunchDaemons to write and load with `mise bootstrap macos launchd-daemons apply`",
+                  "additionalProperties": {
+                    "type": "object",
+                    "description": "macOS LaunchDaemon written to /Library/LaunchDaemons/dev.mise.<name>.plist (root:wheel, 0644) and loaded into the system domain; it runs at boot without a login",
+                    "properties": {
+                      "user": {
+                        "type": "string",
+                        "description": "write UserName, the account the daemon runs as; root when unset",
+                        "minLength": 1
+                      },
+                      "group": {
+                        "type": "string",
+                        "description": "write GroupName, the group the daemon runs as; the user's primary group when unset",
+                        "minLength": 1
+                      },
+                      "requires_paths": {
+                        "type": "array",
+                        "description": "absolute paths that must all exist before mise installs and loads the daemon; until then it is reported as waiting and left alone, so a daemon whose program is not installed yet does not crash-loop",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "pattern": "^(?:/|\\{[{%])"
+                        }
+                      },
+                      "program": {
+                        "type": "string",
+                        "description": "program path for ProgramArguments[0]",
+                        "minLength": 1,
+                        "pattern": ".*\\S.*"
+                      },
+                      "args": {
+                        "type": "array",
+                        "description": "additional ProgramArguments entries",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "run_at_load": {
+                        "type": "boolean",
+                        "description": "write RunAtLoad",
+                        "default": false
+                      },
+                      "keep_alive": {
+                        "type": "boolean",
+                        "description": "write KeepAlive",
+                        "default": false
+                      },
+                      "keep_alive_on_failure": {
+                        "type": "boolean",
+                        "description": "write KeepAlive = { SuccessfulExit = false }, so launchd relaunches the job only after a failure; cannot be combined with keep_alive",
+                        "default": false
+                      },
+                      "start_interval": {
+                        "type": "integer",
+                        "description": "write StartInterval in seconds",
+                        "minimum": 0
+                      },
+                      "throttle_interval": {
+                        "type": "integer",
+                        "description": "write ThrottleInterval in seconds",
+                        "minimum": 0
+                      },
+                      "nice": {
+                        "type": "integer",
+                        "description": "write Nice, the niceness of the process, from -20 to 20",
+                        "minimum": -20,
+                        "maximum": 20
+                      },
+                      "process_type": {
+                        "type": "string",
+                        "description": "write ProcessType, the scheduling band launchd runs the job in",
+                        "enum": [
+                          "Background",
+                          "Standard",
+                          "Adaptive",
+                          "Interactive"
+                        ]
+                      },
+                      "start_calendar_interval": {
+                        "description": "write one or more StartCalendarInterval schedules",
+                        "oneOf": [
+                          {
+                            "$ref": "#/$defs/launchd_calendar_interval"
+                          },
+                          {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": {
+                              "$ref": "#/$defs/launchd_calendar_interval"
+                            }
+                          }
+                        ]
+                      },
+                      "queue_directories": {
+                        "type": "array",
+                        "description": "write QueueDirectories (absolute paths; `~` and `~/` are expanded)",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "pattern": "^(?:/|~$|~/|\\{[{%])"
+                        }
+                      },
+                      "launch_events": {
+                        "type": "object",
+                        "description": "write LaunchEvents, keyed by event stream, then event name, with launchd's case-sensitive property names",
+                        "additionalProperties": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "$ref": "#/$defs/macos_defaults_value"
+                            }
+                          }
+                        }
+                      },
+                      "environment": {
+                        "type": "object",
+                        "description": "environment variables for EnvironmentVariables",
+                        "additionalProperties": {
+                          "type": "string",
+                          "description": "value of the environment variable"
+                        }
+                      },
+                      "working_directory": {
+                        "type": "string",
+                        "description": "write WorkingDirectory"
+                      },
+                      "stdout_path": {
+                        "type": "string",
+                        "description": "write StandardOutPath"
+                      },
+                      "stderr_path": {
+                        "type": "string",
+                        "description": "write StandardErrorPath"
+                      },
+                      "soft_resource_limits": {
+                        "description": "write SoftResourceLimits, the resource limits the program starts with and may raise up to the hard limits",
+                        "$ref": "#/$defs/launchd_resource_limits"
+                      },
+                      "hard_resource_limits": {
+                        "description": "write HardResourceLimits, the ceilings the program cannot raise its soft limits above",
+                        "$ref": "#/$defs/launchd_resource_limits"
+                      },
+                      "kickstart": {
+                        "type": "boolean",
+                        "description": "run `launchctl kickstart` after loading the job",
                         "default": false
                       }
                     },
@@ -11485,7 +11650,7 @@
         },
         "settings": {
           "type": "object",
-          "description": "[experimental] settings that bootstrap settings plugins apply, keyed by plugin name; which keys a plugin accepts is up to the plugin",
+          "description": "settings that mise bootstrap applies: the built-in git and macos, and each bootstrap settings plugin's, keyed by plugin name; which keys a plugin accepts is up to the plugin",
           "propertyNames": {
             "pattern": "^[A-Za-z0-9_.-]+$"
           },
@@ -11594,11 +11759,51 @@
                 }
               },
               "additionalProperties": false
+            },
+            "git": {
+              "type": "object",
+              "description": "global Git configuration that `git config --global` writes, by section, such as user.email or url.\"git@github.com:\".insteadOf; `git` is built in, not a plugin",
+              "propertyNames": {
+                "pattern": "^[A-Za-z0-9-]+$"
+              },
+              "additionalProperties": {
+                "type": "object",
+                "description": "a Git section, such as user",
+                "patternProperties": {
+                  "^[A-Za-z][A-Za-z0-9-]*$": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/bootstrap_git_value"
+                      },
+                      {
+                        "type": "object",
+                        "description": "a Git subsection, such as url.\"git@github.com:\"",
+                        "propertyNames": {
+                          "pattern": "^[A-Za-z][A-Za-z0-9-]*$"
+                        },
+                        "additionalProperties": {
+                          "$ref": "#/$defs/bootstrap_git_value"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "description": "a Git subsection, such as url.\"git@github.com:\"",
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z][A-Za-z0-9-]*$"
+                  },
+                  "additionalProperties": {
+                    "$ref": "#/$defs/bootstrap_git_value"
+                  }
+                }
+              }
             }
           },
           "additionalProperties": {
             "type": "object",
-            "description": "settings for the bootstrap settings plugin of this name"
+            "description": "[experimental] settings for the bootstrap settings plugin of this name"
           }
         }
       },
@@ -11632,6 +11837,10 @@
         "git_email": {
           "type": "string",
           "description": "email used for history commit authors and committers; {hostname} expands to this machine's hostname"
+        },
+        "git_name": {
+          "type": "string",
+          "description": "name used for history commit authors and committers; {hostname} expands to this machine's hostname"
         },
         "machine": {
           "type": "string",
@@ -11731,20 +11940,6 @@
             },
             {
               "$ref": "#/$defs/tool_forgejo"
-            }
-          ]
-        },
-        "^ubi:": {
-          "description": "a tool installed with the ubi backend",
-          "oneOf": [
-            {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/tool_ubi"
-              }
-            },
-            {
-              "$ref": "#/$defs/tool_ubi"
             }
           ]
         },
