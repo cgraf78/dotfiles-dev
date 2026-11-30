@@ -47,21 +47,21 @@ install() {
     return 0
   }
 
-  local release_json asset_url latest_tag install_dir jar jar_tmp
-  release_json=$(shdeps_curl -fsSL --no-netrc -H "Authorization:" \
-    "https://api.github.com/repos/google/google-java-format/releases/latest") || {
+  local release_root=https://github.com/google/google-java-format/releases
+  local redirect latest_tag asset_url install_dir jar jar_tmp
+  # The JAR name embeds the release version. Resolve the tag without REST
+  # and accept only the same repository's vMAJOR.MINOR.PATCH tag URL.
+  if ! redirect=$(shdeps_curl -fsS --no-location --no-netrc -H 'Authorization:' \
+    -o /dev/null -w '%{redirect_url}' "$release_root/latest"); then
     shdeps_warn "  warning: google-java-format metadata download failed"
     return 1
-  }
-  latest_tag=$(echo "$release_json" | grep -o '"tag_name":[[:space:]]*"[^"]*"' | cut -d'"' -f4)
-  asset_url=$(echo "$release_json" |
-    grep -o '"browser_download_url":[[:space:]]*"[^"]*all-deps\.jar"' |
-    cut -d'"' -f4 |
-    head -1)
-  if [[ -z "$asset_url" ]]; then
-    shdeps_warn "  warning: no all-deps jar found for google-java-format ${latest_tag:-latest}"
+  fi
+  latest_tag=${redirect#"$release_root/tag/"}
+  if [[ "$redirect" != "$release_root/tag/$latest_tag" || ! "$latest_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    shdeps_warn "  warning: google-java-format latest release did not resolve to a supported tag"
     return 1
   fi
+  asset_url="$release_root/download/$latest_tag/google-java-format-${latest_tag#v}-all-deps.jar"
 
   install_dir="$(shdeps_install_dir)/google-java-format"
   jar="$install_dir/google-java-format.jar"
@@ -70,7 +70,7 @@ install() {
     shdeps_warn "  warning: google-java-format asset staging failed"
     return 1
   }
-  if ! shdeps_curl -fsSL --no-netrc "$asset_url" -o "$jar_tmp"; then
+  if ! shdeps_curl -fsSL --no-netrc -H 'Authorization:' "$asset_url" -o "$jar_tmp"; then
     rm -f -- "$jar_tmp"
     shdeps_warn "  warning: google-java-format asset download failed"
     return 1
