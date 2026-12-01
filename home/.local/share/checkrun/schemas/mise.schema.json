@@ -3748,6 +3748,11 @@
               "description": "Keep the output of each task's last run, for `mise tasks log`.",
               "type": "boolean"
             },
+            "ls_global": {
+              "default": true,
+              "description": "List global tasks in `mise tasks ls` alongside the project's tasks.",
+              "type": "boolean"
+            },
             "monorepo_depth": {
               "default": 5,
               "description": "Maximum directory depth for automatic monorepo discovery, which is deprecated.",
@@ -9776,12 +9781,303 @@
                   "bootstrap_command": {
                     "type": "string",
                     "description": "remote shell command that installs mise"
+                  },
+                  "health_check": {
+                    "type": "object",
+                    "description": "health check for this host in a rolling apply, replacing `[bootstrap.remote.rollout] health_check`",
+                    "additionalProperties": false,
+                    "properties": {
+                      "local": {
+                        "type": "string",
+                        "description": "shell command run on this machine (`sh -c`, or `cmd /C` on Windows), with `MISE_REMOTE_HOST` set to the host's inventory name and `MISE_REMOTE_DESTINATION` to its `[user@]host`; exit status 0 means healthy"
+                      },
+                      "host": {
+                        "type": "string",
+                        "description": "shell command run on the host over SSH, with `MISE_REMOTE_HOST` set to its inventory name; exit status 0 means healthy"
+                      },
+                      "timeout": {
+                        "type": "string",
+                        "description": "how long to keep retrying a failing check before the host counts as failed, such as `10m` (default: `5m`, at most 7 days)"
+                      },
+                      "interval": {
+                        "type": "string",
+                        "description": "how long to wait between attempts, such as `15s` (default: `10s`)"
+                      }
+                    },
+                    "oneOf": [
+                      {
+                        "required": [
+                          "local"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "host"
+                        ]
+                      }
+                    ]
                   }
                 },
                 "required": [
                   "host"
                 ],
                 "additionalProperties": false
+              }
+            },
+            "forward": {
+              "type": "object",
+              "description": "[bootstrap.secrets] inputs resolved on this machine and handed to each host's bootstrap, keyed by secret name",
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "type": "boolean",
+                    "description": "forward the value this machine has for the secret (its environment variable, or a --prompt-secrets prompt); false stops a less local config from forwarding it"
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "command": {
+                        "type": "string",
+                        "description": "shell command run on this machine before each host's bootstrap, when the secret's environment variable is unset; its standard output, without trailing line endings, is the value"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "hooks": {
+              "type": "object",
+              "description": "commands `mise bootstrap remote` runs on this machine, not on the hosts: before and after\nthe run, and before and after each host",
+              "properties": {
+                "pre-run": {
+                  "description": "runs once, before the first host starts; when it fails, no host starts",
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "description": "shell command run on this machine"
+                    },
+                    {
+                      "type": "array",
+                      "description": "shell commands run on this machine in order; the first that fails stops the hook",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "run": {
+                          "description": "shell command, or commands run in order, on this machine",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "description": "shell command"
+                            },
+                            {
+                              "type": "array",
+                              "description": "shell commands run in order; the first that fails stops the hook",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          ]
+                        },
+                        "description": {
+                          "type": "string",
+                          "description": "printed in place of the command"
+                        }
+                      },
+                      "required": [
+                        "run"
+                      ]
+                    }
+                  ]
+                },
+                "post-run": {
+                  "description": "runs once, after every host has finished, also when the run failed or was interrupted;\n`MISE_BOOTSTRAP_REMOTE_OUTCOME` is `success` or `failure`",
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "description": "shell command run on this machine"
+                    },
+                    {
+                      "type": "array",
+                      "description": "shell commands run on this machine in order; the first that fails stops the hook",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "run": {
+                          "description": "shell command, or commands run in order, on this machine",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "description": "shell command"
+                            },
+                            {
+                              "type": "array",
+                              "description": "shell commands run in order; the first that fails stops the hook",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          ]
+                        },
+                        "description": {
+                          "type": "string",
+                          "description": "printed in place of the command"
+                        }
+                      },
+                      "required": [
+                        "run"
+                      ]
+                    }
+                  ]
+                },
+                "pre-host": {
+                  "description": "runs before each host's apply; when it fails, that host fails and is not applied",
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "description": "shell command run on this machine"
+                    },
+                    {
+                      "type": "array",
+                      "description": "shell commands run on this machine in order; the first that fails stops the hook",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "run": {
+                          "description": "shell command, or commands run in order, on this machine",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "description": "shell command"
+                            },
+                            {
+                              "type": "array",
+                              "description": "shell commands run in order; the first that fails stops the hook",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          ]
+                        },
+                        "description": {
+                          "type": "string",
+                          "description": "printed in place of the command"
+                        }
+                      },
+                      "required": [
+                        "run"
+                      ]
+                    }
+                  ]
+                },
+                "post-host": {
+                  "description": "runs after each host's apply, also when the apply failed; `MISE_BOOTSTRAP_REMOTE_OUTCOME`\nis `success` or `failure`",
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "description": "shell command run on this machine"
+                    },
+                    {
+                      "type": "array",
+                      "description": "shell commands run on this machine in order; the first that fails stops the hook",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "run": {
+                          "description": "shell command, or commands run in order, on this machine",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "description": "shell command"
+                            },
+                            {
+                              "type": "array",
+                              "description": "shell commands run in order; the first that fails stops the hook",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          ]
+                        },
+                        "description": {
+                          "type": "string",
+                          "description": "printed in place of the command"
+                        }
+                      },
+                      "required": [
+                        "run"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "rollout": {
+              "type": "object",
+              "description": "apply to the selected hosts in batches, one host at a time by default, and stop the rollout when a host fails its apply or its health check",
+              "additionalProperties": false,
+              "properties": {
+                "batch_size": {
+                  "type": "integer",
+                  "description": "hosts applied at the same time in each batch (default: 1); the next batch starts only when every host of this one applied and passed its health check",
+                  "minimum": 1
+                },
+                "health_check": {
+                  "type": "object",
+                  "description": "command that must succeed after a host's apply before the rollout moves on; a host's own `health_check` replaces it",
+                  "additionalProperties": false,
+                  "properties": {
+                    "local": {
+                      "type": "string",
+                      "description": "shell command run on this machine (`sh -c`, or `cmd /C` on Windows), with `MISE_REMOTE_HOST` set to the host's inventory name and `MISE_REMOTE_DESTINATION` to its `[user@]host`; exit status 0 means healthy"
+                    },
+                    "host": {
+                      "type": "string",
+                      "description": "shell command run on the host over SSH, with `MISE_REMOTE_HOST` set to its inventory name; exit status 0 means healthy"
+                    },
+                    "timeout": {
+                      "type": "string",
+                      "description": "how long to keep retrying a failing check before the host counts as failed, such as `10m` (default: `5m`, at most 7 days)"
+                    },
+                    "interval": {
+                      "type": "string",
+                      "description": "how long to wait between attempts, such as `15s` (default: `10s`)"
+                    }
+                  },
+                  "oneOf": [
+                    {
+                      "required": [
+                        "local"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "host"
+                      ]
+                    }
+                  ]
+                }
               }
             }
           },
@@ -9877,6 +10173,39 @@
                 "type": "boolean",
                 "description": "start the service only after `mise bootstrap` installs [tools] and plugin packages; user scope only",
                 "default": false
+              },
+              "restart_when": {
+                "type": "object",
+                "description": "hold a restart or stop of the running service until a check passes",
+                "additionalProperties": false,
+                "properties": {
+                  "run": {
+                    "type": "string",
+                    "description": "shell command that exits 0 when the service may be restarted; run with `sh -c` (`cmd /C` on Windows) as the user who runs mise",
+                    "minLength": 1
+                  },
+                  "timeout": {
+                    "type": "string",
+                    "description": "how long to keep running the check before giving up, such as \"15m\"",
+                    "default": "15m"
+                  },
+                  "interval": {
+                    "type": "string",
+                    "description": "how long to wait between checks, such as \"10s\"",
+                    "default": "10s"
+                  },
+                  "on_timeout": {
+                    "type": "string",
+                    "description": "what happens when the check has not passed within timeout: fail stops with an error, skip leaves the service as it is, running its old definition, and reports it as pending",
+                    "enum": [
+                      "fail",
+                      "skip"
+                    ]
+                  }
+                },
+                "required": [
+                  "run"
+                ]
               }
             },
             "not": {
@@ -10210,6 +10539,145 @@
             "pattern": "^([A-Za-z0-9_-]+:.+|[^:\\s]+)$"
           }
         },
+        "repeat": {
+          "type": "object",
+          "description": "entries declared once and applied once per item, such as one LaunchDaemon, directory and user per CI runner, keyed by a name for the block; the count can come from the host's inventory vars",
+          "additionalProperties": {
+            "type": "object",
+            "description": "entries declared once and applied once for each item of for_each; their keys and strings are templates that can use {{ repeat.item }} and {{ repeat.index }}",
+            "properties": {
+              "for_each": {
+                "description": "the items to repeat for: a number N (the items 1 to N), an array, or a template that renders to a number or a JSON array, such as \"{{ bootstrap.host.vars.runners | default(value=1) }}\"",
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000
+                  },
+                  {
+                    "type": "array",
+                    "maxItems": 1000
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              "files": {
+                "type": "object",
+                "description": "[bootstrap.files] entries keyed by target path, one set per item; keys and strings are templates",
+                "additionalProperties": {
+                  "type": "object"
+                }
+              },
+              "directories": {
+                "type": "object",
+                "description": "[bootstrap.directories] entries keyed by target path, one set per item; keys and strings are templates",
+                "additionalProperties": {
+                  "type": "object"
+                }
+              },
+              "services": {
+                "type": "object",
+                "description": "[bootstrap.services] entries keyed by service name, one set per item; keys and strings are templates",
+                "additionalProperties": {
+                  "type": "object"
+                }
+              },
+              "compose": {
+                "type": "object",
+                "description": "[bootstrap.compose] entries keyed by project name, one set per item; keys and strings are templates",
+                "additionalProperties": {
+                  "type": "object"
+                }
+              },
+              "repos": {
+                "type": "object",
+                "description": "[bootstrap.repos] entries keyed by target path, one set per item; keys and strings are templates",
+                "additionalProperties": {
+                  "type": "object"
+                }
+              },
+              "groups": {
+                "type": "object",
+                "description": "[bootstrap.groups] entries keyed by group name, one set per item; keys and strings are templates",
+                "additionalProperties": {
+                  "type": "object"
+                }
+              },
+              "users": {
+                "type": "object",
+                "description": "[bootstrap.users] entries keyed by user name, one set per item; keys and strings are templates",
+                "additionalProperties": {
+                  "type": "object"
+                }
+              },
+              "tools": {
+                "type": "object",
+                "description": "[bootstrap.tools] entries keyed by account name, one set per item; keys and strings are templates",
+                "additionalProperties": {
+                  "type": "object"
+                }
+              },
+              "macos": {
+                "type": "object",
+                "description": "macOS launchd agents and daemons, one set per item",
+                "properties": {
+                  "launchd": {
+                    "type": "object",
+                    "description": "macOS launchd agents and daemons, one set per item",
+                    "properties": {
+                      "agents": {
+                        "type": "object",
+                        "description": "[bootstrap.macos.launchd.agents] entries keyed by name, one set per item; keys and strings are templates",
+                        "additionalProperties": {
+                          "type": "object"
+                        }
+                      },
+                      "daemons": {
+                        "type": "object",
+                        "description": "[bootstrap.macos.launchd.daemons] entries keyed by name, one set per item; the label is dev.mise.<name>, and keys and strings are templates",
+                        "additionalProperties": {
+                          "type": "object"
+                        }
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
+              },
+              "linux": {
+                "type": "object",
+                "description": "Linux systemd user units, one set per item",
+                "properties": {
+                  "systemd": {
+                    "type": "object",
+                    "description": "systemd user units, one set per item",
+                    "properties": {
+                      "units": {
+                        "type": "object",
+                        "description": "[bootstrap.linux.systemd.units] entries keyed by name, one set per item; keys and strings are templates",
+                        "additionalProperties": {
+                          "type": "object"
+                        }
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "for_each"
+            ],
+            "additionalProperties": false
+          },
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9_.-]+$"
+          }
+        },
         "repos": {
           "type": "object",
           "description": "git repositories to clone or update with `mise bootstrap repos apply`, keyed by target path",
@@ -10255,6 +10723,10 @@
           "type": "object",
           "description": "macOS-specific bootstrap config",
           "properties": {
+            "command_line_tools": {
+              "type": "boolean",
+              "description": "install the Xcode Command Line Tools (git, clang) with softwareupdate when they are missing, before system packages; works without a GUI, unlike `xcode-select --install`"
+            },
             "dock": {
               "$ref": "#/$defs/bootstrap_macos_dock",
               "deprecated": true
@@ -10298,6 +10770,15 @@
                     ],
                     "default": "any"
                   },
+                  "scope": {
+                    "type": "string",
+                    "description": "user writes the preference of the user running bootstrap; system writes the machine-wide preference in /Library/Preferences that every user reads, with sudo",
+                    "enum": [
+                      "user",
+                      "system"
+                    ],
+                    "default": "user"
+                  },
                   "path": {
                     "type": "array",
                     "description": "Dictionary keys below the preference key; omitted to replace the whole value",
@@ -10335,6 +10816,69 @@
                 ]
               },
               "deprecated": true
+            },
+            "firewall": {
+              "type": "object",
+              "description": "macOS Application Firewall settings and per-application rules managed with `mise bootstrap firewall`",
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "description": "turn the Application Firewall on or off",
+                  "enum": [
+                    "enabled",
+                    "disabled"
+                  ],
+                  "default": "enabled"
+                },
+                "block_all": {
+                  "type": "boolean",
+                  "description": "block all incoming connections except basic internet services such as DHCP and Bonjour; this also blocks sharing services such as Remote Login (SSH); unset leaves it as it is"
+                },
+                "stealth_mode": {
+                  "type": "boolean",
+                  "description": "stealth mode: do not answer ping or connection attempts to closed ports; unset leaves it as it is"
+                },
+                "allow_signed": {
+                  "type": "boolean",
+                  "description": "automatically allow built-in signed software to receive incoming connections; unset leaves it as it is"
+                },
+                "allow_signed_downloaded": {
+                  "type": "boolean",
+                  "description": "automatically allow downloaded signed software to receive incoming connections; unset leaves it as it is"
+                },
+                "allow_lockout": {
+                  "type": "boolean",
+                  "description": "apply settings that block incoming SSH over an SSH session",
+                  "default": false
+                },
+                "apps": {
+                  "type": "object",
+                  "description": "applications keyed by absolute path (~/ is the user's home): allow, block, or absent to remove from the firewall's list; applications not listed are left alone",
+                  "additionalProperties": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "description": "allow incoming connections to the application",
+                        "const": "allow"
+                      },
+                      {
+                        "type": "string",
+                        "description": "block incoming connections to the application",
+                        "const": "block"
+                      },
+                      {
+                        "type": "string",
+                        "description": "remove the application from the firewall's list",
+                        "const": "absent"
+                      }
+                    ]
+                  },
+                  "propertyNames": {
+                    "pattern": "^(/|~/)"
+                  }
+                }
+              },
+              "additionalProperties": false
             },
             "launchd": {
               "type": "object",
@@ -10470,6 +11014,39 @@
                         "type": "boolean",
                         "description": "run `launchctl kickstart` after loading the job",
                         "default": false
+                      },
+                      "restart_when": {
+                        "type": "object",
+                        "description": "hold a reload of the loaded job until a check passes",
+                        "additionalProperties": false,
+                        "properties": {
+                          "run": {
+                            "type": "string",
+                            "description": "shell command that exits 0 when the service may be restarted; run with `sh -c` (`cmd /C` on Windows) as the user who runs mise",
+                            "minLength": 1
+                          },
+                          "timeout": {
+                            "type": "string",
+                            "description": "how long to keep running the check before giving up, such as \"15m\"",
+                            "default": "15m"
+                          },
+                          "interval": {
+                            "type": "string",
+                            "description": "how long to wait between checks, such as \"10s\"",
+                            "default": "10s"
+                          },
+                          "on_timeout": {
+                            "type": "string",
+                            "description": "what happens when the check has not passed within timeout: fail stops with an error, skip leaves the service as it is, running its old definition, and reports it as pending",
+                            "enum": [
+                              "fail",
+                              "skip"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "run"
+                        ]
                       }
                     },
                     "required": [
@@ -10644,6 +11221,39 @@
                         "type": "boolean",
                         "description": "run `launchctl kickstart` after loading the job",
                         "default": false
+                      },
+                      "restart_when": {
+                        "type": "object",
+                        "description": "hold a reload of the loaded job until a check passes",
+                        "additionalProperties": false,
+                        "properties": {
+                          "run": {
+                            "type": "string",
+                            "description": "shell command that exits 0 when the service may be restarted; run with `sh -c` (`cmd /C` on Windows) as the user who runs mise",
+                            "minLength": 1
+                          },
+                          "timeout": {
+                            "type": "string",
+                            "description": "how long to keep running the check before giving up, such as \"15m\"",
+                            "default": "15m"
+                          },
+                          "interval": {
+                            "type": "string",
+                            "description": "how long to wait between checks, such as \"10s\"",
+                            "default": "10s"
+                          },
+                          "on_timeout": {
+                            "type": "string",
+                            "description": "what happens when the check has not passed within timeout: fail stops with an error, skip leaves the service as it is, running its old definition, and reports it as pending",
+                            "enum": [
+                              "fail",
+                              "skip"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "run"
+                        ]
                       }
                     },
                     "required": [
@@ -11062,6 +11672,39 @@
                         "description": "restart the unit after writing it; when false, stop the unit after writing it",
                         "default": true
                       },
+                      "restart_when": {
+                        "type": "object",
+                        "description": "hold a restart or stop of the active unit until a check passes; services only",
+                        "additionalProperties": false,
+                        "properties": {
+                          "run": {
+                            "type": "string",
+                            "description": "shell command that exits 0 when the service may be restarted; run with `sh -c` (`cmd /C` on Windows) as the user who runs mise",
+                            "minLength": 1
+                          },
+                          "timeout": {
+                            "type": "string",
+                            "description": "how long to keep running the check before giving up, such as \"15m\"",
+                            "default": "15m"
+                          },
+                          "interval": {
+                            "type": "string",
+                            "description": "how long to wait between checks, such as \"10s\"",
+                            "default": "10s"
+                          },
+                          "on_timeout": {
+                            "type": "string",
+                            "description": "what happens when the check has not passed within timeout: fail stops with an error, skip leaves the service as it is, running its old definition, and reports it as pending",
+                            "enum": [
+                              "fail",
+                              "skip"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "run"
+                        ]
+                      },
                       "wanted_by": {
                         "type": "array",
                         "description": "write WantedBy entries in the [Install] section and enable the unit; an empty array disables previous enablement",
@@ -11283,6 +11926,11 @@
                             },
                             {
                               "required": [
+                                "restart_when"
+                              ]
+                            },
+                            {
+                              "required": [
                                 "standard_output"
                               ]
                             },
@@ -11429,7 +12077,7 @@
           "description": "Linux groups that bootstrap creates or removes, keyed by group name",
           "additionalProperties": {
             "type": "object",
-            "description": "local Linux group that bootstrap creates, updates, or removes",
+            "description": "local Linux or macOS group that bootstrap creates, updates, or removes",
             "properties": {
               "state": {
                 "description": "whether the group should exist",
@@ -11441,7 +12089,7 @@
               },
               "gid": {
                 "type": "integer",
-                "description": "numeric group ID",
+                "description": "numeric group ID; required to create a group on macOS",
                 "maximum": 4294967295,
                 "minimum": 0
               },
@@ -11484,7 +12132,7 @@
           "description": "Linux users that bootstrap creates or removes, keyed by user name",
           "additionalProperties": {
             "type": "object",
-            "description": "local Linux user that bootstrap creates, updates, or removes",
+            "description": "local Linux or macOS user that bootstrap creates, updates, or removes",
             "properties": {
               "state": {
                 "description": "whether the user should exist",
@@ -11496,7 +12144,7 @@
               },
               "uid": {
                 "type": "integer",
-                "description": "numeric user ID",
+                "description": "numeric user ID; required to create a user on macOS",
                 "maximum": 4294967295,
                 "minimum": 0
               },
@@ -11504,7 +12152,7 @@
                 "type": "string",
                 "description": "primary group; required for a present user",
                 "maxLength": 32,
-                "pattern": "^[A-Za-z_][A-Za-z0-9_-]*\\$?$"
+                "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*\\$?$"
               },
               "groups": {
                 "type": "array",
@@ -11512,7 +12160,7 @@
                 "items": {
                   "type": "string",
                   "maxLength": 32,
-                  "pattern": "^[A-Za-z_][A-Za-z0-9_-]*\\$?$"
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*\\$?$"
                 }
               },
               "exclusive_groups": {
@@ -11522,17 +12170,17 @@
               },
               "home": {
                 "type": "string",
-                "description": "home directory; an absolute path without ':', CR or LF",
-                "pattern": "^/[^:\\r\\n]*$"
+                "description": "home directory; an absolute path without '..', ':', CR or LF",
+                "pattern": "^(/(|\\.|[^./:\\r\\n][^/:\\r\\n]*|\\.[^./:\\r\\n][^/:\\r\\n]*|\\.\\.[^/:\\r\\n]+))+$"
               },
               "shell": {
                 "type": "string",
-                "description": "login shell; an absolute path without ':', CR or LF",
-                "pattern": "^/[^:\\r\\n]*$"
+                "description": "login shell; an absolute path without '..', ':', CR or LF",
+                "pattern": "^(/(|\\.|[^./:\\r\\n][^/:\\r\\n]*|\\.[^./:\\r\\n][^/:\\r\\n]*|\\.\\.[^/:\\r\\n]+))+$"
               },
               "comment": {
                 "type": "string",
-                "description": "comment (GECOS) field, without ':', CR or LF",
+                "description": "comment (GECOS) field, or RealName on macOS, without ':', CR or LF",
                 "pattern": "^[^:\\r\\n]*$"
               },
               "system": {
@@ -11553,6 +12201,10 @@
                 "type": "boolean",
                 "description": "remove the home directory when removing the user",
                 "default": false
+              },
+              "hidden": {
+                "type": "boolean",
+                "description": "hide the user from the macOS login window and user lists (IsHidden); macOS only"
               }
             },
             "allOf": [
@@ -11577,6 +12229,7 @@
                     "shell": false,
                     "comment": false,
                     "create_home": false,
+                    "hidden": false,
                     "exclusive_groups": {
                       "const": false
                     },
@@ -11648,6 +12301,186 @@
             "maxLength": 32
           }
         },
+        "ssh": {
+          "type": "object",
+          "description": "SSH trust: the keys that may log in as each user, and the current user's client Host entries",
+          "properties": {
+            "authorized_keys": {
+              "type": "object",
+              "description": "the public keys that may log in as each user, keyed by user name; written to that user's ~/.ssh/authorized_keys",
+              "additionalProperties": {
+                "type": "object",
+                "description": "the public keys that may log in as one user",
+                "properties": {
+                  "keys": {
+                    "type": "array",
+                    "description": "authorized_keys lines: optional options, the key type, the base64 key and an optional comment",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "key_files": {
+                    "type": "array",
+                    "description": "files of authorized_keys lines, such as .pub files, relative to the declaring config file or starting with ~/; blank lines and # comments are skipped",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "mode": {
+                    "description": "\"ensure\" adds the declared keys and keeps the others; \"exact\" writes only the declared keys and removes every other one, after a backup",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "description": "add the declared keys that are missing and keep every other key",
+                        "const": "ensure"
+                      },
+                      {
+                        "type": "string",
+                        "description": "keep only the declared keys; the previous file is saved next to it first",
+                        "const": "exact"
+                      }
+                    ]
+                  },
+                  "os": {
+                    "description": "OS or OS/arch selectors; entries on other platforms are skipped",
+                    "$ref": "#/$defs/os_filter"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "propertyNames": {
+                "description": "a local user name",
+                "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*\\$?$"
+              }
+            },
+            "config": {
+              "type": "object",
+              "description": "Host entries mise keeps in a marked region of the current user's ~/.ssh/config, keyed by the Host pattern, such as \"*\" or \"ci-* !ci-old\"",
+              "additionalProperties": {
+                "type": "object",
+                "description": "one Host entry in ~/.ssh/config",
+                "properties": {
+                  "hostname": {
+                    "type": "string",
+                    "description": "HostName: the real host name or address to connect to"
+                  },
+                  "user": {
+                    "type": "string",
+                    "description": "User: the user to log in as"
+                  },
+                  "port": {
+                    "type": "integer",
+                    "description": "Port: the port to connect to",
+                    "minimum": 1,
+                    "maximum": 65535
+                  },
+                  "identity_agent": {
+                    "type": "string",
+                    "description": "IdentityAgent: the agent socket to use, such as ~/.ssh/tpm-agent.sock; \"secretive\" and \"1password\" name those apps' macOS sockets, and \"none\" turns the agent off"
+                  },
+                  "identity_file": {
+                    "type": "string",
+                    "description": "IdentityFile: the key to offer; for a key held by an agent, the .pub file picks it"
+                  },
+                  "identities_only": {
+                    "type": "boolean",
+                    "description": "IdentitiesOnly: offer only the configured identity, not every key the agent holds"
+                  },
+                  "os": {
+                    "description": "OS or OS/arch selectors; entries on other platforms are skipped",
+                    "$ref": "#/$defs/os_filter"
+                  }
+                },
+                "anyOf": [
+                  {
+                    "required": [
+                      "hostname"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "user"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "port"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "identity_agent"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "identity_file"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "identities_only"
+                    ]
+                  }
+                ],
+                "additionalProperties": false
+              },
+              "propertyNames": {
+                "description": "one or more ssh_config Host patterns, separated by spaces",
+                "pattern": "^[^\\s\"#][^\"#\\n\\r]*$"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "tools": {
+          "type": "object",
+          "description": "tools that mise bootstrap installs as another account, keyed by account name",
+          "additionalProperties": {
+            "type": "object",
+            "description": "tools that mise bootstrap installs as another account, with that account's home and environment",
+            "additionalProperties": false,
+            "properties": {
+              "tools": {
+                "type": "object",
+                "description": "tools to install for the account, keyed by tool name (options in brackets, as in \"rust[profile=minimal]\"); each value is a version or a list of versions",
+                "additionalProperties": {
+                  "description": "a version, or a list of versions",
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "description": "a version, such as \"1.91.1\", \"stable\" or \"latest\""
+                    },
+                    {
+                      "type": "array",
+                      "description": "several versions to install side by side",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                },
+                "propertyNames": {
+                  "minLength": 1
+                }
+              },
+              "env": {
+                "type": "object",
+                "description": "environment variables the install runs with, such as CARGO_HOME, RUSTUP_HOME or MISE_DATA_DIR; HOME, USER and LOGNAME come from the account and cannot be set, and SHELL (default /bin/sh) and PATH (default: a system path) can be",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "propertyNames": {
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                }
+              }
+            }
+          },
+          "propertyNames": {
+            "description": "the name of an account on this machine",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*\\$?$"
+          }
+        },
         "settings": {
           "type": "object",
           "description": "settings that mise bootstrap applies: the built-in git and macos, and each bootstrap settings plugin's, keyed by plugin name; which keys a plugin accepts is up to the plugin",
@@ -11702,6 +12535,15 @@
                         ],
                         "default": "any"
                       },
+                      "scope": {
+                        "type": "string",
+                        "description": "user writes the preference of the user running bootstrap; system writes the machine-wide preference in /Library/Preferences that every user reads, with sudo",
+                        "enum": [
+                          "user",
+                          "system"
+                        ],
+                        "default": "user"
+                      },
                       "path": {
                         "type": "array",
                         "description": "Dictionary keys below the preference key; omitted to replace the whole value",
@@ -11753,6 +12595,62 @@
                     "exclusive": {
                       "type": "boolean",
                       "description": "also remove login items that are not declared (default: false, so apps that register themselves are left alone)"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "power": {
+                  "type": "object",
+                  "description": "machine-wide power settings that `pmset -a` writes, keyed by pmset setting name, such as sleep = 0 or autorestart = true; mise writes only the values that differ, with sudo",
+                  "additionalProperties": {
+                    "description": "a pmset value: minutes or a number for sleep timers, or a boolean for an on/off setting, which mise writes as 1 or 0",
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "integer"
+                      }
+                    ]
+                  },
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z][A-Za-z0-9]*$"
+                  }
+                },
+                "expect": {
+                  "type": "object",
+                  "description": "host state mise cannot set, because it needs a password or a person; status reports drift and apply fails with how to fix it by hand",
+                  "properties": {
+                    "filevault": {
+                      "type": "boolean",
+                      "description": "whether FileVault disk encryption is on, as `fdesetup status` reports it; false for a machine that must boot unattended"
+                    },
+                    "auto_login": {
+                      "description": "the user macOS logs in automatically at boot: a user name, true for the user running bootstrap, or false for none; a user also needs /etc/kcpassword, which macOS writes when the password is entered in System Settings",
+                      "anyOf": [
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*$"
+                        }
+                      ]
+                    },
+                    "screen_lock": {
+                      "type": "boolean",
+                      "description": "whether the screen locks when the display sleeps or the screen saver starts, as `sysadminctl -screenLock status` reports it for the user running bootstrap"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "spotlight": {
+                  "type": "object",
+                  "description": "Spotlight, the machine-wide search index; set with sudo",
+                  "properties": {
+                    "indexing": {
+                      "type": "boolean",
+                      "description": "whether Spotlight indexes the mounted volumes, as `mdutil -a -i on|off` sets it; false stops `mds_stores` from indexing build output on a CI machine"
                     }
                   },
                   "additionalProperties": false
