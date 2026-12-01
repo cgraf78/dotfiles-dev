@@ -826,6 +826,93 @@ checksum = "sha256:8abc3cdfa641478e689b70ae474b0eb784b2d4211026398a2fd4fd2a452be
 url = "https://github.com/neocmakelsp/neocmakelsp/releases/download/v0.12.0/neocmakelsp-x86_64-pc-windows-msvc.zip"
 url_api = "https://api.github.com/repos/neocmakelsp/neocmakelsp/releases/assets/700600252"
 
+[[tools."github:reteps/dockerfmt"]]
+version = "1.0.0"
+backend = "github:reteps/dockerfmt"
+unsupported_platforms = ["windows-x64"]
+
+[tools."github:reteps/dockerfmt"."platforms.linux-arm64"]
+checksum = "sha256:fb361d10597b998766c72db47c4a70350832860571bb772a8b8cfc780377b7c9"
+checksum_source = "mise-versions"
+url = "https://github.com/reteps/dockerfmt/releases/download/v1.0.0/dockerfmt-v1.0.0-linux-arm64.tar.gz"
+url_api = "https://api.github.com/repos/reteps/dockerfmt/releases/assets/746326134"
+
+[tools."github:reteps/dockerfmt"."platforms.linux-arm64-musl"]
+checksum = "sha256:cc32df2892228e2ec7411c2a5ac9f580ff698ccc70ed24f7817d8bdf20f1f6b5"
+checksum_source = "mise-versions"
+url = "https://github.com/reteps/dockerfmt/releases/download/v1.0.0/dockerfmt-v1.0.0-linux-arm64-musl.tar.gz"
+url_api = "https://api.github.com/repos/reteps/dockerfmt/releases/assets/746326198"
+
+[tools."github:reteps/dockerfmt"."platforms.linux-x64"]
+checksum = "sha256:da0cd8bbb3f1b6cdbe0bc16d4e762ffb2351a69eb259d84a7ddc35bcf156e1f7"
+checksum_source = "mise-versions"
+url = "https://github.com/reteps/dockerfmt/releases/download/v1.0.0/dockerfmt-v1.0.0-linux-amd64.tar.gz"
+url_api = "https://api.github.com/repos/reteps/dockerfmt/releases/assets/746326251"
+
+[tools."github:reteps/dockerfmt"."platforms.linux-x64-musl"]
+checksum = "sha256:4719b615607e36b4eba45c10bae70da43e1f200c59dc02029cdf26269224aea3"
+checksum_source = "mise-versions"
+url = "https://github.com/reteps/dockerfmt/releases/download/v1.0.0/dockerfmt-v1.0.0-linux-amd64-musl.tar.gz"
+url_api = "https://api.github.com/repos/reteps/dockerfmt/releases/assets/746326103"
+
+[tools."github:reteps/dockerfmt"."platforms.macos-arm64"]
+checksum = "sha256:69239cf26188c206def08f2b9867da63af53336224f58faf05eb4df3562e5467"
+checksum_source = "mise-versions"
+url = "https://github.com/reteps/dockerfmt/releases/download/v1.0.0/dockerfmt-v1.0.0-darwin-arm64.tar.gz"
+url_api = "https://api.github.com/repos/reteps/dockerfmt/releases/assets/746326257"
+
+[tools."github:reteps/dockerfmt"."platforms.macos-x64"]
+checksum = "sha256:a0d6dc8d1b9bbb65a54b4070a18c33396896b325639e7a4baf11fb90f2a7d972"
+checksum_source = "mise-versions"
+url = "https://github.com/reteps/dockerfmt/releases/download/v1.0.0/dockerfmt-v1.0.0-darwin-amd64.tar.gz"
+url_api = "https://api.github.com/repos/reteps/dockerfmt/releases/assets/746326023"
+
+[[tools."github:rvben/rumdl"]]
+version = "0.3.9"
+backend = "github:rvben/rumdl"
+
+[tools."github:rvben/rumdl"."platforms.linux-arm64"]
+checksum = "sha256:1f09d2cc7451ca28d3562bc9caaa5873927aa3f966b6f5464c9edea58b69f320"
+url = "https://github.com/rvben/rumdl/releases/download/v0.3.9/rumdl-v0.3.9-aarch64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/rvben/rumdl/releases/assets/806013330"
+provenance = "github-attestations"
+
+[tools."github:rvben/rumdl"."platforms.linux-arm64-musl"]
+checksum = "sha256:2313b8b4aa04def6f04acb632bb47e979d5be56f372b40bcbace408e98385122"
+url = "https://github.com/rvben/rumdl/releases/download/v0.3.9/rumdl-v0.3.9-aarch64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/rvben/rumdl/releases/assets/806013332"
+provenance = "github-attestations"
+
+[tools."github:rvben/rumdl"."platforms.linux-x64"]
+checksum = "sha256:a773d4045688641dd3e3d475c2a8d0ea56c5f948bb88aff7f5ef34030743f8c9"
+url = "https://github.com/rvben/rumdl/releases/download/v0.3.9/rumdl-v0.3.9-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/rvben/rumdl/releases/assets/806013328"
+provenance = "github-attestations"
+
+[tools."github:rvben/rumdl"."platforms.linux-x64-musl"]
+checksum = "sha256:9fc3b8740f62fa6b4e23deebe12e63c2db3556df5f90747b3bd8c94ce051c026"
+url = "https://github.com/rvben/rumdl/releases/download/v0.3.9/rumdl-v0.3.9-x86_64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/rvben/rumdl/releases/assets/806013331"
+provenance = "github-attestations"
+
+[tools."github:rvben/rumdl"."platforms.macos-arm64"]
+checksum = "sha256:132659da4d95582b5748ae343eee8c3edbad3a4c8d7d739377b80e3ad319d6ee"
+url = "https://github.com/rvben/rumdl/releases/download/v0.3.9/rumdl-v0.3.9-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/rvben/rumdl/releases/assets/806013335"
+provenance = "github-attestations"
+
+[tools."github:rvben/rumdl"."platforms.macos-x64"]
+checksum = "sha256:6907f6dc8d44ac8ace3fe1b86f81273f9d88375a3052d68f696d89b780e9b1bd"
+url = "https://github.com/rvben/rumdl/releases/download/v0.3.9/rumdl-v0.3.9-x86_64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/rvben/rumdl/releases/assets/806013336"
+provenance = "github-attestations"
+
+[tools."github:rvben/rumdl"."platforms.windows-x64"]
+checksum = "sha256:dc9a90653016cc8579a144dcbfe02354da89c87d0e016d5ed15a6f4b5751b7be"
+url = "https://github.com/rvben/rumdl/releases/download/v0.3.9/rumdl-v0.3.9-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/rvben/rumdl/releases/assets/806013345"
+provenance = "github-attestations"
+
 [[tools."ubi:reteps/dockerfmt"]]
 version = "1.0.0"
 backend = "ubi:reteps/dockerfmt"

@@ -92,6 +92,16 @@ _assert_not_contains 'superhtml: deprecated UBI provider is retired' \
 _assert_contains 'superhtml: lock records the release provider' \
   '[[tools."github:kristoff-it/superhtml"]]' "$_mise_lock"
 
+# Mise removed its UBI backend, so no configured tool may still name it.
+_assert_not_contains 'mise: no tool uses the removed UBI backend' \
+  '"ubi:' "$_mise_config"
+for _github_tool in rvben/rumdl reteps/dockerfmt; do
+  _assert_contains "mise: $_github_tool uses the GitHub release backend" \
+    "\"github:$_github_tool\" = \"latest\"" "$_mise_config"
+  _assert_contains "mise: lock records $_github_tool's release backend" \
+    "[[tools.\"github:$_github_tool\"]]" "$_mise_lock"
+done
+
 _gitleaks_release=$(awk '$1 == "gitleaks/gitleaks" { print; exit }' \
   "$REAL_HOME/.config/shdeps/30-dev.conf")
 _assert_eq 'gitleaks: upstream fallback uses a release binary' github:release \

@@ -9,19 +9,19 @@
 # github-release binaries — it avoids compilation (cargo) and
 # package-manager egress (npm) that bite on locked-down hosts.
 # Aqua handles asset naming, checksum verification, and execute
-# bits correctly out of the box; the `ubi:` backend assumes a `v`
-# tag prefix that some projects (e.g. selene) don't use. Use the
-# raw `github:` backend only when upstream assets are predictable and the
-# committed lock covers every configured platform.
+# bits correctly out of the box. Use the raw `github:` backend only when
+# upstream assets are predictable and the committed lock covers every
+# configured platform. Mise removed its `ubi:` backend; `github:` is its
+# replacement.
 #
-# `rvben/rumdl` uses `ubi:` instead of `aqua:` because aqua's
+# `rvben/rumdl` uses `github:` instead of `aqua:` because aqua's
 # baked-in registry entry enables SLSA attestation verification,
 # and its workflow-path regex (`rvben/rumdl/\.github/workflows/
 # release\.yml`) doesn't match the relative path
 # (`.github/workflows/release.yml`) in rumdl's published
 # provenance. Aqua rejects the install. The real fix is a
 # regex update in aquaproj/aqua-registry; until that ships, route rumdl
-# through `ubi:`. Integrity is still enforced by the committed lock hashes.
+# through `github:`. Integrity is still enforced by the committed lock hashes.
 
 [tools]
 # GitHub release binaries via aqua.
@@ -55,6 +55,6 @@
 # directly while retaining Homebrew as the macOS owner.
 "github:kristoff-it/superhtml" = { version = "latest", os = ["linux"] }
 
-# See the note above for why rumdl uses `ubi:` instead of `aqua:`.
-"ubi:reteps/dockerfmt" = "latest"
-"ubi:rvben/rumdl" = "latest"
+# See the note above for why rumdl uses `github:` instead of `aqua:`.
+"github:reteps/dockerfmt" = "latest"
+"github:rvben/rumdl" = "latest"
