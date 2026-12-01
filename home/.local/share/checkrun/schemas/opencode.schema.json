@@ -519,7 +519,7 @@
         "console_watches": {
           "type": "boolean"
         },
-        "recommended_api": {
+        "model_speeds": {
           "type": "boolean"
         },
         "full_codemode": {
