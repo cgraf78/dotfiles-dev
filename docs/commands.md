@@ -57,6 +57,7 @@ a higher value, and 45 or higher disables stale detection.
 A successful scheduled workflow can opt in to a yellow dashboard advisory
 by uploading an Actions artifact named `ci-advisory-v1` containing
 `advisories.txt` (one plain-text message per line, up to 4 KiB total).
+Reading a published advisory uses Python 3 from the dev overlay.
 Use artifact overwrite and an empty file for a clean result if the same
 workflow run can be retried, so a retry can clear a previous message.
 

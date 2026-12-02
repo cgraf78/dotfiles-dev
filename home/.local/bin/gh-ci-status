@@ -4,8 +4,8 @@
 # Repositories are discovered live from GitHub on every run, so a newly
 # created repository appears without editing this script. One paginated
 # GraphQL query returns each repository's default-branch check rollup plus
-# its open pull requests, and gh's built-in jq turns that into records, so the
-# only runtime dependency is an authenticated `gh`.
+# its open pull requests, and gh's built-in jq turns that into records.
+# Python is only used to read a published advisory artifact.
 
 set -euo pipefail
 
