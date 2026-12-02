@@ -63,7 +63,11 @@ done >"$corpus"
 # are only decidable when every public checkout is present.
 complete_corpus=0
 if [[ -d $host_home/.dotfiles ]]; then
-  git --git-dir="$host_home/.dotfiles" ls-files -z 2>/dev/null |
+  # ls-files lists only the cwd's subtree, relative to the cwd, and the suite
+  # may run from anywhere under $HOME (an overlay checkout or worktree), so run
+  # from the base work tree root. The explicit work tree keeps that root at
+  # $host_home even if core.worktree names another path.
+  git -C "$host_home" --git-dir=.dotfiles --work-tree=. ls-files -z 2>/dev/null |
     while IFS= read -r -d '' path; do printf '%s\n' "$host_home/$path"; done >>"$corpus"
   complete_corpus=1
 fi
