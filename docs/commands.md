@@ -14,7 +14,7 @@ repositories appear without configuration.
 
 ```sh
 gh-ci-status                 # authenticated gh user, all repositories
-gh-ci-status --failing       # only failing or pending items
+gh-ci-status --failing       # only failing, pending, or advisory items
 gh-ci-status --watch         # poll until nothing is pending (30 min cap)
 gh-ci-status --owner my-org  # another user or organization
 gh-ci-status --porcelain     # key=value summary plus tab-separated records
@@ -53,6 +53,18 @@ person. An active workflow whose newest scheduled run is older than
 `--stale-days` (default: 10) fails as stale, so a schedule that suddenly stops
 cannot keep reporting its last pass as ok; workflows that run less often need
 a higher value, and 45 or higher disables stale detection.
+
+A successful scheduled workflow can opt in to a yellow dashboard advisory
+by uploading an Actions artifact named `ci-advisory-v1` containing
+`advisories.txt` (one plain-text message per line, up to 4 KiB total).
+Reading a published advisory uses Python 3 from the dev overlay.
+Use artifact overwrite and an empty file for a clean result if the same
+workflow run can be retried, so a retry can clear a previous message.
+
+The advisory links to its workflow run and does not affect the pass count or
+exit code. The newest scheduled result replaces the previous one, so a clean
+run clears the warning. Ordinary GitHub annotations do not become advisories.
+Porcelain prints `advisory<TAB>warning<TAB>repo<TAB>workflow<TAB>message<TAB>url`.
 
 Exit status is 0 when nothing failed (checks still running are not failures),
 1 on any failure or query error, 2 on a usage or local environment error, and

@@ -108,6 +108,14 @@ if [[ $1 == api && $2 == -X && $3 == GET ]]; then
       fi
       exit 0
       ;;
+    */actions/runs/*/artifacts)
+      run_id=${path%/artifacts}
+      run_id=${run_id##*/}
+      file="$dir/$repo.artifacts.$run_id.json"
+      [[ -f $file ]] || exit 0
+      jq -r "$(jq_program "$@")" "$file"
+      exit
+      ;;
     */commits/*/check-runs)
       jq_program "$@" >"$GH_STUB_CHECKS_JQ_CAPTURE"
       [[ ! -f $dir/$repo.checks.fail ]] || exit 1
@@ -131,6 +139,10 @@ if [[ $1 == api && $2 == -X && $3 == GET ]]; then
       ;;
   esac
   exit 2
+fi
+if [[ $1 == api && $2 == repos/stub-user/alpha/actions/artifacts/23/zip ]]; then
+  cat "$GH_STUB_SCHED_DIR/alpha.advisory.zip"
+  exit
 fi
 if [[ $1 == api && $2 == user ]]; then
   [[ -z ${GH_STUB_USER_FAIL:-} ]] || exit 1
@@ -316,6 +328,54 @@ _sched "$sched_dir" zeta 71 Timeout timed_out "$recent"
 _sched "$sched_dir" zeta 72 Skipper skipped "$recent"
 _sched "$sched_dir" zeta 73 CancelledOld cancelled "$stale"
 empty_sched=$(_tmpdir)
+
+if command -v jq >/dev/null && command -v python3 >/dev/null; then
+  advisory_sched=$(_tmpdir)
+  advisory_records="$fixtures/advisory-records"
+  _rec repo alpha main aaaaaaa SUCCESS >"$advisory_records"
+  printf '11\n' >"$advisory_sched/alpha.workflows"
+  jq -n --argjson epoch "$recent" '{
+    workflow_runs: [{
+      id: 22, workflow_id: 11, name: "Nightly", conclusion: "success",
+      status: "completed", created_at: ($epoch | todateiso8601),
+      html_url: "https://github.test/o/alpha/actions/runs/11"
+    }]
+  }' >"$advisory_sched/alpha.11.json"
+  cat >"$advisory_sched/alpha.artifacts.22.json" <<'JSON'
+{"artifacts":[{"id":23,"name":"ci-advisory-v1","expired":false,"size_in_bytes":150}]}
+JSON
+  advisory_zip() {
+    python3 - "$advisory_sched/alpha.advisory.zip" "$1" <<'PY'
+import sys
+import zipfile
+
+with zipfile.ZipFile(sys.argv[1], "w", compression=zipfile.ZIP_DEFLATED) as archive:
+    archive.writestr("advisories.txt", sys.argv[2])
+PY
+  }
+  advisory_zip $'Upstream drift\tneeds review\n'
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run --failing --porcelain 2>&1)
+  _assert_exit 'advisories do not fail a successful schedule' 0 "$?"
+  _assert_contains 'failing view includes the advisory row with sanitized text and URL' \
+    $'advisory\twarning\talpha\tNightly\tUpstream drift needs review\thttps://github.test/o/alpha/actions/runs/11' "$out"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+  _assert_contains 'human view shows the advisory' 'scheduled Nightly: Upstream drift needs review' "$out"
+  advisory_zip ''
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+  _assert_not_contains 'a clean latest result clears earlier advisories' 'Upstream drift' "$out"
+  advisory_zip "$(printf '%4097s' oversized)"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+  _assert_exit 'oversized advisory is nonfatal' 0 "$?"
+  _assert_contains 'oversized decompressed member is rejected' 'advisories could not be read' "$out"
+  rm "$advisory_sched/alpha.advisory.zip"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+  _assert_exit 'an unreadable advisory cannot fail CI' 0 "$?"
+  _assert_contains 'an unreadable advisory is visible' 'advisories could not be read' "$out"
+  printf '{"artifacts":[{"name":"unrelated","expired":false,"size_in_bytes":150}]}\n' \
+    >"$advisory_sched/alpha.artifacts.22.json"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+  _assert_not_contains 'unrelated artifacts neither download nor warn' 'advisories could not be read' "$out"
+fi
 
 echo "=== bounded repository pagination ==="
 
@@ -1138,7 +1198,7 @@ if command -v jq >/dev/null 2>&1 && [[ -s $jq_capture ]]; then
 JSON
   jq '.workflow_runs |= reverse' "$fixtures/runs.json" >"$fixtures/runs-reversed.json"
   expected_run=$(_rec 21 'Deploy check' in_progress 2026-01-02T00:00:00Z 1767312000 \
-    https://github.test/o/alpha/actions/runs/21)
+    https://github.test/o/alpha/actions/runs/21 21)
   printf '{"total_count":0,"workflow_runs":[]}\n' >"$fixtures/no-runs.json"
   printf '{"total_count":0}\n' >"$fixtures/no-runs-field.json"
   cat >"$fixtures/workflows.json" <<'JSON'

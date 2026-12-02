@@ -4,8 +4,8 @@
 # Repositories are discovered live from GitHub on every run, so a newly
 # created repository appears without editing this script. One paginated
 # GraphQL query returns each repository's default-branch check rollup plus
-# its open pull requests, and gh's built-in jq turns that into records, so the
-# only runtime dependency is an authenticated `gh`.
+# its open pull requests, and gh's built-in jq turns that into records.
+# Python is only used to read a published advisory artifact.
 
 set -euo pipefail
 
@@ -22,7 +22,7 @@ active workflow on that branch, and each open pull request's rollup.
 
 Options:
   -o, --owner <login>   Owner to inspect (default: the authenticated gh user).
-  -f, --failing         Show only failing or pending items.
+  -f, --failing         Show only failing, pending, or advisory items.
       --include-forks   Include forked repositories.
       --include-archived
                         Include archived repositories.
@@ -35,7 +35,7 @@ Options:
                         color; porcelain output is always plain.
       --porcelain       Print stable key=value summary fields followed by
                         tab-separated repo, credit, sched, stale, schederror,
-                        pr, and truncated records.
+                        advisory, pr, and truncated records.
   -w, --watch           Poll until nothing is pending, then summarize.
                         Checks that have not registered yet read as none.
   -i, --interval <sec>  Poll interval for --watch (default: 30).
@@ -301,8 +301,56 @@ _sched_run_jq='
 def rec: map(tostring | gsub("[[:cntrl:]]"; " ")) | join("\u001f");
 (.workflow_runs // []) | max_by([.created_at, .id]) // empty
 | [.workflow_id, .name, (.conclusion // .status), .created_at,
-   (.created_at | fromdateiso8601), .html_url] | rec'
+   (.created_at | fromdateiso8601), .html_url] + [.id // empty] | rec'
 _sched_workflows_jq='.workflows[] | select(.state == "active") | .id'
+
+# Use Actions artifacts so an Actions-read token does not need Checks-read
+# access to private repositories. The exact artifact name is the opt-in.
+# Read one member without extracting the archive. A small ZIP is not proof
+# of a small member, particularly when inspecting another owner's workflows.
+_read_advisory_archive() {
+  python3 -c '
+import io
+import sys
+import zipfile
+
+try:
+    zipped = sys.stdin.buffer.read(16385)
+    if len(zipped) > 16384:
+        sys.exit(1)
+    with zipfile.ZipFile(io.BytesIO(zipped)) as archive:
+        (entry,) = archive.infolist()
+        if entry.filename != "advisories.txt" or entry.file_size > 4096:
+            sys.exit(1)
+        with archive.open(entry) as data:
+            content = data.read(4097)
+    if len(content) > 4096:
+        sys.exit(1)
+    for line in content.decode("utf-8").split("\n"):
+        safe = "".join(" " if ord(c) < 32 or 127 <= ord(c) <= 159 else c for c in line)
+        if safe.strip():
+            print(safe)
+except (OSError, ValueError, RuntimeError, zipfile.BadZipFile):
+    sys.exit(1)
+'
+}
+
+_fetch_advisories() {
+  local repo=$1 run=$2 workflow=$3 url=$4 found message id size messages
+  local artifact=ci-advisory-v1
+  found=$(gh api -X GET "repos/$_owner/$repo/actions/runs/$run/artifacts" \
+    -f name="$artifact" -F per_page=1 \
+    --jq '.artifacts[] | select(.name == "ci-advisory-v1" and .expired == false) | [.id, .size_in_bytes] | @tsv') ||
+    return 1
+  [[ -n $found ]] || return 0
+  IFS=$'\t' read -r id size <<<"$found"
+  [[ $id =~ ^[0-9]+$ && $size =~ ^[0-9]{1,5}$ ]] && ((10#$size <= 16384)) || return 1
+  messages=$(gh api "repos/$_owner/$repo/actions/artifacts/$id/zip" | _read_advisory_archive) || return 1
+  while IFS= read -r message; do
+    [[ -n $message ]] || continue
+    printf '%s\n' "advisory$_sep$repo$_sep$workflow$_sep$message$_sep$url"
+  done <<<"$messages"
+}
 
 # The rollup can be null even when a scheduled workflow has produced check
 # runs on the current commit. Only configured required checks may recover a
@@ -599,7 +647,7 @@ _sched_state() {
 # _sched_run_jq to pick the newest, costs no extra requests; the responses are
 # only larger.
 _fetch_scheduled_one() {
-  local repo=$1 branch=$2 oid=$3 rollup=$4 out=$5 ids id line name raw created epoch url now cutoff
+  local repo=$1 branch=$2 oid=$3 rollup=$4 out=$5 ids id line name raw created epoch url run now cutoff
   local stale_cutoff
   local failed=0 active=0
   # -X GET is required: gh switches to POST whenever fields are passed.
@@ -638,7 +686,7 @@ _fetch_scheduled_one() {
     fi
     [[ -s $out.$id ]] || continue
     IFS= read -r line <"$out.$id"
-    IFS=$_sep read -r id name raw created epoch url <<<"$line"
+    IFS=$_sep read -r id name raw created epoch url run <<<"$line"
     if [[ ! $epoch =~ ^[0-9]+$ ]] || ((epoch < cutoff)); then
       continue
     fi
@@ -652,6 +700,10 @@ _fetch_scheduled_one() {
       continue
     fi
     printf '%s\n' "sched$_sep$repo$_sep$name$_sep$raw$_sep$created$_sep$url" >>"$out"
+    if [[ $raw == success && $run =~ ^[0-9]+$ ]]; then
+      _fetch_advisories "$repo" "$run" "$name" "$url" >>"$out" 2>/dev/null ||
+        printf '%s\n' "advisory$_sep$repo$_sep$name$_sep""advisories could not be read$_sep$url" >>"$out"
+    fi
   done
   ((failed == 0)) || printf 'schederror%s%s\n' "$_sep" "$repo" >"$out"
 }
@@ -891,6 +943,10 @@ _summarize_scheduled() {
     [[ -n $line ]] || continue
     IFS=$_sep read -r kind repo name raw created url <<<"$line"
     [[ $repo == "$want" && $kind != head ]] || continue
+    if [[ $kind == advisory ]]; then
+      _rows+=("advisory${_sep}warning$_sep$repo$_sep$name$_sep$raw$_sep$created")
+      continue
+    fi
     if [[ $kind == schederror ]]; then
       _sched_errors=$((_sched_errors + 1))
       _rows+=("schederror${_sep}none$_sep$repo")
@@ -943,7 +999,7 @@ _repo_has_problem() {
   for row in ${_rows[@]+"${_rows[@]}"}; do
     IFS=$_sep read -r kind state repo _ <<<"$row"
     [[ $repo == "$want" ]] || continue
-    case $kind in truncated | schederror) return 0 ;; esac
+    case $kind in truncated | schederror | advisory) return 0 ;; esac
     ! _is_problem "$state" || return 0
   done
   return 1
@@ -958,7 +1014,7 @@ _visible() {
   ((_failing == 1)) || return 0
   case $kind in
     repo | credit) _repo_has_problem "$repo" ;;
-    truncated | schederror) return 0 ;;
+    truncated | schederror | advisory) return 0 ;;
     *) _is_problem "$state" ;;
   esac
 }
@@ -1062,6 +1118,13 @@ _print_human() {
         printf '  '
         _badge "$state"
         printf ' scheduled %s: %s (%s)\n' "$name" "$raw" "${created%:*}Z"
+        printf '             %s\n' "$url"
+        ;;
+      advisory)
+        IFS=$_sep read -r kind state repo name raw url <<<"$row"
+        printf '  '
+        _badge warning
+        printf ' scheduled %s: %s\n' "$name" "$raw"
         printf '             %s\n' "$url"
         ;;
       stale)
