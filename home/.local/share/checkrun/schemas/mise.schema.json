@@ -3409,11 +3409,6 @@
           "description": "Directory where mise writes user shims.",
           "type": "string"
         },
-        "shorthands_file": {
-          "description": "[deprecated] File of custom tool shorthands; use `[plugins]` instead.",
-          "type": "string",
-          "deprecated": true
-        },
         "silent": {
           "description": "Hide all output from `mise run` and `mise watch`, including what tasks print, except errors; same as `--silent`.",
           "type": "boolean"
@@ -5004,6 +4999,22 @@
               "items": {
                 "type": "string",
                 "description": "task name and args"
+              }
+            }
+          },
+          "unevaluatedProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "parallel"
+          ],
+          "properties": {
+            "parallel": {
+              "type": "array",
+              "description": "scripts to run in parallel, each in the task's own environment",
+              "items": {
+                "type": "string"
               }
             }
           },
@@ -12639,7 +12650,7 @@
                     },
                     "screen_lock": {
                       "type": "boolean",
-                      "description": "whether the screen locks when the display sleeps or the screen saver starts, as `sysadminctl -screenLock status` reports it for the user running bootstrap"
+                      "description": "whether the screen locks when the display sleeps or the screen saver starts, as `sysadminctl -screenLock status` reports it for the user running bootstrap (pull mode's `--user` account under `mise bootstrap pull`)"
                     }
                   },
                   "additionalProperties": false
