@@ -19,5 +19,6 @@
 selene.toml	Selene publishes no config schema.
 .selene.toml	Selene publishes no config schema.
 vim.yml	A Selene standard-library definition; no schema exists.
+herdr-plugin.toml	Herdr publishes no plugin manifest schema.
 .local/lib/dotfiles/tests/fixtures/*.json	Test fixtures, validated by the tests that read them.
 .local/share/checkrun/schemas/*.json	Pinned JSON Schema payloads and vendored refs; refresh validates them as schemas.
