@@ -540,6 +540,9 @@
         "opencode_api": {
           "type": "boolean"
         },
+        "mcp_resilience": {
+          "type": "boolean"
+        },
         "mcp_skills": {
           "type": "boolean"
         },
@@ -547,6 +550,9 @@
           "type": "boolean"
         },
         "sqlite_fts": {
+          "type": "boolean"
+        },
+        "google_ai_plan": {
           "type": "boolean"
         },
         "browser_stream_tunnel": {

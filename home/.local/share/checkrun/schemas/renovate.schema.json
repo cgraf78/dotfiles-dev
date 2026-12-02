@@ -1,8 +1,8 @@
 {
   "$id": "https://docs.renovatebot.com/renovate-schema.json",
-  "title": "JSON schema for Renovate 45.6.4 config files (https://renovatebot.com/)",
+  "title": "JSON schema for Renovate 45.11.2 config files (https://renovatebot.com/)",
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "x-renovate-version": "45.6.4",
+  "x-renovate-version": "45.11.2",
   "allowComments": true,
   "type": "object",
   "definitions": {
@@ -52612,7 +52612,8 @@
       "type": "object",
       "default": {
         "managerFilePatterns": [
-          "/(^|/)Puppetfile$/"
+          "/(^|/)Puppetfile$/",
+          "/(^|/)metadata\\.json$/"
         ]
       },
       "$ref": "#",
