@@ -1680,6 +1680,13 @@
           "type": "boolean",
           "description": "Use a single lockfile at the monorepo root for descendant config roots. true opts in now, false keeps lockfiles next to subproject configs, and unset keeps the current behavior until the scheduled default flip."
         },
+        "affected_ignore": {
+          "type": "array",
+          "description": "Paths, relative to the monorepo root, whose changes select no project for `mise run --affected`, such as README.md or .github/renovate.json. Uses the same glob syntax as task sources; a path that also matches task_config.global_inputs still selects every project.",
+          "items": {
+            "type": "string"
+          }
+        },
         "task_defaults": {
           "type": "object",
           "description": "Task defaults applied by task name across inferred and explicit workspace projects",
@@ -10956,6 +10963,16 @@
                           "Interactive"
                         ]
                       },
+                      "low_priority_io": {
+                        "type": "boolean",
+                        "description": "write LowPriorityIO, so the job's disk I/O is throttled like background work without lowering its CPU priority",
+                        "default": false
+                      },
+                      "abandon_process_group": {
+                        "type": "boolean",
+                        "description": "write AbandonProcessGroup, so processes the job started in the background keep running after it exits instead of being killed with its process group",
+                        "default": false
+                      },
                       "start_calendar_interval": {
                         "description": "write one or more StartCalendarInterval schedules",
                         "oneOf": [
@@ -11162,6 +11179,16 @@
                           "Adaptive",
                           "Interactive"
                         ]
+                      },
+                      "low_priority_io": {
+                        "type": "boolean",
+                        "description": "write LowPriorityIO, so the job's disk I/O is throttled like background work without lowering its CPU priority",
+                        "default": false
+                      },
+                      "abandon_process_group": {
+                        "type": "boolean",
+                        "description": "write AbandonProcessGroup, so processes the job started in the background keep running after it exits instead of being killed with its process group",
+                        "default": false
                       },
                       "start_calendar_interval": {
                         "description": "write one or more StartCalendarInterval schedules",
@@ -13558,16 +13585,17 @@
             "properties": {
               "image": {
                 "type": "string",
-                "description": "Container image the daemon runs with Docker or Podman, for example `postgres:18`. mise runs it in the foreground, so its output is the daemon's log, and stops it when the daemon stops.",
+                "description": "Container image the daemon runs with Docker, Podman or wslc, for example `postgres:18`. mise runs it in the foreground, so its output is the daemon's log, and stops it when the daemon stops.",
                 "minLength": 1
               },
               "runtime": {
                 "type": "string",
-                "description": "Docker or Podman. `auto` uses Docker when it is on PATH, otherwise Podman. The MISE_CONTAINER_RUNTIME environment variable overrides this with any docker-compatible CLI.",
+                "description": "Docker, Podman or wslc (Windows only). `auto` uses Docker when it is on PATH, otherwise Podman, and on Windows otherwise wslc. The MISE_CONTAINER_RUNTIME environment variable overrides this with any docker-compatible CLI.",
                 "enum": [
                   "auto",
                   "docker",
-                  "podman"
+                  "podman",
+                  "wslc"
                 ]
               },
               "command": {
