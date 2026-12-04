@@ -3409,6 +3409,15 @@
               "default": false,
               "description": "Let a shim run the latest installed version of a tool that no config file selects.",
               "type": "boolean"
+            },
+            "untrusted_config": {
+              "default": "error",
+              "description": "What a shim does when it cannot load a config because it is not trusted: `error` or `skip`.",
+              "type": "string",
+              "enum": [
+                "error",
+                "skip"
+              ]
             }
           }
         },
@@ -12511,6 +12520,11 @@
                 "propertyNames": {
                   "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
                 }
+              },
+              "mise": {
+                "type": "string",
+                "description": "absolute path of the mise executable the account runs, such as /usr/local/libexec/mise; defaults to the mise that runs bootstrap, which the account cannot run when it is under your home directory",
+                "pattern": "^/"
               }
             }
           },
