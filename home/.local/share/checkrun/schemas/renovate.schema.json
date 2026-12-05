@@ -1,8 +1,8 @@
 {
   "$id": "https://docs.renovatebot.com/renovate-schema.json",
-  "title": "JSON schema for Renovate 45.14.1 config files (https://renovatebot.com/)",
+  "title": "JSON schema for Renovate 45.15.3 config files (https://renovatebot.com/)",
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "x-renovate-version": "45.14.1",
+  "x-renovate-version": "45.15.3",
   "allowComments": true,
   "allowTrailingCommas": true,
   "type": "object",

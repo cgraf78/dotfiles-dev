@@ -14,8 +14,7 @@
     "model": {
       "anyOf": [
         {
-          "type": "string",
-          "pattern": "^[^/#]+\\/[^#]+(?:#[^#]+)?$"
+          "$ref": "#/$defs/Config.ModelShort"
         },
         {
           "type": "object",
@@ -101,6 +100,8 @@
             "enum": [
               "provider.use",
               "tool.use",
+              "experimental.tool.auto",
+              "experimental.permission.save",
               "integration.connect",
               "integration.use",
               "mcp.use",
@@ -540,9 +541,6 @@
         "opencode_api": {
           "type": "boolean"
         },
-        "mcp_resilience": {
-          "type": "boolean"
-        },
         "mcp_skills": {
           "type": "boolean"
         },
@@ -569,8 +567,7 @@
                 "model": {
                   "anyOf": [
                     {
-                      "type": "string",
-                      "pattern": "^[^/#]+\\/[^#]+(?:#[^#]+)?$"
+                      "$ref": "#/$defs/Config.ModelShort"
                     },
                     {
                       "type": "object",
@@ -615,8 +612,7 @@
                 "model": {
                   "anyOf": [
                     {
-                      "type": "string",
-                      "pattern": "^[^/#]+\\/[^#]+(?:#[^#]+)?$"
+                      "$ref": "#/$defs/Config.ModelShort"
                     },
                     {
                       "type": "object",
@@ -675,6 +671,8 @@
                 "enum": [
                   "provider.use",
                   "tool.use",
+                  "experimental.tool.auto",
+                  "experimental.permission.save",
                   "integration.connect",
                   "integration.use",
                   "mcp.use",
@@ -1740,6 +1738,10 @@
       ],
       "additionalProperties": false
     },
+    "Config.ModelShort": {
+      "type": "string",
+      "pattern": "^[^/#]+\\/[^#]+(?:#[^#]+)?$"
+    },
     "Permission.Effect": {
       "type": "string",
       "enum": [
@@ -1780,8 +1782,7 @@
         "model": {
           "anyOf": [
             {
-              "type": "string",
-              "pattern": "^[^/#]+\\/[^#]+(?:#[^#]+)?$"
+              "$ref": "#/$defs/Config.ModelShort"
             },
             {
               "type": "object",
@@ -2106,8 +2107,7 @@
         "model": {
           "anyOf": [
             {
-              "type": "string",
-              "pattern": "^[^/#]+\\/[^#]+(?:#[^#]+)?$"
+              "$ref": "#/$defs/Config.ModelShort"
             },
             {
               "type": "object",
@@ -2329,6 +2329,9 @@
         },
         "cacheFormat": {
           "$ref": "#/$defs/Model.CacheFormat"
+        },
+        "requireSignature": {
+          "type": "boolean"
         },
         "mediaInput": {
           "$ref": "#/$defs/Model.MediaInput"
@@ -2568,6 +2571,9 @@
         },
         "cacheFormat": {
           "$ref": "#/$defs/Model.CacheFormat"
+        },
+        "requireSignature": {
+          "type": "boolean"
         },
         "supportsThinkingBlockBinding": {
           "type": "boolean"
