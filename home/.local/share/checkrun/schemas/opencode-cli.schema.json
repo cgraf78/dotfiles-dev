@@ -3205,6 +3205,17 @@
                 }
               ],
               "description": "Show image attachment previews above the prompt input"
+            },
+            "hints": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Show the agent and command palette shortcut hints under the prompt input"
             }
           },
           "additionalProperties": false
