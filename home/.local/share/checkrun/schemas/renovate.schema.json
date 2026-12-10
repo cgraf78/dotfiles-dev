@@ -1,8 +1,8 @@
 {
   "$id": "https://docs.renovatebot.com/renovate-schema.json",
-  "title": "JSON schema for Renovate 45.24.1 config files (https://renovatebot.com/)",
+  "title": "JSON schema for Renovate 45.25.3 config files (https://renovatebot.com/)",
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "x-renovate-version": "45.24.1",
+  "x-renovate-version": "45.25.3",
   "allowComments": true,
   "allowTrailingCommas": true,
   "type": "object",
@@ -50455,6 +50455,12 @@
       ],
       "default": "auto"
     },
+    "pnpmMinimumReleaseAgeExcludePrune": {
+      "description": "Whether pnpm removes entries from the `minimumReleaseAgeExclude` setting of the `pnpm-workspace.yaml` which the updated lock file no longer resolves.\nSee also: https://docs.renovatebot.com/configuration-options/#toolsettingspnpmminimumreleaseageexcludeprune",
+      "markdownDescription": "Whether pnpm removes entries from the `minimumReleaseAgeExclude` setting of the `pnpm-workspace.yaml` which the updated lock file no longer resolves.\n\nSee also: [pnpmMinimumReleaseAgeExcludePrune](https://docs.renovatebot.com/configuration-options/#toolsettingspnpmminimumreleaseageexcludeprune)",
+      "type": "boolean",
+      "default": true
+    },
     "pnpmMinimumReleaseAgeExcludeSecurityUpdates": {
       "description": "Whether security updates add their versions to the `minimumReleaseAgeExclude` setting of the `pnpm-workspace.yaml`. Repo configuration can change this value, unless the global configuration sets it to `false`.\nSee also: https://docs.renovatebot.com/configuration-options/#toolsettingspnpmminimumreleaseageexcludesecurityupdates",
       "markdownDescription": "Whether security updates add their versions to the `minimumReleaseAgeExclude` setting of the `pnpm-workspace.yaml`. Repo configuration can change this value, unless the global configuration sets it to `false`.\n\nSee also: [pnpmMinimumReleaseAgeExcludeSecurityUpdates](https://docs.renovatebot.com/configuration-options/#toolsettingspnpmminimumreleaseageexcludesecurityupdates)",
@@ -63380,6 +63386,9 @@
         },
         "overrideDescription": {
           "$ref": "#/definitions/overrideDescription"
+        },
+        "pnpmMinimumReleaseAgeExcludePrune": {
+          "$ref": "#/definitions/pnpmMinimumReleaseAgeExcludePrune"
         },
         "pnpmMinimumReleaseAgeExcludeSecurityUpdates": {
           "$ref": "#/definitions/pnpmMinimumReleaseAgeExcludeSecurityUpdates"
