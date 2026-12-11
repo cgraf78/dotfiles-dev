@@ -1,8 +1,8 @@
 {
   "$id": "https://docs.renovatebot.com/renovate-schema.json",
-  "title": "JSON schema for Renovate 45.25.3 config files (https://renovatebot.com/)",
+  "title": "JSON schema for Renovate 45.28.5 config files (https://renovatebot.com/)",
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "x-renovate-version": "45.25.3",
+  "x-renovate-version": "45.28.5",
   "allowComments": true,
   "allowTrailingCommas": true,
   "type": "object",
@@ -20213,6 +20213,486 @@
         }
       ]
     },
+    "elm": {
+      "description": "Configuration object for the Elm manager\nSee also: https://docs.renovatebot.com/modules/manager/elm/",
+      "markdownDescription": "Configuration object for the Elm manager\n\nSee also: [elm](https://docs.renovatebot.com/modules/manager/elm/)",
+      "type": "object",
+      "default": {
+        "managerFilePatterns": [
+          "/(^|/)elm\\.json$/"
+        ]
+      },
+      "$ref": "#",
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {
+            "abandonmentThreshold": {
+              "$ref": "#/definitions/abandonmentThreshold"
+            },
+            "addLabels": {
+              "$ref": "#/definitions/addLabels"
+            },
+            "additionalBranchPrefix": {
+              "$ref": "#/definitions/additionalBranchPrefix"
+            },
+            "additionalReviewers": {
+              "$ref": "#/definitions/additionalReviewers"
+            },
+            "assignAutomerge": {
+              "$ref": "#/definitions/assignAutomerge"
+            },
+            "assignees": {
+              "$ref": "#/definitions/assignees"
+            },
+            "assigneesFromCodeOwners": {
+              "$ref": "#/definitions/assigneesFromCodeOwners"
+            },
+            "assigneesSampleSize": {
+              "$ref": "#/definitions/assigneesSampleSize"
+            },
+            "autoApprove": {
+              "$ref": "#/definitions/autoApprove"
+            },
+            "autoReplaceGlobalMatch": {
+              "$ref": "#/definitions/autoReplaceGlobalMatch"
+            },
+            "automerge": {
+              "$ref": "#/definitions/automerge"
+            },
+            "automergeComment": {
+              "$ref": "#/definitions/automergeComment"
+            },
+            "automergeLabel": {
+              "$ref": "#/definitions/automergeLabel"
+            },
+            "automergeSchedule": {
+              "$ref": "#/definitions/automergeSchedule"
+            },
+            "automergeStrategy": {
+              "$ref": "#/definitions/automergeStrategy"
+            },
+            "automergeType": {
+              "$ref": "#/definitions/automergeType"
+            },
+            "azureWorkItemId": {
+              "$ref": "#/definitions/azureWorkItemId"
+            },
+            "bbAutoResolvePrTasks": {
+              "$ref": "#/definitions/bbAutoResolvePrTasks"
+            },
+            "bbUseDefaultReviewers": {
+              "$ref": "#/definitions/bbUseDefaultReviewers"
+            },
+            "branchConcurrentLimit": {
+              "$ref": "#/definitions/branchConcurrentLimit"
+            },
+            "branchName": {
+              "$ref": "#/definitions/branchName"
+            },
+            "branchNameStrict": {
+              "$ref": "#/definitions/branchNameStrict"
+            },
+            "branchPrefix": {
+              "$ref": "#/definitions/branchPrefix"
+            },
+            "branchPrefixOld": {
+              "$ref": "#/definitions/branchPrefixOld"
+            },
+            "branchTopic": {
+              "$ref": "#/definitions/branchTopic"
+            },
+            "bumpVersion": {
+              "$ref": "#/definitions/bumpVersion"
+            },
+            "bumpVersions": {
+              "$ref": "#/definitions/bumpVersions"
+            },
+            "commitBody": {
+              "$ref": "#/definitions/commitBody"
+            },
+            "commitBodyTable": {
+              "$ref": "#/definitions/commitBodyTable"
+            },
+            "commitHourlyLimit": {
+              "$ref": "#/definitions/commitHourlyLimit"
+            },
+            "commitMessage": {
+              "$ref": "#/definitions/commitMessage"
+            },
+            "commitMessageAction": {
+              "$ref": "#/definitions/commitMessageAction"
+            },
+            "commitMessageExtra": {
+              "$ref": "#/definitions/commitMessageExtra"
+            },
+            "commitMessageLowerCase": {
+              "$ref": "#/definitions/commitMessageLowerCase"
+            },
+            "commitMessagePrefix": {
+              "$ref": "#/definitions/commitMessagePrefix"
+            },
+            "commitMessageSuffix": {
+              "$ref": "#/definitions/commitMessageSuffix"
+            },
+            "commitMessageTopic": {
+              "$ref": "#/definitions/commitMessageTopic"
+            },
+            "commitTrailers": {
+              "$ref": "#/definitions/commitTrailers"
+            },
+            "composerIgnorePlatformReqs": {
+              "$ref": "#/definitions/composerIgnorePlatformReqs"
+            },
+            "constraints": {
+              "$ref": "#/definitions/constraints"
+            },
+            "constraintsFiltering": {
+              "$ref": "#/definitions/constraintsFiltering"
+            },
+            "constraintsVersioning": {
+              "$ref": "#/definitions/constraintsVersioning"
+            },
+            "customDatasources": {
+              "$ref": "#/definitions/customDatasources"
+            },
+            "defaultRegistryUrls": {
+              "$ref": "#/definitions/defaultRegistryUrls"
+            },
+            "dependencyDashboardApproval": {
+              "$ref": "#/definitions/dependencyDashboardApproval"
+            },
+            "dependencyDashboardCategory": {
+              "$ref": "#/definitions/dependencyDashboardCategory"
+            },
+            "description": {
+              "$ref": "#/definitions/description"
+            },
+            "digest": {
+              "$ref": "#/definitions/digest"
+            },
+            "draftPR": {
+              "$ref": "#/definitions/draftPR"
+            },
+            "enabled": {
+              "$ref": "#/definitions/enabled"
+            },
+            "encrypted": {
+              "$ref": "#/definitions/encrypted"
+            },
+            "excludeCommitPaths": {
+              "$ref": "#/definitions/excludeCommitPaths"
+            },
+            "expandCodeOwnersGroups": {
+              "$ref": "#/definitions/expandCodeOwnersGroups"
+            },
+            "extends": {
+              "$ref": "#/definitions/extends"
+            },
+            "extractVersion": {
+              "$ref": "#/definitions/extractVersion"
+            },
+            "filterUnavailableUsers": {
+              "$ref": "#/definitions/filterUnavailableUsers"
+            },
+            "followTag": {
+              "$ref": "#/definitions/followTag"
+            },
+            "forkModeDisallowMaintainerEdits": {
+              "$ref": "#/definitions/forkModeDisallowMaintainerEdits"
+            },
+            "gitLabIgnoreApprovals": {
+              "$ref": "#/definitions/gitLabIgnoreApprovals"
+            },
+            "goGetDirs": {
+              "$ref": "#/definitions/goGetDirs"
+            },
+            "group": {
+              "$ref": "#/definitions/group"
+            },
+            "groupName": {
+              "$ref": "#/definitions/groupName"
+            },
+            "groupSingleUpdates": {
+              "$ref": "#/definitions/groupSingleUpdates"
+            },
+            "groupSlug": {
+              "$ref": "#/definitions/groupSlug"
+            },
+            "hashedBranchLength": {
+              "$ref": "#/definitions/hashedBranchLength"
+            },
+            "ignoreDeprecated": {
+              "$ref": "#/definitions/ignoreDeprecated"
+            },
+            "ignoreDeps": {
+              "$ref": "#/definitions/ignoreDeps"
+            },
+            "ignorePaths": {
+              "$ref": "#/definitions/ignorePaths"
+            },
+            "ignorePlugins": {
+              "$ref": "#/definitions/ignorePlugins"
+            },
+            "ignorePresets": {
+              "$ref": "#/definitions/ignorePresets"
+            },
+            "ignoreReviewers": {
+              "$ref": "#/definitions/ignoreReviewers"
+            },
+            "ignoreScripts": {
+              "$ref": "#/definitions/ignoreScripts"
+            },
+            "ignoreTests": {
+              "$ref": "#/definitions/ignoreTests"
+            },
+            "ignoreUnstable": {
+              "$ref": "#/definitions/ignoreUnstable"
+            },
+            "includePaths": {
+              "$ref": "#/definitions/includePaths"
+            },
+            "internalChecksAsSuccess": {
+              "$ref": "#/definitions/internalChecksAsSuccess"
+            },
+            "internalChecksFilter": {
+              "$ref": "#/definitions/internalChecksFilter"
+            },
+            "keepUpdatedLabel": {
+              "$ref": "#/definitions/keepUpdatedLabel"
+            },
+            "labels": {
+              "$ref": "#/definitions/labels"
+            },
+            "lockFileMaintenance": {
+              "$ref": "#/definitions/lockFileMaintenance"
+            },
+            "major": {
+              "$ref": "#/definitions/major"
+            },
+            "managerFilePatterns": {
+              "$ref": "#/definitions/managerFilePatterns"
+            },
+            "maxMajorIncrement": {
+              "$ref": "#/definitions/maxMajorIncrement"
+            },
+            "milestone": {
+              "$ref": "#/definitions/milestone"
+            },
+            "minimumGroupSize": {
+              "$ref": "#/definitions/minimumGroupSize"
+            },
+            "minimumReleaseAge": {
+              "$ref": "#/definitions/minimumReleaseAge"
+            },
+            "minimumReleaseAgeBehaviour": {
+              "$ref": "#/definitions/minimumReleaseAgeBehaviour"
+            },
+            "minimumReleaseAgeBuffer": {
+              "$ref": "#/definitions/minimumReleaseAgeBuffer"
+            },
+            "minimumReleaseAgePackageManager": {
+              "$ref": "#/definitions/minimumReleaseAgePackageManager"
+            },
+            "minimumReleaseAgePackageManagerSync": {
+              "$ref": "#/definitions/minimumReleaseAgePackageManagerSync"
+            },
+            "minor": {
+              "$ref": "#/definitions/minor"
+            },
+            "mode": {
+              "$ref": "#/definitions/mode"
+            },
+            "npmrc": {
+              "$ref": "#/definitions/npmrc"
+            },
+            "npmrcMerge": {
+              "$ref": "#/definitions/npmrcMerge"
+            },
+            "overrideDescription": {
+              "$ref": "#/definitions/overrideDescription"
+            },
+            "packageRules": {
+              "$ref": "#/definitions/packageRules"
+            },
+            "patch": {
+              "$ref": "#/definitions/patch"
+            },
+            "pin": {
+              "$ref": "#/definitions/pin"
+            },
+            "pinDigest": {
+              "$ref": "#/definitions/pinDigest"
+            },
+            "pinDigests": {
+              "$ref": "#/definitions/pinDigests"
+            },
+            "platformAutomerge": {
+              "$ref": "#/definitions/platformAutomerge"
+            },
+            "platformCommit": {
+              "$ref": "#/definitions/platformCommit"
+            },
+            "postUpdateOptions": {
+              "$ref": "#/definitions/postUpdateOptions"
+            },
+            "postUpgradeTasks": {
+              "$ref": "#/definitions/postUpgradeTasks"
+            },
+            "prBodyColumns": {
+              "$ref": "#/definitions/prBodyColumns"
+            },
+            "prBodyDefinitions": {
+              "$ref": "#/definitions/prBodyDefinitions"
+            },
+            "prBodyHeadingDefinitions": {
+              "$ref": "#/definitions/prBodyHeadingDefinitions"
+            },
+            "prBodyNotes": {
+              "$ref": "#/definitions/prBodyNotes"
+            },
+            "prBodyTemplate": {
+              "$ref": "#/definitions/prBodyTemplate"
+            },
+            "prConcurrentLimit": {
+              "$ref": "#/definitions/prConcurrentLimit"
+            },
+            "prCreation": {
+              "$ref": "#/definitions/prCreation"
+            },
+            "prFooter": {
+              "$ref": "#/definitions/prFooter"
+            },
+            "prHeader": {
+              "$ref": "#/definitions/prHeader"
+            },
+            "prHourlyLimit": {
+              "$ref": "#/definitions/prHourlyLimit"
+            },
+            "prNotPendingHours": {
+              "$ref": "#/definitions/prNotPendingHours"
+            },
+            "prTitle": {
+              "$ref": "#/definitions/prTitle"
+            },
+            "prTitleStrict": {
+              "$ref": "#/definitions/prTitleStrict"
+            },
+            "pruneBranchAfterAutomerge": {
+              "$ref": "#/definitions/pruneBranchAfterAutomerge"
+            },
+            "rangeStrategy": {
+              "$ref": "#/definitions/rangeStrategy"
+            },
+            "rebaseLabel": {
+              "$ref": "#/definitions/rebaseLabel"
+            },
+            "rebaseWhen": {
+              "$ref": "#/definitions/rebaseWhen"
+            },
+            "recreateWhen": {
+              "$ref": "#/definitions/recreateWhen"
+            },
+            "registryAliases": {
+              "$ref": "#/definitions/registryAliases"
+            },
+            "registryUrls": {
+              "$ref": "#/definitions/registryUrls"
+            },
+            "replacement": {
+              "$ref": "#/definitions/replacement"
+            },
+            "replacementApproach": {
+              "$ref": "#/definitions/replacementApproach"
+            },
+            "respectLatest": {
+              "$ref": "#/definitions/respectLatest"
+            },
+            "reviewers": {
+              "$ref": "#/definitions/reviewers"
+            },
+            "reviewersFromCodeOwners": {
+              "$ref": "#/definitions/reviewersFromCodeOwners"
+            },
+            "reviewersSampleSize": {
+              "$ref": "#/definitions/reviewersSampleSize"
+            },
+            "rollback": {
+              "$ref": "#/definitions/rollback"
+            },
+            "rollbackPrs": {
+              "$ref": "#/definitions/rollbackPrs"
+            },
+            "schedule": {
+              "$ref": "#/definitions/schedule"
+            },
+            "semanticCommitScope": {
+              "$ref": "#/definitions/semanticCommitScope"
+            },
+            "semanticCommitType": {
+              "$ref": "#/definitions/semanticCommitType"
+            },
+            "semanticCommits": {
+              "$ref": "#/definitions/semanticCommits"
+            },
+            "separateMajorMinor": {
+              "$ref": "#/definitions/separateMajorMinor"
+            },
+            "separateMinorPatch": {
+              "$ref": "#/definitions/separateMinorPatch"
+            },
+            "separateMultipleMajor": {
+              "$ref": "#/definitions/separateMultipleMajor"
+            },
+            "separateMultipleMinor": {
+              "$ref": "#/definitions/separateMultipleMinor"
+            },
+            "skipArtifactsUpdate": {
+              "$ref": "#/definitions/skipArtifactsUpdate"
+            },
+            "skipInstalls": {
+              "$ref": "#/definitions/skipInstalls"
+            },
+            "statusCheckNames": {
+              "$ref": "#/definitions/statusCheckNames"
+            },
+            "statusCheckWhen": {
+              "$ref": "#/definitions/statusCheckWhen"
+            },
+            "stopUpdatingLabel": {
+              "$ref": "#/definitions/stopUpdatingLabel"
+            },
+            "suppressNotifications": {
+              "$ref": "#/definitions/suppressNotifications"
+            },
+            "timezone": {
+              "$ref": "#/definitions/timezone"
+            },
+            "toolSettings": {
+              "$ref": "#/definitions/toolSettings"
+            },
+            "updateInternalDeps": {
+              "$ref": "#/definitions/updateInternalDeps"
+            },
+            "updateNotScheduled": {
+              "$ref": "#/definitions/updateNotScheduled"
+            },
+            "updatePinnedDependencies": {
+              "$ref": "#/definitions/updatePinnedDependencies"
+            },
+            "userStrings": {
+              "$ref": "#/definitions/userStrings"
+            },
+            "versionCompatibility": {
+              "$ref": "#/definitions/versionCompatibility"
+            },
+            "versioning": {
+              "$ref": "#/definitions/versioning"
+            }
+          }
+        }
+      ]
+    },
     "enableHttp2": {
       "description": "Enable got HTTP/2 support.\nSee also: https://docs.renovatebot.com/configuration-options/#hostrulesenablehttp2",
       "markdownDescription": "Enable got HTTP/2 support.\n\nSee also: [enableHttp2](https://docs.renovatebot.com/configuration-options/#hostrulesenablehttp2)",
@@ -20271,6 +20751,7 @@
           "docker-compose",
           "dockerfile",
           "droneci",
+          "elm",
           "fleet",
           "flux",
           "fvm",
@@ -20329,6 +20810,7 @@
           "puppet",
           "pyenv",
           "quadlet",
+          "rebar",
           "renovate-config",
           "ruby-version",
           "runtime-version",
@@ -31755,7 +32237,8 @@
             "terraform-provider",
             "typst",
             "unity3d",
-            "unity3d-packages"
+            "unity3d-packages",
+            "unpkg"
           ]
         },
         {
@@ -37318,6 +37801,8 @@
                   "docker",
                   "dotnet",
                   "elixir",
+                  "elm",
+                  "erlang",
                   "golang",
                   "haskell",
                   "helm",
@@ -37358,6 +37843,8 @@
                 "docker",
                 "dotnet",
                 "elixir",
+                "elm",
+                "erlang",
                 "golang",
                 "haskell",
                 "helm",
@@ -37534,7 +38021,8 @@
                   "terraform-provider",
                   "typst",
                   "unity3d",
-                  "unity3d-packages"
+                  "unity3d-packages",
+                  "unpkg"
                 ]
               },
               {
@@ -37632,7 +38120,8 @@
                 "terraform-provider",
                 "typst",
                 "unity3d",
-                "unity3d-packages"
+                "unity3d-packages",
+                "unpkg"
               ]
             },
             {
@@ -37748,6 +38237,7 @@
                   "docker-compose",
                   "dockerfile",
                   "droneci",
+                  "elm",
                   "fleet",
                   "flux",
                   "fvm",
@@ -37806,6 +38296,7 @@
                   "puppet",
                   "pyenv",
                   "quadlet",
+                  "rebar",
                   "renovate-config",
                   "ruby-version",
                   "runtime-version",
@@ -37884,6 +38375,7 @@
                 "docker-compose",
                 "dockerfile",
                 "droneci",
+                "elm",
                 "fleet",
                 "flux",
                 "fvm",
@@ -37942,6 +38434,7 @@
                 "puppet",
                 "pyenv",
                 "quadlet",
+                "rebar",
                 "renovate-config",
                 "ruby-version",
                 "runtime-version",
@@ -54089,6 +54582,486 @@
       "markdownDescription": "Match against requests that only read data and do not mutate anything.\n\nSee also: [readOnly](https://docs.renovatebot.com/configuration-options/#hostrulesreadonly)",
       "type": "boolean"
     },
+    "rebar": {
+      "description": "Configuration object for the Rebar manager\nSee also: https://docs.renovatebot.com/modules/manager/rebar/",
+      "markdownDescription": "Configuration object for the Rebar manager\n\nSee also: [rebar](https://docs.renovatebot.com/modules/manager/rebar/)",
+      "type": "object",
+      "default": {
+        "managerFilePatterns": [
+          "/(^|/)rebar\\.config$/"
+        ]
+      },
+      "$ref": "#",
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {
+            "abandonmentThreshold": {
+              "$ref": "#/definitions/abandonmentThreshold"
+            },
+            "addLabels": {
+              "$ref": "#/definitions/addLabels"
+            },
+            "additionalBranchPrefix": {
+              "$ref": "#/definitions/additionalBranchPrefix"
+            },
+            "additionalReviewers": {
+              "$ref": "#/definitions/additionalReviewers"
+            },
+            "assignAutomerge": {
+              "$ref": "#/definitions/assignAutomerge"
+            },
+            "assignees": {
+              "$ref": "#/definitions/assignees"
+            },
+            "assigneesFromCodeOwners": {
+              "$ref": "#/definitions/assigneesFromCodeOwners"
+            },
+            "assigneesSampleSize": {
+              "$ref": "#/definitions/assigneesSampleSize"
+            },
+            "autoApprove": {
+              "$ref": "#/definitions/autoApprove"
+            },
+            "autoReplaceGlobalMatch": {
+              "$ref": "#/definitions/autoReplaceGlobalMatch"
+            },
+            "automerge": {
+              "$ref": "#/definitions/automerge"
+            },
+            "automergeComment": {
+              "$ref": "#/definitions/automergeComment"
+            },
+            "automergeLabel": {
+              "$ref": "#/definitions/automergeLabel"
+            },
+            "automergeSchedule": {
+              "$ref": "#/definitions/automergeSchedule"
+            },
+            "automergeStrategy": {
+              "$ref": "#/definitions/automergeStrategy"
+            },
+            "automergeType": {
+              "$ref": "#/definitions/automergeType"
+            },
+            "azureWorkItemId": {
+              "$ref": "#/definitions/azureWorkItemId"
+            },
+            "bbAutoResolvePrTasks": {
+              "$ref": "#/definitions/bbAutoResolvePrTasks"
+            },
+            "bbUseDefaultReviewers": {
+              "$ref": "#/definitions/bbUseDefaultReviewers"
+            },
+            "branchConcurrentLimit": {
+              "$ref": "#/definitions/branchConcurrentLimit"
+            },
+            "branchName": {
+              "$ref": "#/definitions/branchName"
+            },
+            "branchNameStrict": {
+              "$ref": "#/definitions/branchNameStrict"
+            },
+            "branchPrefix": {
+              "$ref": "#/definitions/branchPrefix"
+            },
+            "branchPrefixOld": {
+              "$ref": "#/definitions/branchPrefixOld"
+            },
+            "branchTopic": {
+              "$ref": "#/definitions/branchTopic"
+            },
+            "bumpVersion": {
+              "$ref": "#/definitions/bumpVersion"
+            },
+            "bumpVersions": {
+              "$ref": "#/definitions/bumpVersions"
+            },
+            "commitBody": {
+              "$ref": "#/definitions/commitBody"
+            },
+            "commitBodyTable": {
+              "$ref": "#/definitions/commitBodyTable"
+            },
+            "commitHourlyLimit": {
+              "$ref": "#/definitions/commitHourlyLimit"
+            },
+            "commitMessage": {
+              "$ref": "#/definitions/commitMessage"
+            },
+            "commitMessageAction": {
+              "$ref": "#/definitions/commitMessageAction"
+            },
+            "commitMessageExtra": {
+              "$ref": "#/definitions/commitMessageExtra"
+            },
+            "commitMessageLowerCase": {
+              "$ref": "#/definitions/commitMessageLowerCase"
+            },
+            "commitMessagePrefix": {
+              "$ref": "#/definitions/commitMessagePrefix"
+            },
+            "commitMessageSuffix": {
+              "$ref": "#/definitions/commitMessageSuffix"
+            },
+            "commitMessageTopic": {
+              "$ref": "#/definitions/commitMessageTopic"
+            },
+            "commitTrailers": {
+              "$ref": "#/definitions/commitTrailers"
+            },
+            "composerIgnorePlatformReqs": {
+              "$ref": "#/definitions/composerIgnorePlatformReqs"
+            },
+            "constraints": {
+              "$ref": "#/definitions/constraints"
+            },
+            "constraintsFiltering": {
+              "$ref": "#/definitions/constraintsFiltering"
+            },
+            "constraintsVersioning": {
+              "$ref": "#/definitions/constraintsVersioning"
+            },
+            "customDatasources": {
+              "$ref": "#/definitions/customDatasources"
+            },
+            "defaultRegistryUrls": {
+              "$ref": "#/definitions/defaultRegistryUrls"
+            },
+            "dependencyDashboardApproval": {
+              "$ref": "#/definitions/dependencyDashboardApproval"
+            },
+            "dependencyDashboardCategory": {
+              "$ref": "#/definitions/dependencyDashboardCategory"
+            },
+            "description": {
+              "$ref": "#/definitions/description"
+            },
+            "digest": {
+              "$ref": "#/definitions/digest"
+            },
+            "draftPR": {
+              "$ref": "#/definitions/draftPR"
+            },
+            "enabled": {
+              "$ref": "#/definitions/enabled"
+            },
+            "encrypted": {
+              "$ref": "#/definitions/encrypted"
+            },
+            "excludeCommitPaths": {
+              "$ref": "#/definitions/excludeCommitPaths"
+            },
+            "expandCodeOwnersGroups": {
+              "$ref": "#/definitions/expandCodeOwnersGroups"
+            },
+            "extends": {
+              "$ref": "#/definitions/extends"
+            },
+            "extractVersion": {
+              "$ref": "#/definitions/extractVersion"
+            },
+            "filterUnavailableUsers": {
+              "$ref": "#/definitions/filterUnavailableUsers"
+            },
+            "followTag": {
+              "$ref": "#/definitions/followTag"
+            },
+            "forkModeDisallowMaintainerEdits": {
+              "$ref": "#/definitions/forkModeDisallowMaintainerEdits"
+            },
+            "gitLabIgnoreApprovals": {
+              "$ref": "#/definitions/gitLabIgnoreApprovals"
+            },
+            "goGetDirs": {
+              "$ref": "#/definitions/goGetDirs"
+            },
+            "group": {
+              "$ref": "#/definitions/group"
+            },
+            "groupName": {
+              "$ref": "#/definitions/groupName"
+            },
+            "groupSingleUpdates": {
+              "$ref": "#/definitions/groupSingleUpdates"
+            },
+            "groupSlug": {
+              "$ref": "#/definitions/groupSlug"
+            },
+            "hashedBranchLength": {
+              "$ref": "#/definitions/hashedBranchLength"
+            },
+            "ignoreDeprecated": {
+              "$ref": "#/definitions/ignoreDeprecated"
+            },
+            "ignoreDeps": {
+              "$ref": "#/definitions/ignoreDeps"
+            },
+            "ignorePaths": {
+              "$ref": "#/definitions/ignorePaths"
+            },
+            "ignorePlugins": {
+              "$ref": "#/definitions/ignorePlugins"
+            },
+            "ignorePresets": {
+              "$ref": "#/definitions/ignorePresets"
+            },
+            "ignoreReviewers": {
+              "$ref": "#/definitions/ignoreReviewers"
+            },
+            "ignoreScripts": {
+              "$ref": "#/definitions/ignoreScripts"
+            },
+            "ignoreTests": {
+              "$ref": "#/definitions/ignoreTests"
+            },
+            "ignoreUnstable": {
+              "$ref": "#/definitions/ignoreUnstable"
+            },
+            "includePaths": {
+              "$ref": "#/definitions/includePaths"
+            },
+            "internalChecksAsSuccess": {
+              "$ref": "#/definitions/internalChecksAsSuccess"
+            },
+            "internalChecksFilter": {
+              "$ref": "#/definitions/internalChecksFilter"
+            },
+            "keepUpdatedLabel": {
+              "$ref": "#/definitions/keepUpdatedLabel"
+            },
+            "labels": {
+              "$ref": "#/definitions/labels"
+            },
+            "lockFileMaintenance": {
+              "$ref": "#/definitions/lockFileMaintenance"
+            },
+            "major": {
+              "$ref": "#/definitions/major"
+            },
+            "managerFilePatterns": {
+              "$ref": "#/definitions/managerFilePatterns"
+            },
+            "maxMajorIncrement": {
+              "$ref": "#/definitions/maxMajorIncrement"
+            },
+            "milestone": {
+              "$ref": "#/definitions/milestone"
+            },
+            "minimumGroupSize": {
+              "$ref": "#/definitions/minimumGroupSize"
+            },
+            "minimumReleaseAge": {
+              "$ref": "#/definitions/minimumReleaseAge"
+            },
+            "minimumReleaseAgeBehaviour": {
+              "$ref": "#/definitions/minimumReleaseAgeBehaviour"
+            },
+            "minimumReleaseAgeBuffer": {
+              "$ref": "#/definitions/minimumReleaseAgeBuffer"
+            },
+            "minimumReleaseAgePackageManager": {
+              "$ref": "#/definitions/minimumReleaseAgePackageManager"
+            },
+            "minimumReleaseAgePackageManagerSync": {
+              "$ref": "#/definitions/minimumReleaseAgePackageManagerSync"
+            },
+            "minor": {
+              "$ref": "#/definitions/minor"
+            },
+            "mode": {
+              "$ref": "#/definitions/mode"
+            },
+            "npmrc": {
+              "$ref": "#/definitions/npmrc"
+            },
+            "npmrcMerge": {
+              "$ref": "#/definitions/npmrcMerge"
+            },
+            "overrideDescription": {
+              "$ref": "#/definitions/overrideDescription"
+            },
+            "packageRules": {
+              "$ref": "#/definitions/packageRules"
+            },
+            "patch": {
+              "$ref": "#/definitions/patch"
+            },
+            "pin": {
+              "$ref": "#/definitions/pin"
+            },
+            "pinDigest": {
+              "$ref": "#/definitions/pinDigest"
+            },
+            "pinDigests": {
+              "$ref": "#/definitions/pinDigests"
+            },
+            "platformAutomerge": {
+              "$ref": "#/definitions/platformAutomerge"
+            },
+            "platformCommit": {
+              "$ref": "#/definitions/platformCommit"
+            },
+            "postUpdateOptions": {
+              "$ref": "#/definitions/postUpdateOptions"
+            },
+            "postUpgradeTasks": {
+              "$ref": "#/definitions/postUpgradeTasks"
+            },
+            "prBodyColumns": {
+              "$ref": "#/definitions/prBodyColumns"
+            },
+            "prBodyDefinitions": {
+              "$ref": "#/definitions/prBodyDefinitions"
+            },
+            "prBodyHeadingDefinitions": {
+              "$ref": "#/definitions/prBodyHeadingDefinitions"
+            },
+            "prBodyNotes": {
+              "$ref": "#/definitions/prBodyNotes"
+            },
+            "prBodyTemplate": {
+              "$ref": "#/definitions/prBodyTemplate"
+            },
+            "prConcurrentLimit": {
+              "$ref": "#/definitions/prConcurrentLimit"
+            },
+            "prCreation": {
+              "$ref": "#/definitions/prCreation"
+            },
+            "prFooter": {
+              "$ref": "#/definitions/prFooter"
+            },
+            "prHeader": {
+              "$ref": "#/definitions/prHeader"
+            },
+            "prHourlyLimit": {
+              "$ref": "#/definitions/prHourlyLimit"
+            },
+            "prNotPendingHours": {
+              "$ref": "#/definitions/prNotPendingHours"
+            },
+            "prTitle": {
+              "$ref": "#/definitions/prTitle"
+            },
+            "prTitleStrict": {
+              "$ref": "#/definitions/prTitleStrict"
+            },
+            "pruneBranchAfterAutomerge": {
+              "$ref": "#/definitions/pruneBranchAfterAutomerge"
+            },
+            "rangeStrategy": {
+              "$ref": "#/definitions/rangeStrategy"
+            },
+            "rebaseLabel": {
+              "$ref": "#/definitions/rebaseLabel"
+            },
+            "rebaseWhen": {
+              "$ref": "#/definitions/rebaseWhen"
+            },
+            "recreateWhen": {
+              "$ref": "#/definitions/recreateWhen"
+            },
+            "registryAliases": {
+              "$ref": "#/definitions/registryAliases"
+            },
+            "registryUrls": {
+              "$ref": "#/definitions/registryUrls"
+            },
+            "replacement": {
+              "$ref": "#/definitions/replacement"
+            },
+            "replacementApproach": {
+              "$ref": "#/definitions/replacementApproach"
+            },
+            "respectLatest": {
+              "$ref": "#/definitions/respectLatest"
+            },
+            "reviewers": {
+              "$ref": "#/definitions/reviewers"
+            },
+            "reviewersFromCodeOwners": {
+              "$ref": "#/definitions/reviewersFromCodeOwners"
+            },
+            "reviewersSampleSize": {
+              "$ref": "#/definitions/reviewersSampleSize"
+            },
+            "rollback": {
+              "$ref": "#/definitions/rollback"
+            },
+            "rollbackPrs": {
+              "$ref": "#/definitions/rollbackPrs"
+            },
+            "schedule": {
+              "$ref": "#/definitions/schedule"
+            },
+            "semanticCommitScope": {
+              "$ref": "#/definitions/semanticCommitScope"
+            },
+            "semanticCommitType": {
+              "$ref": "#/definitions/semanticCommitType"
+            },
+            "semanticCommits": {
+              "$ref": "#/definitions/semanticCommits"
+            },
+            "separateMajorMinor": {
+              "$ref": "#/definitions/separateMajorMinor"
+            },
+            "separateMinorPatch": {
+              "$ref": "#/definitions/separateMinorPatch"
+            },
+            "separateMultipleMajor": {
+              "$ref": "#/definitions/separateMultipleMajor"
+            },
+            "separateMultipleMinor": {
+              "$ref": "#/definitions/separateMultipleMinor"
+            },
+            "skipArtifactsUpdate": {
+              "$ref": "#/definitions/skipArtifactsUpdate"
+            },
+            "skipInstalls": {
+              "$ref": "#/definitions/skipInstalls"
+            },
+            "statusCheckNames": {
+              "$ref": "#/definitions/statusCheckNames"
+            },
+            "statusCheckWhen": {
+              "$ref": "#/definitions/statusCheckWhen"
+            },
+            "stopUpdatingLabel": {
+              "$ref": "#/definitions/stopUpdatingLabel"
+            },
+            "suppressNotifications": {
+              "$ref": "#/definitions/suppressNotifications"
+            },
+            "timezone": {
+              "$ref": "#/definitions/timezone"
+            },
+            "toolSettings": {
+              "$ref": "#/definitions/toolSettings"
+            },
+            "updateInternalDeps": {
+              "$ref": "#/definitions/updateInternalDeps"
+            },
+            "updateNotScheduled": {
+              "$ref": "#/definitions/updateNotScheduled"
+            },
+            "updatePinnedDependencies": {
+              "$ref": "#/definitions/updatePinnedDependencies"
+            },
+            "userStrings": {
+              "$ref": "#/definitions/userStrings"
+            },
+            "versionCompatibility": {
+              "$ref": "#/definitions/versionCompatibility"
+            },
+            "versioning": {
+              "$ref": "#/definitions/versioning"
+            }
+          }
+        }
+      ]
+    },
     "rebaseLabel": {
       "description": "Label to request a rebase from Renovate.\nSee also: https://docs.renovatebot.com/configuration-options/#rebaselabel",
       "markdownDescription": "Label to request a rebase from Renovate.\n\nSee also: [rebaseLabel](https://docs.renovatebot.com/configuration-options/#rebaselabel)",
@@ -67672,6 +68645,9 @@
     "droneci": {
       "$ref": "#/definitions/droneci"
     },
+    "elm": {
+      "$ref": "#/definitions/elm"
+    },
     "enabled": {
       "$ref": "#/definitions/enabled"
     },
@@ -68091,6 +69067,9 @@
     },
     "rangeStrategy": {
       "$ref": "#/definitions/rangeStrategy"
+    },
+    "rebar": {
+      "$ref": "#/definitions/rebar"
     },
     "rebaseLabel": {
       "$ref": "#/definitions/rebaseLabel"
