@@ -1,8 +1,8 @@
 {
   "$id": "https://docs.renovatebot.com/renovate-schema.json",
-  "title": "JSON schema for Renovate 45.28.5 config files (https://renovatebot.com/)",
+  "title": "JSON schema for Renovate 45.30.2 config files (https://renovatebot.com/)",
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "x-renovate-version": "45.28.5",
+  "x-renovate-version": "45.30.2",
   "allowComments": true,
   "allowTrailingCommas": true,
   "type": "object",
@@ -14056,6 +14056,10 @@
         "jb": {
           "type": "string",
           "description": "A constraint for the `jb` Containerbase tool"
+        },
+        "julia": {
+          "type": "string",
+          "description": "A constraint for the `julia` Containerbase tool"
         },
         "kustomize": {
           "type": "string",
@@ -32971,6 +32975,11 @@
         "jb": {
           "type": "object",
           "description": "Install the `jb` Containerbase tool",
+          "additionalProperties": false
+        },
+        "julia": {
+          "type": "object",
+          "description": "Install the `julia` Containerbase tool",
           "additionalProperties": false
         },
         "kustomize": {

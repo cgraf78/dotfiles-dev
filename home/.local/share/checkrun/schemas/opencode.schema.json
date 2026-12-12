@@ -509,7 +509,7 @@
           }
         ]
       },
-      "description": "Named ways to get a token from a company identity provider, which providers and remote MCP servers name in `identity`. Requires the identities flag."
+      "description": "Named ways to get a token from a company identity provider, which providers and remote MCP servers name in `identity`."
     },
     "experimental": {
       "type": "object",
@@ -547,6 +547,9 @@
         "codemode_repl": {
           "type": "boolean"
         },
+        "codemode_shell_timeout": {
+          "type": "boolean"
+        },
         "codemode_agents": {
           "type": "boolean"
         },
@@ -562,22 +565,19 @@
         "opencode_api": {
           "type": "boolean"
         },
-        "mcp_skills": {
+        "compaction_jobs": {
           "type": "boolean"
         },
-        "compaction_jobs": {
+        "session_tools": {
           "type": "boolean"
         },
         "sqlite_fts": {
           "type": "boolean"
         },
-        "litellm": {
+        "portkey": {
           "type": "boolean"
         },
         "browser_stream_tunnel": {
-          "type": "boolean"
-        },
-        "identities": {
           "type": "boolean"
         },
         "rich_media": {
@@ -2593,7 +2593,8 @@
             "video",
             "realtime",
             "embedding",
-            "transcription"
+            "transcription",
+            "speech"
           ]
         },
         {
