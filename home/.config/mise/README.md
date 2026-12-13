@@ -27,3 +27,8 @@ Use shdeps for system packages, repository dependencies, bootstrap ordering,
 custom lifecycle hooks, and tools that mise cannot manage cleanly. Neovim
 treats both providers as authoritative and uses Mason only when their commands
 are absent.
+
+Checkrun's Rust advisory checker uses the prebuilt `cargo-audit` pinned here
+to the shared Rust CI version. The release omits native ARM64 musl. Shdeps
+provides `yamllint` from the native package on supported desktop package
+managers. Both are provisioned by `dot update`.
