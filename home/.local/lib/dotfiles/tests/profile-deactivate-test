@@ -148,7 +148,7 @@ dot_managed_block_strip() {
 deactivate
 
 # shellcheck disable=SC2088 # Git stores this portable include literally.
-if git config --global --get-all include.path | grep -Fxq '~/.config/git/config'; then
+if git config --global --get-all include.path | grep -Fx '~/.config/git/config' >/dev/null; then
   _fail 'profile deactivation retained the dev Git include'
 else
   _pass 'profile deactivation removes the exact dev Git include'
@@ -395,7 +395,7 @@ else
   _pass 'profile deactivation stops when receipt retirement fails'
 fi
 # shellcheck disable=SC2088 # Git stores this portable include literally.
-if git config --global --get-all include.path | grep -Fxq '~/.config/git/config'; then
+if git config --global --get-all include.path | grep -Fx '~/.config/git/config' >/dev/null; then
   _pass 'profile deactivation failure preserves later legacy-managed state'
 else
   _fail 'profile deactivation failure preserves later legacy-managed state'

@@ -6,6 +6,11 @@
 # nested-root errors because biome.json lives in this same policy directory.
 */.config/checkrun/*.json
 
+# These pinned upstream schema payloads exceed Biome's size limit. Keep
+# backend lint disabled only for them, with schema enforcement still available.
+*/.local/share/checkrun/schemas/biome.schema.json
+*/.local/share/checkrun/schemas/renovate.schema.json
+
 # Claude Code slash-command files intentionally start with metadata rather than
 # a level-1 heading, which makes markdown style lint noisy. Spelling can still
 # run because command prose is user-authored.

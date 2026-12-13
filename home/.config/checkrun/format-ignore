@@ -13,6 +13,10 @@
 # would churn on every lockfile refresh.
 */mise.lock
 
+# Dot's timeout helper runs as both POSIX shell and Python. Formatting it as
+# either language can break its other entry point.
+*/lib/dot/public/test-timeout-v1
+
 # Pinned public schema payloads are vendored runtime data. Keep schema/parser
 # validation available, but avoid reformatting upstream payloads.
 */.local/share/checkrun/schemas/*.schema.json

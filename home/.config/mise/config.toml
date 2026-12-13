@@ -58,3 +58,8 @@
 # See the note above for why rumdl uses `github:` instead of `aqua:`.
 "github:reteps/dockerfmt" = "latest"
 "github:rvben/rumdl" = "latest"
+
+# RustSec publishes multiple tools from this repository. Select cargo-audit's
+# release tags and keep the version aligned with shared Rust CI. The direct
+# backend locks the native Apple Silicon archive with CI's Mise version.
+"github:rustsec/rustsec" = { version = "0.22.2", version_prefix = "cargo-audit/v", bin = "cargo-audit" }

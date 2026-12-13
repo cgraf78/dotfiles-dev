@@ -529,9 +529,9 @@ dot_codex_config_merge() {
   # state without an unlink-before-refresh failure window.
   _merge_codex_agentguard_config \
     "$agentguard_src" "$dst" "$agentguard_reconciler" || {
-    dev_profile_state_abort || true
-    return 1
-  }
+      dev_profile_state_abort || true
+      return 1
+    }
 
   for source in "${config_sources[@]}"; do
     _merge_codex_config "$source" "$dst" || {

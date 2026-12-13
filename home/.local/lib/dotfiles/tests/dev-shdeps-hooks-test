@@ -67,6 +67,21 @@ _assert_eq 'bpftrace: dependency stays disabled' '' "$_bpftrace_deps"
 
 _mise_config=$(<"$REAL_HOME/.config/mise/config.toml")
 _mise_lock=$(<"$REAL_HOME/.config/mise/mise.lock")
+_cargo_audit_config=$(awk '/^"github:rustsec\/rustsec" = / { print; exit }' <<<"$_mise_config")
+_assert_contains 'cargo-audit: Mise selects releases for this tool by tag prefix' \
+  'version_prefix = "cargo-audit/v"' "$_cargo_audit_config"
+_cargo_audit_macos_arm_url=$(awk '
+  /^\[/ { selected = ($0 == "[tools.\"github:rustsec/rustsec\".\"platforms.macos-arm64\"]") }
+  selected && /^url = / { print; exit }
+' <<<"$_mise_lock")
+_assert_contains 'cargo-audit: Apple Silicon lock uses the native release asset' \
+  'cargo-audit-aarch64-apple-darwin-' "$_cargo_audit_macos_arm_url"
+_yamllint_dep=$(awk '$1 == "yamllint" { print; exit }' <<<"$deps")
+_assert_eq 'yamllint: package provider owns the runtime executable' \
+  'pkg yamllint' "$(awk '{ print $2, $3 }' <<<"$_yamllint_dep")"
+_assert_contains 'yamllint: Android is excluded from the desktop package route' \
+  'os:!android' "$_yamllint_dep"
+
 _neocmakelsp_shdeps=$(awk '$1 == "Decodetalkers/neocmakelsp" || \
   $1 == "neocmakelsp/neocmakelsp" || ($1 == "neocmakelsp" && $2 != "pkg") { print }' \
   "$REAL_HOME/.config/shdeps/30-dev.conf")
