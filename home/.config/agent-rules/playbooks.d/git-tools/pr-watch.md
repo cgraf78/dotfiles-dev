@@ -23,9 +23,12 @@ names that wrapper first; it says how to run this watcher, if at all.
   final line, `result: <status> reason=<word> prs=<list>`, restates the
   outcome.
 - Act on its exit status:
-  - `0`: every pull request is done: checks green, or merged once auto-merge
-    is on. Read each `pr=` line's `reason`: `review-required` or
-    `changes-requested` means green checks still waiting on review.
+  - `0`: every pull request is done: checks green, no CI, or merged once
+    auto-merge is on. Read each `pr=` line's `reason`: `review-required` or
+    `changes-requested` means green checks still waiting on review, and
+    `no-ci` means the repository runs no CI, so `git pr-land` may land it:
+    report it under the base no-checks rule (local tests are the only
+    verification), never as green.
   - `1`: one needs action, and the whole watch ends. `check` lines name
     failing checks and each `run:` line is a command that prints a failed
     job's full log, also while the rest of its workflow run is still going.
