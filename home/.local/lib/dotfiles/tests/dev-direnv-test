@@ -181,7 +181,7 @@ _assert_eq 'gate: the original hook sees the command status' 'orig-saw=255' "$st
 : >"$hook_log"
 (cd "$work/withrc/sub/deep" && _direnv_hook)
 _assert_file_content 'gate: re-source still exports exactly once' 'EXPORT-CALLED' "$hook_log"
-if declare -f _dot_direnv_hook_orig | grep -q upward; then
+if declare -f _dot_direnv_hook_orig | grep upward >/dev/null; then
   _fail 'gate: orig stays raw across re-sources (no gate-on-gate recursion)'
 else
   _pass 'gate: orig stays raw across re-sources (no gate-on-gate recursion)'

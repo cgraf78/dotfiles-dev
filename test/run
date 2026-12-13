@@ -387,19 +387,19 @@ fi
 if [[ $mode == --provider-compatibility ]]; then
   [[ -f $DOT_TEST_YQ_MERGE_BLOCK_MARKER &&
     $(<"$DOT_TEST_YQ_MERGE_BLOCK_MARKER") == executed ]] || {
-    echo 'provider compatibility did not execute the real-yq merge block' >&2
-    exit 1
-  }
+      echo 'provider compatibility did not execute the real-yq merge block' >&2
+      exit 1
+    }
   [[ -f $DOT_TEST_NODE_PROJECTION_MARKER &&
     $(<"$DOT_TEST_NODE_PROJECTION_MARKER") == executed ]] || {
-    echo 'provider compatibility did not execute the real-Node projection block' >&2
-    exit 1
-  }
+      echo 'provider compatibility did not execute the real-Node projection block' >&2
+      exit 1
+    }
   [[ -f $DOT_TEST_VSCODE_HISTORY_MARKER &&
     $(<"$DOT_TEST_VSCODE_HISTORY_MARKER") == executed ]] || {
-    echo 'provider compatibility did not execute the live retirement-history guard' >&2
-    exit 1
-  }
+      echo 'provider compatibility did not execute the live retirement-history guard' >&2
+      exit 1
+    }
 fi
 
 case ${PREFIX:-} in

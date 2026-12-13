@@ -326,7 +326,7 @@ SH
   check_contains 'Deployed Selene policy preserves unused-variable warnings' .config/checkrun/selene.toml 'unused_variable = "warn"'
   check_not_contains 'Deployed Selene policy is not weakened for repository fixtures' .config/checkrun/selene.toml 'unused_variable = "allow"'
   if [[ $(<"$owner_root/.selene.toml") == *'unused_variable = "allow"'* &&
-  $(<"$owner_root/.selene.toml") == *'global_usage = "allow"'* ]]; then
+    $(<"$owner_root/.selene.toml") == *'global_usage = "allow"'* ]]; then
     printf 'PASS: repository-only Selene exceptions stay outside deployed policy\n'
     pass=$((pass + 1))
   else

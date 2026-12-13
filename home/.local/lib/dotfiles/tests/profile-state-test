@@ -1038,9 +1038,9 @@ producer_receipt_root=$(_dev_profile_state_root) || {
 }
 producer_receipt_key=$(_dev_profile_state_key \
   vscode-extensions "$producer_registry") || {
-  _fail 'VS Code producer computes its profile-state receipt key'
-  _test_summary
-}
+    _fail 'VS Code producer computes its profile-state receipt key'
+    _test_summary
+  }
 producer_receipt=$producer_receipt_root/$producer_receipt_key.json
 _assert_file_exists 'VS Code producer records extension ownership' "$producer_receipt"
 if [[ -L $producer_link && $(readlink "$producer_link") == "$producer_target" ]]; then

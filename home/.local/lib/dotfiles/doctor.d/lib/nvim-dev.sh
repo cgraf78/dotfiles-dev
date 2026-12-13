@@ -81,7 +81,7 @@ _dr_dev_nvim_probe() {
   # own status, so a run that used up the deadline without a result counts too.
   if [[ $status -eq 124 || $status -eq 137 ]] ||
     [[ ! -f $dir/result && $((SECONDS - started)) -ge $_DR_DEV_NVIM_PROBE_TIMEOUT ]]; then
-    REPLY=timeout
+    REPLY='timeout'
   elif [[ -f $dir/result ]]; then
     REPLY=complete
   else
@@ -116,7 +116,7 @@ _dr_check_nvim_lsp_policy() {
   fi
   _DR_DEV_NVIM_TIMEOUT_BIN=''
   if command -v timeout >/dev/null 2>&1; then
-    _DR_DEV_NVIM_TIMEOUT_BIN=timeout
+    _DR_DEV_NVIM_TIMEOUT_BIN='timeout'
   elif command -v gtimeout >/dev/null 2>&1; then
     _DR_DEV_NVIM_TIMEOUT_BIN=gtimeout
   fi

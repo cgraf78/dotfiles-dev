@@ -226,9 +226,9 @@ _merge_grok_sandbox_layer() {
   # file, the user's own included, so a bad layer is never written.
   jq -e "$_GROK_SANDBOX_SCHEMA_JQ"'grok_profiles_valid' <<<"$layer_json" \
     >/dev/null 2>&1 || {
-    dot_hook_warn "    warning: invalid Grok sandbox layer $src; preserving $dst"
-    return 1
-  }
+      dot_hook_warn "    warning: invalid Grok sandbox layer $src; preserving $dst"
+      return 1
+    }
   _grok_sandbox_make_grants "$layer_json" || {
     dot_hook_warn "    warning: could not create a Grok sandbox grant; preserving $dst"
     return 1
