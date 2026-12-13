@@ -29,9 +29,9 @@ _gh_merge_layer() {
   merged=$("$yq_bin" eval-all \
     '(select(fileIndex == 0) * select(fileIndex == 1)) | with_entries(select(.value != null))' \
     "$dst" "$src") || {
-    dot_hook_warn "    warning: GitHub CLI merge failed for $src — skipping"
-    return 0
-  }
+      dot_hook_warn "    warning: GitHub CLI merge failed for $src — skipping"
+      return 0
+    }
 
   dot_write_text_if_changed "$dst" "$merged"
 }

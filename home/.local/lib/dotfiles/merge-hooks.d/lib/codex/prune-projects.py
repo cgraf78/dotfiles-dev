@@ -34,10 +34,9 @@ import os
 import pathlib
 import re
 import sys
+import tomllib
 from collections.abc import Mapping
 from typing import Any
-
-import tomllib
 
 BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
 

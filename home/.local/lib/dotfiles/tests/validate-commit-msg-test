@@ -1106,10 +1106,9 @@ echo "=== Agent hook: guard condition ==="
 
 # Replicate the agent hook's guard check (head -1 restricts to command line)
 _hook_should_validate() {
-  local first_line
-  first_line=$(printf '%s' "$1" | head -1)
-  printf '%s' "$first_line" | grep -qE '\bsl (commit|amend|metaedit)\b' &&
-    printf '%s' "$first_line" | grep -qE ' -[ml] | -[ml]$|<<'
+  local first_line=${1%%$'\n'*}
+  grep -qE '\bsl (commit|amend|metaedit)\b' <<<"$first_line" &&
+    grep -qE ' -[ml] | -[ml]$|<<' <<<"$first_line"
 }
 
 _hook_should_validate 'sl commit -m "message"'
@@ -1242,7 +1241,7 @@ echo "=== Agent hook: literal -m extraction ==="
 # Replicate the agent hook's literal -m fallback extraction
 _hook_extract_literal_m() {
   local cmd="$1"
-  if printf '%s' "$cmd" | head -1 | grep -qE ' -m '; then
+  if grep -qE ' -m ' <<<"${cmd%%$'\n'*}"; then
     printf '%s\n' "$cmd" | sed -n '1s/.*-m[[:space:]]*"\(.*\)"/\1/p; 1s/.*-m[[:space:]]*'"'"'\(.*\)'"'"'/\1/p'
     return 0
   fi
@@ -1275,7 +1274,7 @@ echo "=== Agent hook: -l FILE extraction ==="
 # Replicate the agent hook's -l file extraction logic
 _hook_extract_file() {
   local cmd="$1"
-  if printf '%s' "$cmd" | grep -qE ' -l '; then
+  if grep -qE ' -l ' <<<"$cmd"; then
     local mfile
     mfile=$(printf '%s' "$cmd" | sed -n 's/.*-l[[:space:]]\{1,\}\([^[:space:]]\{1,\}\).*/\1/p' | head -1)
     if [ -n "$mfile" ] && [ -f "$mfile" ]; then

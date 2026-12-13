@@ -305,9 +305,9 @@ _dev_profile_state_render() {
       }
       "$yq_bin" eval --input-format json --output-format yaml '.' \
         "$source" >"$temporary" || {
-        rm -f "$temporary"
-        return 1
-      }
+          rm -f "$temporary"
+          return 1
+        }
       ;;
     toml)
       renderer=$(_dev_profile_state_toml_renderer) || {
@@ -698,9 +698,9 @@ dev_profile_state_begin() {
     }
     original_mode=$(stat -c '%a' "$destination" 2>/dev/null ||
       stat -f '%Lp' "$destination") || {
-      _dev_profile_state_tempdir_remove "$transaction_dir" || true
-      return 1
-    }
+        _dev_profile_state_tempdir_remove "$transaction_dir" || true
+        return 1
+      }
     [[ $original_mode =~ ^[0-7]{3,4}$ ]] || {
       _dev_profile_state_tempdir_remove "$transaction_dir" || true
       return 1
@@ -759,9 +759,9 @@ dev_profile_state_begin() {
     else
       python3 "$engine" adopt --policy "$policy" --managed "$managed_json" \
         --current "$current" --output "$baseline" || {
-        _dev_profile_state_tempdir_remove "$transaction_dir" || true
-        return 1
-      }
+          _dev_profile_state_tempdir_remove "$transaction_dir" || true
+          return 1
+        }
     fi
     cp "$baseline" "$before" || {
       _dev_profile_state_tempdir_remove "$transaction_dir" || true
@@ -1258,9 +1258,9 @@ dev_profile_state_retire_all() {
     ((publish_status == 0)) || break
     mode=$(stat -c '%a' "$destination" 2>/dev/null ||
       stat -f '%Lp' "$destination") || {
-      publish_status=1
-      break
-    }
+        publish_status=1
+        break
+      }
     [[ $mode =~ ^[0-7]{3,4}$ ]] || {
       publish_status=1
       break

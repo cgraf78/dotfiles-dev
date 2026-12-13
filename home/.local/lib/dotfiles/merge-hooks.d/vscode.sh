@@ -1752,9 +1752,9 @@ _vscode_build_managed_extensions() {
     }
     _ensure_vscode_extension \
       "$ext_id" "$ext_name" "$projection" "$ext_dir/$ext_name" || {
-      _dev_profile_state_tempdir_remove "$work" || true
-      return 1
-    }
+        _dev_profile_state_tempdir_remove "$work" || true
+        return 1
+      }
   done
   cp "$projection" "$output" || {
     _dev_profile_state_tempdir_remove "$work" || true
@@ -1817,9 +1817,9 @@ _vscode_merge_extensions_tracked() {
   _vscode_build_managed_extensions \
     "$ext_dir" "$opts" "$managed" \
     ${local_extensions[@]+"${local_extensions[@]}"} || {
-    _dev_profile_state_tempdir_remove "$work" || true
-    return 1
-  }
+      _dev_profile_state_tempdir_remove "$work" || true
+      return 1
+    }
   printf '[]\n' >"$links"
   if jq -e 'length == 0' "$managed" >/dev/null &&
     ! dev_profile_state_tracked \
@@ -1829,9 +1829,9 @@ _vscode_merge_extensions_tracked() {
   fi
   dev_profile_state_begin \
     vscode-extensions json "$ext_dir/extensions.json" "$managed" || {
-    _dev_profile_state_tempdir_remove "$work" || true
-    return 1
-  }
+      _dev_profile_state_tempdir_remove "$work" || true
+      return 1
+    }
 
   for local_extension in ${local_extensions[@]+"${local_extensions[@]}"}; do
     IFS=$'\t' read -r ext_id ext_src disabled_opts <<<"$local_extension"
@@ -1890,9 +1890,9 @@ _vscode_merge_extensions_tracked() {
     fi
     _ensure_vscode_extension \
       "$ext_id" "$ext_name" "$ext_dir/extensions.json" || {
-      status=1
-      break
-    }
+        status=1
+        break
+      }
     if [[ -L $ext_link && $(readlink "$ext_link") == "$ext_src" ]]; then
       next_links=$work/links.next.json
       if ! jq --arg path "$ext_link" --arg target "$ext_src" \

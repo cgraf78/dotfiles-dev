@@ -32,25 +32,25 @@ for dependency in ast-grep/ast-grep duckdb/duckdb cgraf78/hive-memory; do
   awk -v dependency="$dependency" \
     '$1 == dependency && $0 ~ /os:!android/ { found = 1 }
      END { exit !found }' "$deps" || {
-    echo "android-dev-ci-smoke: $dependency is not excluded on Android" >&2
-    exit 1
-  }
+      echo "android-dev-ci-smoke: $dependency is not excluded on Android" >&2
+      exit 1
+    }
 done
 for dependency in difftastic direnv lazygit mise yq watchexec; do
   awk -v dependency="$dependency" \
     '$1 == dependency && $2 == "pkg" && $0 ~ /os:macos,os:android/ { found = 1 }
      END { exit !found }' "$deps" || {
-    echo "android-dev-ci-smoke: $dependency lacks native Android policy" >&2
-    exit 1
-  }
+      echo "android-dev-ci-smoke: $dependency lacks native Android policy" >&2
+      exit 1
+    }
 done
 for dependency in direnv/direnv jesseduffield/lazygit jdx/mise mikefarah/yq watchexec/watchexec; do
   awk -v dependency="$dependency" \
     '$1 == dependency && $0 ~ /os:!android/ { found = 1 }
      END { exit !found }' "$deps" || {
-    echo "android-dev-ci-smoke: $dependency upstream route is not excluded on Android" >&2
-    exit 1
-  }
+      echo "android-dev-ci-smoke: $dependency upstream route is not excluded on Android" >&2
+      exit 1
+    }
 done
 
 if command -v neocmakelsp >/dev/null || command -v superhtml >/dev/null; then

@@ -124,6 +124,7 @@ is left behind.
 1. Find the schema owner. Use an official, SchemaStore, first-party, or
    shdeps dependency schema. If none exists, stop and leave the file
    unassociated.
+
 2. Add one entry to `associations.json`, placed beside related entries and
    written in the existing layout: a single-line `matches` array when it fits,
    otherwise one pattern per line. Use generic convention names or
@@ -136,11 +137,13 @@ is left behind.
      `typos.toml` beside `.config/checkrun/typos.toml`, gets its own
      `"... project config"` entry that reuses the fallback's `"schema"` without
      a `"source"`, so one refresh keeps both current.
+
 3. Choose `"enforce"` from real files. Validate the files you track and a
    deliberately invalid sample. Use `false` when the schema rejects valid
    local usage, such as custom values outside a published catalog, or when
    other repositories may target older tool versions, and say why in
    `"note"`.
+
 4. Fetch a new public payload exactly as the scheduled refresh does, from the
    checkout under change:
 
@@ -152,6 +155,7 @@ is left behind.
 
    The daily `Refresh Checkrun schemas` workflow then refreshes every
    association with a `"source"`, so no workflow change is needed.
+
 5. Confirm the Neovim projection lists the new patterns. `dot update` writes it
    with `checkrun editor-metadata --json`; preview it from the checkout under
    change with:
@@ -165,10 +169,12 @@ is left behind.
    `schema_policy.py --lsp-schemas --editor-sources` (resolved with
    `shdeps dep-file cgraf78/checkrun lib/checkrun/schemas/schema_policy.py`)
    under the same `CHECKRUN_SCHEMA_ASSOCIATIONS`.
+
 7. Add the entry's expected fields, and any new payload filename, to
    `.local/lib/dotfiles/tests/schema-associations-test`, then run `test/run`
    from the dotfiles-dev checkout under change. `dot test` there runs the
    installed suites, not the checkout's.
+
 8. If a file the new entry covered was listed in `schema-exemptions.tsv`,
    delete that row; `schema-coverage-test` reports exemptions that no longer
    match anything.
