@@ -2760,6 +2760,11 @@
           "description": "Remove lockfile tools that are absent from the active configuration.",
           "type": "boolean"
         },
+        "lockfile_idiomatic_version_files": {
+          "default": true,
+          "description": "Lock tools whose version comes from an idiomatic version file.",
+          "type": "boolean"
+        },
         "lockfile_mode": {
           "default": "generate",
           "description": "How lockfiles are written: rebuilt from the current requests, or entry by entry.",
@@ -3538,6 +3543,11 @@
           "type": "object",
           "unevaluatedProperties": false,
           "properties": {
+            "deps_stale_reminder": {
+              "default": "0s",
+              "description": "How often an activated shell repeats the stale `[deps]` warning until the provider is up to date.",
+              "type": "string"
+            },
             "missing_tools": {
               "default": "if_other_versions_installed",
               "description": "When to warn that tools requested by config are not installed.",
@@ -3632,6 +3642,14 @@
                 "error",
                 "layer"
               ]
+            },
+            "pacman_keep_files": {
+              "default": [],
+              "description": "Files of package names that `bootstrap packages prune` keeps for `pacman` and `aur`.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             },
             "prefer": {
               "description": "Package managers, in order, that an unprefixed `[bootstrap.packages]` key may use.",
@@ -5280,6 +5298,18 @@
             },
             {
               "$ref": "#/$defs/tool_aqua_options"
+            },
+            {
+              "properties": {
+                "platforms": {
+                  "description": "per-platform option overrides",
+                  "$ref": "#/$defs/tool_http_platforms"
+                },
+                "platform": {
+                  "description": "per-platform option overrides (alias of platforms)",
+                  "$ref": "#/$defs/tool_http_platforms"
+                }
+              }
             }
           ],
           "type": "object"
@@ -5464,6 +5494,9 @@
         "properties": {
           "bin": {
             "$ref": "#/$defs/tool_cargo_options/properties/bin"
+          },
+          "skills": {
+            "$ref": "#/$defs/tool_options/properties/skills"
           }
         }
       }
@@ -5863,6 +5896,9 @@
           },
           "format": {
             "$ref": "#/$defs/tool_forge_options/properties/format"
+          },
+          "skills": {
+            "$ref": "#/$defs/tool_options/properties/skills"
           },
           "url": {
             "description": "direct download url for this platform, tera templated; skips release asset selection",
@@ -6344,6 +6380,9 @@
           },
           "windows_script_interpreter": {
             "$ref": "#/$defs/tool_http_options/properties/windows_script_interpreter"
+          },
+          "skills": {
+            "$ref": "#/$defs/tool_options/properties/skills"
           }
         }
       }
@@ -6485,7 +6524,11 @@
           ]
         },
         "bump": {
-          "description": "false keeps the tool out of `mise upgrade --bump` and `mise outdated --bump`, which then treat it like a plain upgrade",
+          "description": "false keeps the tool out of `mise upgrade --bump` and `mise outdated --bump`, which then treat it like a plain upgrade, and out of the note about newer versions outside the configured ranges",
+          "$ref": "#/$defs/tool_bool"
+        },
+        "skills": {
+          "description": "false leaves the agent skills this tool ships out of `mise skills sync` and `mise skills ls`",
           "$ref": "#/$defs/tool_bool"
         },
         "prerelease": {
@@ -6993,6 +7036,9 @@
           },
           "version_expr": {
             "$ref": "#/$defs/tool_s3_options/properties/version_expr"
+          },
+          "skills": {
+            "$ref": "#/$defs/tool_options/properties/skills"
           }
         }
       }
@@ -7139,6 +7185,9 @@
           },
           "artifactbundle_asset": {
             "$ref": "#/$defs/tool_spm_options/properties/artifactbundle_asset"
+          },
+          "skills": {
+            "$ref": "#/$defs/tool_options/properties/skills"
           }
         }
       }
@@ -7951,13 +8000,16 @@
                 "description": "comment prefix for edit marker lines; inferred from the file extension when omitted"
               },
               "merge": {
-                "description": "edit entry: true sets the keys of source (default: the target's path under dotfiles.root) on a JSON, JSONC, TOML, YAML, or INI target and leaves the target's other keys to the application that also writes it; \"missing\" sets only the keys the target has no value for; the format comes from the target's extension unless \"format\" names it",
+                "description": "tracked file (mode = \"track\"): \"union\" keeps both sides' lines when this machine and another changed the same lines, instead of pausing sync on a conflict; for append-only files. edit entry: true sets the keys of source (default: the target's path under dotfiles.root) on a JSON, JSONC, TOML, YAML, or INI target and leaves the target's other keys to the application that also writes it; \"missing\" sets only the keys the target has no value for; the format comes from the target's extension unless \"format\" names it",
                 "oneOf": [
                   {
                     "type": "boolean"
                   },
                   {
-                    "const": "missing"
+                    "enum": [
+                      "missing",
+                      "union"
+                    ]
                   }
                 ]
               },
@@ -8557,6 +8609,36 @@
                     }
                   }
                 ]
+              },
+              {
+                "if": {
+                  "properties": {
+                    "merge": {
+                      "const": "union"
+                    }
+                  },
+                  "required": [
+                    "merge"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "mode": {
+                      "const": "track"
+                    },
+                    "encrypt": {
+                      "const": false
+                    },
+                    "block": false,
+                    "line": false,
+                    "position": false,
+                    "template": false,
+                    "comment": false
+                  },
+                  "required": [
+                    "mode"
+                  ]
+                }
               }
             ],
             "anyOf": [
@@ -11066,6 +11148,11 @@
                           }
                         ]
                       },
+                      "start_on_mount": {
+                        "type": "boolean",
+                        "description": "write StartOnMount, so launchd starts the job every time a filesystem is mounted",
+                        "default": false
+                      },
                       "queue_directories": {
                         "type": "array",
                         "description": "write QueueDirectories (absolute paths; `~` and `~/` are expanded)",
@@ -11282,6 +11369,11 @@
                             }
                           }
                         ]
+                      },
+                      "start_on_mount": {
+                        "type": "boolean",
+                        "description": "write StartOnMount, so launchd starts the job every time a filesystem is mounted",
+                        "default": false
                       },
                       "queue_directories": {
                         "type": "array",
@@ -12923,18 +13015,18 @@
       "description": "[experimental] agent skills from a GitHub repository or a local directory, linked with `mise skills sync` and keyed by the name each is linked under",
       "additionalProperties": {
         "type": "object",
-        "description": "A skill directory, in a GitHub or GitHub Enterprise repository or on this machine.",
+        "description": "A skill directory, in a GitHub, GitHub Enterprise or other git repository, or on this machine.",
         "additionalProperties": false,
         "properties": {
           "source": {
             "type": "string",
-            "description": "the repository that holds the skill, as `github:owner/repo` (`github:host/owner/repo` for a host in `github.enterprise_hosts`), or the skill's directory as `path:dir`, relative to the config root",
-            "pattern": "^(github:(?![Gg][Ii][Tt][Hh][Uu][Bb]\\.[Cc][Oo][Mm]/)([A-Za-z0-9][A-Za-z0-9-]*(\\.[A-Za-z0-9-]+)+/)?(?!\\.\\.?/)[A-Za-z0-9_.-]+/(?!\\.\\.?$)[A-Za-z0-9_.-]+|path:[^\\x00-\\x1f\\x7f-\\x9f]+)$"
+            "description": "the repository that holds the skill, as `github:owner/repo` (`github:host/owner/repo` for a host in `github.enterprise_hosts`), or `git::<url>` for any repository git can clone, such as `git::ssh://git@host/org/repo.git`; or the skill's directory as `path:dir`, relative to the config root",
+            "pattern": "^(github:(?![Gg][Ii][Tt][Hh][Uu][Bb]\\.[Cc][Oo][Mm]/)([A-Za-z0-9][A-Za-z0-9-]*(\\.[A-Za-z0-9-]+)+/)?(?!\\.\\.?/)[A-Za-z0-9_.-]+/(?!\\.\\.?$)[A-Za-z0-9_.-]+|git::(ssh://([^/@:?#\\s\\x00-\\x1f\\x7f-\\x9f-][^/@:?#\\s\\x00-\\x1f\\x7f-\\x9f]*@)?[^/@?#\\s\\x00-\\x1f\\x7f-\\x9f-][^/@?#\\s\\x00-\\x1f\\x7f-\\x9f]*/|https?://[^/@?#\\s\\x00-\\x1f\\x7f-\\x9f-][^/@?#\\s\\x00-\\x1f\\x7f-\\x9f]*/|file:///|([^/@:?#\\s\\x00-\\x1f\\x7f-\\x9f-][^/@:?#\\s\\x00-\\x1f\\x7f-\\x9f]*@)?[^/@:?#\\s\\x00-\\x1f\\x7f-\\x9f-][^/@:?#\\s\\x00-\\x1f\\x7f-\\x9f]+:(?!:|//))(?!.*//)[^?#\\s\\x00-\\x1f\\x7f-\\x9f]+|path:[^\\x00-\\x1f\\x7f-\\x9f]+)$"
           },
           "path": {
             "type": "string",
-            "description": "the skill's directory in the repository, the one that holds SKILL.md, or `.` for the repository's root; `skills/<name>` when omitted",
-            "pattern": "^(\\.|(?!.*(^|/)\\.{0,2}(/|$))[^\\\\:\\x00-\\x1f\\x7f-\\x9f]+)$"
+            "description": "the skill's directory in the repository, the one that holds SKILL.md, or `.` for the repository's root; `skills/<name>` when omitted. A directory followed by `/*`, such as `skills/*`, declares every skill in it, each linked under its directory's name",
+            "pattern": "^(\\.|\\*|(?!.*(^|/)\\.{0,2}(/|$))(?!(.*/)?\\*/)[^\\\\:\\x00-\\x1f\\x7f-\\x9f]+)$"
           },
           "ref": {
             "type": "string",
@@ -12953,6 +13045,15 @@
               "type": "string",
               "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
             }
+          },
+          "dirs": {
+            "type": "array",
+            "description": "the directories `mise skills sync` links the skill into, from those of the `skills.dirs` setting (`skills.global_dirs` for a global skill); every one of them when omitted",
+            "items": {
+              "type": "string",
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+            },
+            "minItems": 1
           }
         },
         "required": [
@@ -12983,6 +13084,38 @@
             "patches": {
               "type": "array",
               "maxItems": 0
+            }
+          }
+        },
+        "dependentSchemas": {
+          "patches": {
+            "anyOf": [
+              {
+                "properties": {
+                  "patches": {
+                    "type": "array",
+                    "maxItems": 0
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "pattern": "^(?!(.*/)?\\*$)"
+                  }
+                }
+              }
+            ]
+          },
+          "version": {
+            "properties": {
+              "source": {
+                "not": {
+                  "type": "string",
+                  "pattern": "^git::"
+                }
+              }
             }
           }
         }
@@ -13409,6 +13542,10 @@
               "url": {
                 "type": "string",
                 "description": "URL the daemon answers on, a template that sees `port`, `ports` and `name`, such as `redis://127.0.0.1:{{ port }}/0`. Used when the proxy does not serve the daemon, for example with `proxy = false`: mise exports it as <NAME>_URL and pitchfork gives it as `{{ daemons.<name>.url }}`. Needs pitchfork 2.36.0 or later."
+              },
+              "main_checkout": {
+                "type": "boolean",
+                "description": "In a linked Git worktree, use the daemon this project declares in the repository's main checkout instead of running one per worktree: the same process, port and data. A worktree of a bare repository has no main checkout and runs its own."
               }
             },
             "required": [
@@ -13564,6 +13701,10 @@
               "url": {
                 "type": "string",
                 "description": "URL the daemon answers on, a template that sees `port`, `ports` and `name`, such as `redis://127.0.0.1:{{ port }}/0`. Used when the proxy does not serve the daemon, for example with `proxy = false`: mise exports it as <NAME>_URL and pitchfork gives it as `{{ daemons.<name>.url }}`. Needs pitchfork 2.36.0 or later."
+              },
+              "main_checkout": {
+                "type": "boolean",
+                "description": "In a linked Git worktree, use the daemon this project declares in the repository's main checkout instead of running one per worktree: the same process, port and data. A worktree of a bare repository has no main checkout and runs its own."
               }
             },
             "required": [
@@ -13694,6 +13835,10 @@
               },
               "proxy_idle_timeout": {
                 "$ref": "#/$defs/daemon_proxy_idle_timeout"
+              },
+              "main_checkout": {
+                "type": "boolean",
+                "description": "In a linked Git worktree, use the daemon this project declares in the repository's main checkout instead of running one per worktree: the same process, port and data. A worktree of a bare repository has no main checkout and runs its own."
               }
             },
             "required": [
@@ -13871,6 +14016,10 @@
               "url": {
                 "type": "string",
                 "description": "URL the daemon answers on, a template that sees `port`, `ports` and `name`, such as `redis://127.0.0.1:{{ port }}/0`. Used when the proxy does not serve the daemon, for example with `proxy = false`: mise exports it as <NAME>_URL and pitchfork gives it as `{{ daemons.<name>.url }}`. Needs pitchfork 2.36.0 or later."
+              },
+              "main_checkout": {
+                "type": "boolean",
+                "description": "In a linked Git worktree, use the daemon this project declares in the repository's main checkout instead of running one per worktree: the same process, port and data. A worktree of a bare repository has no main checkout and runs its own."
               }
             },
             "required": [

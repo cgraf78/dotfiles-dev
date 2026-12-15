@@ -71,16 +71,6 @@
       "required": [
         "legacyWatch"
       ]
-    },
-    "nodeArgs": {
-      "properties": {
-        "exec": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "exec"
-      ]
     }
   },
   "properties": {
@@ -208,7 +198,7 @@
       "type": "boolean"
     },
     "nodeArgs": {
-      "description": "arguments to pass to node if exec is \"node\"",
+      "description": "Arguments passed to Node.js when nodemon selects it by default or as the configured executable.",
       "type": "array"
     },
     "pollingInterval": {
