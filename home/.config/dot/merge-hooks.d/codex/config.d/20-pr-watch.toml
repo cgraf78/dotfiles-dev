@@ -1,0 +1,6 @@
+[mcp_servers.pr_watch]
+command = "git-pr-watch"
+args = ["--mcp"]
+required = false
+# The watcher can finish its final queries after its six-hour deadline.
+tool_timeout_sec = 21900
