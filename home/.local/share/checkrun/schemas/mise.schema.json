@@ -4637,6 +4637,16 @@
             }
           }
         },
+        "matrix": {
+          "type": "object",
+          "description": "[experimental] run the task once per combination of these tool versions, e.g. `{ node = [\"20\", \"22\"] }`",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
         "hide": {
           "type": "boolean",
           "description": "do not display this task",
@@ -4846,6 +4856,11 @@
         "timeout": {
           "type": "string",
           "description": "timeout for this task"
+        },
+        "retry": {
+          "type": "integer",
+          "description": "[experimental] how many times to run the task's commands again after they fail; a task that fails and then passes is reported as flaky",
+          "minimum": 0
         },
         "lock": {
           "description": "resources this task holds while its commands run, so runs that need the same one wait their turn",
@@ -5192,6 +5207,14 @@
                       }
                     }
                   ]
+                },
+                "preuninstall": {
+                  "description": "command to run before an installed version of the tool is removed",
+                  "type": "string"
+                },
+                "postuninstall": {
+                  "description": "command to run after an installed version of the tool is removed",
+                  "type": "string"
                 },
                 "postinstall": {
                   "description": "command to run after tool installation, or on every install when requested",
@@ -7530,6 +7553,59 @@
             "additionalProperties": false
           }
         ]
+      }
+    },
+    "completions": {
+      "type": "object",
+      "description": "[experimental] shell completions for commands that active tools provide, keyed by the command; registered while the tool is active, in shells mise is activated in",
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "string",
+            "description": "command that prints the completion script, starting with one of the tool's own executables; mise runs it without a shell when the command is completed, and {shell} stands for bash, zsh, fish or powershell",
+            "minLength": 1,
+            "pattern": ".*\\S.*"
+          },
+          {
+            "type": "boolean",
+            "description": "false registers no completion for the command, not the one a parent config declares nor the one a packslip release ships",
+            "const": false
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "run": {
+                "type": "string",
+                "description": "command that prints the completion script, starting with one of the tool's own executables; mise runs it without a shell when the command is completed, and {shell} stands for bash, zsh, fish or powershell",
+                "minLength": 1,
+                "pattern": ".*\\S.*"
+              },
+              "shells": {
+                "type": "array",
+                "description": "the shells the command prints a script for; every shell mise completes in when omitted",
+                "items": {
+                  "type": "string",
+                  "description": "a shell mise registers completions in",
+                  "enum": [
+                    "bash",
+                    "zsh",
+                    "fish",
+                    "powershell"
+                  ]
+                },
+                "minItems": 1,
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "run"
+            ]
+          }
+        ]
+      },
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.+-]*$"
       }
     },
     "env": {
@@ -10654,6 +10730,14 @@
                     "type": "boolean",
                     "description": "snap only: install with classic confinement"
                   },
+                  "options": {
+                    "type": "array",
+                    "description": "brew only: formula build options, as `brew install --with-*` takes them without the leading dashes, e.g. [\"with-custom-kernel\"]; an entry with options is built from source",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[^-\\s]\\S*$"
+                    }
+                  },
                   "state": {
                     "type": "string",
                     "description": "desired package state; macports, pacman, scoop, snap, zypper, and dnf layering packages with rpm-ostree support absent",
@@ -13038,12 +13122,33 @@
             "description": "a release to follow instead of a `ref`: `latest`, or a version or version prefix such as `2`, matched against the repository's GitHub releases as for a `github:` tool",
             "pattern": "^(?!-)(?!system$)[^\\s:\\x00-\\x1f\\x7f-\\x9f]+$"
           },
+          "exclude": {
+            "type": "array",
+            "description": "globs, relative to the skill's directory, of files to leave out of the skill mise links, such as `scripts/**`; a glob that matches a directory leaves out everything in it. `SKILL.md` cannot be left out",
+            "items": {
+              "type": "string",
+              "pattern": "^(?!/)(?!.*//)(?!(.*/)?\\.\\.?(/|$))[^\\\\\\x00-\\x1f\\x7f-\\x9f]+$"
+            }
+          },
           "patches": {
             "type": "array",
             "description": "patch files to apply, in order, to the skill mise fetched, relative to the config root; each is a unified diff such as `git diff` writes, with its paths relative to the skill's directory",
             "items": {
               "type": "string",
               "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+            }
+          },
+          "frontmatter": {
+            "type": "object",
+            "description": "keys to set in the YAML frontmatter of the fetched skill's SKILL.md, after `patches`; a table merges into the table of the same name, and any other value replaces upstream's",
+            "additionalProperties": true
+          },
+          "frontmatter_remove": {
+            "type": "array",
+            "description": "keys to remove from the YAML frontmatter of the fetched skill's SKILL.md",
+            "items": {
+              "type": "string",
+              "minLength": 1
             }
           },
           "dirs": {
@@ -13081,7 +13186,19 @@
             "path": false,
             "ref": false,
             "version": false,
+            "exclude": {
+              "type": "array",
+              "maxItems": 0
+            },
             "patches": {
+              "type": "array",
+              "maxItems": 0
+            },
+            "frontmatter": {
+              "type": "object",
+              "maxProperties": 0
+            },
+            "frontmatter_remove": {
               "type": "array",
               "maxItems": 0
             }

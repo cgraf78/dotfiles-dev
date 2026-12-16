@@ -1,8 +1,8 @@
 {
   "$id": "https://docs.renovatebot.com/renovate-schema.json",
-  "title": "JSON schema for Renovate 45.35.2 config files (https://renovatebot.com/)",
+  "title": "JSON schema for Renovate 45.38.0 config files (https://renovatebot.com/)",
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "x-renovate-version": "45.35.2",
+  "x-renovate-version": "45.38.0",
   "allowComments": true,
   "allowTrailingCommas": true,
   "type": "object",
@@ -13997,6 +13997,10 @@
           "type": "string",
           "description": "A constraint for the `corepack` Containerbase tool"
         },
+        "dart": {
+          "type": "string",
+          "description": "A constraint for the `dart` Containerbase tool"
+        },
         "deno": {
           "type": "string",
           "description": "A constraint for the `deno` Containerbase tool"
@@ -14009,13 +14013,17 @@
           "type": "string",
           "description": "A constraint for the `dotnet` Containerbase tool"
         },
+        "elixir": {
+          "type": "string",
+          "description": "A constraint for the `elixir` Containerbase tool"
+        },
         "erlang": {
           "type": "string",
           "description": "A constraint for the `erlang` Containerbase tool"
         },
-        "elixir": {
+        "flutter": {
           "type": "string",
-          "description": "A constraint for the `elixir` Containerbase tool"
+          "description": "A constraint for the `flutter` Containerbase tool"
         },
         "flux": {
           "type": "string",
@@ -14105,13 +14113,13 @@
           "type": "string",
           "description": "A constraint for the `pipenv` Containerbase tool"
         },
-        "pnpm": {
-          "type": "string",
-          "description": "A constraint for the `pnpm` Containerbase tool"
-        },
         "pixi": {
           "type": "string",
           "description": "A constraint for the `pixi` Containerbase tool"
+        },
+        "pnpm": {
+          "type": "string",
+          "description": "A constraint for the `pnpm` Containerbase tool"
         },
         "poetry": {
           "type": "string",
@@ -14137,6 +14145,10 @@
           "type": "string",
           "description": "A constraint for the `uv` Containerbase tool"
         },
+        "vendir": {
+          "type": "string",
+          "description": "A constraint for the `vendir` Containerbase tool"
+        },
         "yarn": {
           "type": "string",
           "description": "A constraint for the `yarn` Containerbase tool"
@@ -14144,18 +14156,6 @@
         "yarn-slim": {
           "type": "string",
           "description": "A constraint for the `yarn-slim` Containerbase tool"
-        },
-        "dart": {
-          "type": "string",
-          "description": "A constraint for the `dart` Containerbase tool"
-        },
-        "flutter": {
-          "type": "string",
-          "description": "A constraint for the `flutter` Containerbase tool"
-        },
-        "vendir": {
-          "type": "string",
-          "description": "A constraint for the `vendir` Containerbase tool"
         },
         "ghActionsLock": {
           "type": "string",
@@ -16874,6 +16874,7 @@
         "autoclose": false,
         "title": "Dependency Dashboard",
         "header": "This issue lists Renovate updates and detected dependencies. Read the [Dependency Dashboard](https://docs.renovatebot.com/key-concepts/dashboard/) docs to learn more.",
+        "groupByBaseBranch": false,
         "osvVulnerabilitySummary": "none",
         "reportAbandonment": true,
         "pinned": false,
@@ -16907,6 +16908,9 @@
         },
         "footer": {
           "$ref": "#/definitions/footer"
+        },
+        "groupByBaseBranch": {
+          "$ref": "#/definitions/groupByBaseBranch"
         },
         "header": {
           "$ref": "#/definitions/header"
@@ -27666,6 +27670,12 @@
         }
       ]
     },
+    "groupByBaseBranch": {
+      "description": "Set to `true` to group updates by their base branch in the Dependency Dashboard issue.\nSee also: https://docs.renovatebot.com/configuration-options/#dependencydashboardgroupbybasebranch",
+      "markdownDescription": "Set to `true` to group updates by their base branch in the Dependency Dashboard issue.\n\nSee also: [groupByBaseBranch](https://docs.renovatebot.com/configuration-options/#dependencydashboardgroupbybasebranch)",
+      "type": "boolean",
+      "default": false
+    },
     "groupName": {
       "description": "Human understandable name for the dependency group.\nSee also: https://docs.renovatebot.com/configuration-options/#groupname",
       "markdownDescription": "Human understandable name for the dependency group.\n\nSee also: [groupName](https://docs.renovatebot.com/configuration-options/#groupname)",
@@ -32902,6 +32912,11 @@
           "description": "Install the `corepack` Containerbase tool",
           "additionalProperties": false
         },
+        "dart": {
+          "type": "object",
+          "description": "Install the `dart` Containerbase tool",
+          "additionalProperties": false
+        },
         "deno": {
           "type": "object",
           "description": "Install the `deno` Containerbase tool",
@@ -32917,14 +32932,19 @@
           "description": "Install the `dotnet` Containerbase tool",
           "additionalProperties": false
         },
+        "elixir": {
+          "type": "object",
+          "description": "Install the `elixir` Containerbase tool",
+          "additionalProperties": false
+        },
         "erlang": {
           "type": "object",
           "description": "Install the `erlang` Containerbase tool",
           "additionalProperties": false
         },
-        "elixir": {
+        "flutter": {
           "type": "object",
-          "description": "Install the `elixir` Containerbase tool",
+          "description": "Install the `flutter` Containerbase tool",
           "additionalProperties": false
         },
         "flux": {
@@ -33037,14 +33057,14 @@
           "description": "Install the `pipenv` Containerbase tool",
           "additionalProperties": false
         },
-        "pnpm": {
-          "type": "object",
-          "description": "Install the `pnpm` Containerbase tool",
-          "additionalProperties": false
-        },
         "pixi": {
           "type": "object",
           "description": "Install the `pixi` Containerbase tool",
+          "additionalProperties": false
+        },
+        "pnpm": {
+          "type": "object",
+          "description": "Install the `pnpm` Containerbase tool",
           "additionalProperties": false
         },
         "poetry": {
@@ -33077,6 +33097,11 @@
           "description": "Install the `uv` Containerbase tool",
           "additionalProperties": false
         },
+        "vendir": {
+          "type": "object",
+          "description": "Install the `vendir` Containerbase tool",
+          "additionalProperties": false
+        },
         "yarn": {
           "type": "object",
           "description": "Install the `yarn` Containerbase tool",
@@ -33085,21 +33110,6 @@
         "yarn-slim": {
           "type": "object",
           "description": "Install the `yarn-slim` Containerbase tool",
-          "additionalProperties": false
-        },
-        "dart": {
-          "type": "object",
-          "description": "Install the `dart` Containerbase tool",
-          "additionalProperties": false
-        },
-        "flutter": {
-          "type": "object",
-          "description": "Install the `flutter` Containerbase tool",
-          "additionalProperties": false
-        },
-        "vendir": {
-          "type": "object",
-          "description": "Install the `vendir` Containerbase tool",
           "additionalProperties": false
         }
       }
@@ -40129,6 +40139,12 @@
         "null"
       ],
       "default": "30 minutes"
+    },
+    "minimumReleaseAgeExcludeSecurityUpdates": {
+      "description": "Whether Renovate excludes the fixed versions of security updates from the minimum release age of the package manager. For pnpm, Renovate adds the versions to the `minimumReleaseAgeExclude` setting of the `pnpm-workspace.yaml`. For npm, Renovate passes the package names with `--min-release-age-exclude` while it updates the lock file. For Cargo, Renovate turns off the publish age check for the `cargo update` command of the crate. Repo configuration can change this value, unless the global configuration sets it to `false`.\nSee also: https://docs.renovatebot.com/configuration-options/#toolsettingsminimumreleaseageexcludesecurityupdates",
+      "markdownDescription": "Whether Renovate excludes the fixed versions of security updates from the minimum release age of the package manager. For pnpm, Renovate adds the versions to the `minimumReleaseAgeExclude` setting of the `pnpm-workspace.yaml`. For npm, Renovate passes the package names with `--min-release-age-exclude` while it updates the lock file. For Cargo, Renovate turns off the publish age check for the `cargo update` command of the crate. Repo configuration can change this value, unless the global configuration sets it to `false`.\n\nSee also: [minimumReleaseAgeExcludeSecurityUpdates](https://docs.renovatebot.com/configuration-options/#toolsettingsminimumreleaseageexcludesecurityupdates)",
+      "type": "boolean",
+      "default": false
     },
     "minimumReleaseAgePackageManager": {
       "description": "Lower bound for the minimum release age which Renovate passes to package managers if `minimumReleaseAgePackageManagerSync` is enabled.\nSee also: https://docs.renovatebot.com/configuration-options/#minimumreleaseagepackagemanager",
@@ -50962,12 +50978,6 @@
       "markdownDescription": "Whether pnpm removes entries from the `minimumReleaseAgeExclude` setting of the `pnpm-workspace.yaml` which the updated lock file no longer resolves.\n\nSee also: [pnpmMinimumReleaseAgeExcludePrune](https://docs.renovatebot.com/configuration-options/#toolsettingspnpmminimumreleaseageexcludeprune)",
       "type": "boolean",
       "default": true
-    },
-    "pnpmMinimumReleaseAgeExcludeSecurityUpdates": {
-      "description": "Whether security updates add their versions to the `minimumReleaseAgeExclude` setting of the `pnpm-workspace.yaml`. Repo configuration can change this value, unless the global configuration sets it to `false`.\nSee also: https://docs.renovatebot.com/configuration-options/#toolsettingspnpmminimumreleaseageexcludesecurityupdates",
-      "markdownDescription": "Whether security updates add their versions to the `minimumReleaseAgeExclude` setting of the `pnpm-workspace.yaml`. Repo configuration can change this value, unless the global configuration sets it to `false`.\n\nSee also: [pnpmMinimumReleaseAgeExcludeSecurityUpdates](https://docs.renovatebot.com/configuration-options/#toolsettingspnpmminimumreleaseageexcludesecurityupdates)",
-      "type": "boolean",
-      "default": false
     },
     "poetry": {
       "description": "Configuration object for the Poetry manager\nSee also: https://docs.renovatebot.com/modules/manager/poetry/",
@@ -64363,6 +64373,9 @@
         "jvmMemory": {
           "$ref": "#/definitions/jvmMemory"
         },
+        "minimumReleaseAgeExcludeSecurityUpdates": {
+          "$ref": "#/definitions/minimumReleaseAgeExcludeSecurityUpdates"
+        },
         "nodeMaxMemory": {
           "$ref": "#/definitions/nodeMaxMemory"
         },
@@ -64371,9 +64384,6 @@
         },
         "pnpmMinimumReleaseAgeExcludePrune": {
           "$ref": "#/definitions/pnpmMinimumReleaseAgeExcludePrune"
-        },
-        "pnpmMinimumReleaseAgeExcludeSecurityUpdates": {
-          "$ref": "#/definitions/pnpmMinimumReleaseAgeExcludeSecurityUpdates"
         }
       }
     },
