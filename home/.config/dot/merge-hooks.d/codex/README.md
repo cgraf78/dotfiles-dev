@@ -32,3 +32,11 @@ security base is available again.
 When changing an agent-specific hook, edit AgentGuard. When changing how Codex
 state is safely merged, cached, or trusted on this fleet, edit the helper under
 `~/.local/lib/dotfiles/merge-hooks.d/lib/codex/`.
+
+## Pull-request watching
+
+The `pr_watch` MCP server runs the `git-pr-watch` installed by Git Tools.
+Codex waits for one tool result in the active turn while the watcher queries
+GitHub. Startup can continue when the server is unavailable. The
+[pull-request watching playbook](../../../agent-rules/playbooks.d/git-tools/pr-watch.md)
+describes the tool and shell fallback.

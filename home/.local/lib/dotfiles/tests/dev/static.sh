@@ -166,6 +166,10 @@ dot_dev_static_test() {
     '<!-- agent-rule-id: dev-git-tools-pr-watch -->'
   check_contains 'git-tools pr-watch playbook has a routed trigger' "$pr_watch_playbook" \
     "<!-- agent-rule-trigger: Monitoring a GitHub pull request's checks to green -->"
+  check_contains 'git-tools pr-watch playbook names the MCP tool' "$pr_watch_playbook" \
+    'watch_pull_requests'
+  check_contains 'git-tools pr-watch playbook uses native completion when supported' \
+    "$pr_watch_playbook" 'run_in_background: true'
   check_contains 'git-tools pr-watch runs the waiting watcher' "$pr_watch_playbook" \
     "\`git pr-watch --wait <pr>...\`"
   check_contains 'git-tools pr-watch reports stalls instead of restarting' \

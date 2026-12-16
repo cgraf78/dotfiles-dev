@@ -629,6 +629,122 @@ for item in fixture["languages"]:
 PY
 _assert_exit 'Actual Checkrun plans match shared format and lint expectations' 0 "$?"
 
+_assert_mcp_watch_receipt() (
+  _mock_home
+  unset XDG_RUNTIME_DIR TMUX TMUX_PANE AGENTGUARD_PR_WATCH_HINT
+  export XDG_STATE_HOME="$HOME/state" XDG_CACHE_HOME="$HOME/cache"
+  export AGENTGUARD_NAME=claude AGENTGUARD_SESSION_ID=provider-pr-watch
+  export AGENTGUARD_TELEMETRY=0 AGENTGUARD_HIVE_MEMORY_HOOKS=0
+  export AGENTGUARD_WATCH=1 AGENTGUARD_WATCH_BLOCK=0 GIT_PR_WATCH_STATE=1
+
+  local watch_bin checkout
+  watch_bin=$(_mock_bin)
+  checkout=$(_tmpdir)
+  export PATH="$watch_bin:$DOT_TEST_GIT_TOOLS_ROOT/bin:$PATH"
+  git -C "$checkout" init -q --initial-branch=main
+  _git_set_test_identity git -C "$checkout"
+  git -C "$checkout" -c core.hooksPath=/dev/null commit -q --allow-empty -m 'Receipt fixture'
+  git -C "$checkout" remote add origin https://github.com/example/repo.git
+  PR_WATCH_FIXTURE_HEAD=$(git -C "$checkout" rev-parse HEAD)
+  export PR_WATCH_FIXTURE_HEAD
+  cat >"$watch_bin/gh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$1 ${2:-}" in
+  'repo view') printf 'example/repo\thttps://github.com/example/repo\n' ;;
+  'api graphql')
+    while [[ $# -gt 0 && $1 != --jq ]]; do shift; done
+    printf 'HTTP/2.0 200 OK\r\n\r\n'
+    jq -cn --arg head "$PR_WATCH_FIXTURE_HEAD" '{data: {repository: {p00: {
+      number: 12, state: "OPEN", isDraft: false, mergeable: "MERGEABLE",
+      mergeStateStatus: "CLEAN", baseRefName: "main", headRefName: "feature",
+      headRefOid: $head, isCrossRepository: false,
+      commits: {nodes: [{commit: {oid: $head, statusCheckRollup: {contexts: {
+        totalCount: 1, nodes: [{__typename: "StatusContext", context: "ci", state: "SUCCESS"}]
+      }}}}]}
+    }}}}' | jq -r "${2:?missing gh jq projection}"
+    ;;
+  *) printf 'unexpected fake gh invocation: %s\n' "$*" >&2; exit 1 ;;
+esac
+SH
+  chmod +x "$watch_bin/gh"
+
+  python3 - "$checkout" "$DOT_TEST_AGENTGUARD_ROOT/bin" <<'PY'
+import json
+import os
+import select
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+checkout, hooks = map(Path, sys.argv[1:])
+session = os.environ["AGENTGUARD_SESSION_ID"]
+state = Path(os.environ["XDG_STATE_HOME"])
+key = "example_repo_12"
+url = "https://github.com/example/repo/pull/12"
+session_state = state / "agentguard/hook-state" / session
+
+def hook(name: str, **payload: object) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [hooks / f"agent-hook-{name}"], cwd=checkout, timeout=10, check=True,
+        input=json.dumps({"session_id": session, **payload}), capture_output=True, text=True,
+    )
+
+hook("post-bash", tool_input={"command": "gh pr create --fill"},
+     tool_response={"stdout": url, "exit_code": 0})
+unmet = hook("stop")
+assert "Not watched since" in unmet.stderr and url in unmet.stderr, unmet
+record = session_state / "watch/git-tools+pr-watch/keys" / key
+submitted = int(record.read_text().split()[0])
+reminder = session_state / "prompt-cycle" / f"watch-git-tools+pr-watch-{key}-{submitted}"
+assert reminder.exists(), "The first Stop did not record its reminder"
+
+# Receipts prove a judgment only when the check began after the submit second.
+deadline = time.monotonic() + 5
+while int(time.time()) <= submitted:
+    assert time.monotonic() < deadline, f"clock did not advance beyond {submitted}"
+    time.sleep(0.02)
+
+with subprocess.Popen(["git-pr-watch", "--mcp"], cwd=checkout,
+                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as server:
+    def send(method: str, identifier: int | None = None, **params: object) -> None:
+        message = {"jsonrpc": "2.0", "method": method, "params": params}
+        if identifier is not None:
+            message["id"] = identifier
+        print(json.dumps(message), file=server.stdin, flush=True)
+
+    def receive(identifier: int) -> dict:
+        assert select.select([server.stdout], [], [], 10)[0], "MCP reply timed out"
+        reply = json.loads(server.stdout.readline())
+        assert reply["id"] == identifier, reply
+        return reply["result"]
+
+    send("initialize", 1, protocolVersion="2025-06-18")
+    assert receive(1)["protocolVersion"] == "2025-06-18"
+    send("notifications/initialized")
+    send("tools/call", 2, name="watch_pull_requests", arguments={
+        "worktree": str(checkout), "pull_requests": [12], "timeout_seconds": 1,
+    })
+    result = receive(2)["structuredContent"]
+    assert result["exit_code"] == 0, result
+    server.stdin.close()
+    assert server.wait(timeout=5) == 0
+
+receipts = state / "git-tools/pr-watch"
+done = (receipts / "done" / key).read_text().split()
+exited = (receipts / "exited" / key).read_text().split()
+assert len(done) == 3 and done[:2] == [os.environ["PR_WATCH_FIXTURE_HEAD"], "green"], done
+assert int(done[2]) > submitted, (done, submitted)
+assert exited == ["0", "done", "green", done[2]], exited
+assert not list((receipts / "watchers").iterdir())
+hook("prompt-submit", prompt="Summary after the watch")
+assert not reminder.exists(), "The second Stop must run in a fresh prompt"
+completed = hook("stop")
+assert url not in completed.stderr, completed
+PY
+)
+
 if [[ $provider_scope == current ]]; then
   codex_native=$DOT_TEST_AGENTGUARD_ROOT/share/agentguard/integrations/codex/hooks.toml
   codex_trust=$root/.local/lib/dotfiles/merge-hooks.d/lib/codex/refresh-trust.py
@@ -649,6 +765,9 @@ PY
   )
   _assert_eq 'AgentGuard native Codex events all have trust labels' '' \
     "$codex_unmapped"
+  : "${DOT_TEST_GIT_TOOLS_ROOT:?provider compatibility requires Git Tools}"
+  _assert_mcp_watch_receipt
+  _pass 'Real MCP watch receipts satisfy the real AgentGuard Stop gate'
 fi
 _pass "$provider_scope provider projection path completed"
 

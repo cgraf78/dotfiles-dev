@@ -165,6 +165,9 @@ model = "local-default"
 [tui.model_availability_nux]
 "gpt-5.5" = 2
 
+[mcp_servers.pr_watch]
+enabled = false
+
 [[hooks.PreToolUse]]
 matcher = "RetiredProviderShell"
 [[hooks.PreToolUse.hooks]]
@@ -259,6 +262,12 @@ assert "profile" not in data, "legacy top-level profile selector must be strippe
 assert data["projects"]["/home/testuser"]["trust_level"] == "trusted"
 assert data["projects"]["/work/project"]["trust_level"] == "trusted"
 assert data["mcp_servers"]["example"]["tools"]["lookup"]["approval_mode"] == "approve"
+pr_watch = data["mcp_servers"]["pr_watch"]
+assert pr_watch["command"] == "git-pr-watch"
+assert pr_watch["args"] == ["--mcp"]
+assert pr_watch["enabled"] is False, "the merge must preserve local opt-out"
+assert pr_watch["required"] is False
+assert pr_watch["tool_timeout_sec"] == 21900
 assert data["notice"]["model_migrations"]["gpt-5.3-codex"] == "gpt-5.4"
 assert data["tui"]["model_availability_nux"]["gpt-5.5"] == 2
 assert data["hooks"]["PreToolUse"][0]["matcher"] == "ProviderShell"
