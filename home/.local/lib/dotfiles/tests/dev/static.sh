@@ -113,7 +113,6 @@ dot_dev_static_test() {
   local hm_playbook=.config/agent-rules/playbooks.d/hive-memory/hygiene.md
   local checkrun_playbook=.config/agent-rules/playbooks.d/checkrun/schema-associations.md
   local git_tools_playbook=.config/agent-rules/playbooks.d/git-tools/cleanup.md
-  local pr_watch_rule=.config/agent-rules/rules.d/030-git-tools.md
   local pr_watch_playbook=.config/agent-rules/playbooks.d/git-tools/pr-watch.md
   check_contains 'Hive Memory rule declares its ID' "$hm_rule" \
     '<!-- agent-rule-id: dev-hive-memory-policy -->'
@@ -163,14 +162,14 @@ dot_dev_static_test() {
     "$git_tools_playbook" "\`core.worktree\`, such as the base dotfiles checkout of \`\$HOME\`"
   check_contains 'git-tools cleanup reports kept worktrees instead of forcing' \
     "$git_tools_playbook" 'instead of forcing'
-  check_contains 'git-tools rule routes watch workflow to its playbook' \
-    "$pr_watch_rule" 'git-tools/pr-watch.md'
   check_contains 'git-tools pr-watch playbook declares its ID' "$pr_watch_playbook" \
     '<!-- agent-rule-id: dev-git-tools-pr-watch -->'
   check_contains 'git-tools pr-watch playbook has a routed trigger' "$pr_watch_playbook" \
     "<!-- agent-rule-trigger: Monitoring a GitHub pull request's checks to green -->"
   check_contains 'git-tools pr-watch playbook names the MCP tool' "$pr_watch_playbook" \
     'watch_pull_requests'
+  check_contains 'git-tools pr-watch playbook uses native completion when supported' \
+    "$pr_watch_playbook" 'run_in_background: true'
   check_contains 'git-tools pr-watch runs the waiting watcher' "$pr_watch_playbook" \
     "\`git pr-watch --wait <pr>...\`"
   check_contains 'git-tools pr-watch reports stalls instead of restarting' \
