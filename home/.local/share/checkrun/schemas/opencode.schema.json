@@ -520,6 +520,9 @@
         "codemode_vm": {
           "type": "boolean"
         },
+        "session_tools": {
+          "type": "boolean"
+        },
         "all_flags": {
           "type": "boolean"
         },
@@ -527,6 +530,9 @@
           "type": "boolean"
         },
         "media_blob": {
+          "type": "boolean"
+        },
+        "session_asset": {
           "type": "boolean"
         },
         "artifacts": {
@@ -545,6 +551,9 @@
           "type": "boolean"
         },
         "codemode_wait": {
+          "type": "boolean"
+        },
+        "subagent_join": {
           "type": "boolean"
         },
         "codemode_repl": {
@@ -568,10 +577,10 @@
         "opencode_api": {
           "type": "boolean"
         },
-        "compaction_jobs": {
+        "idle_compaction": {
           "type": "boolean"
         },
-        "session_tools": {
+        "compaction_jobs": {
           "type": "boolean"
         },
         "sqlite_fts": {
@@ -593,6 +602,9 @@
           "type": "boolean"
         },
         "mcp_apps": {
+          "type": "boolean"
+        },
+        "no_project": {
           "type": "boolean"
         },
         "sidebar_multi_select": {
@@ -2596,6 +2608,15 @@
         }
       ]
     },
+    "Config.Provider.DiscoveryFormat": {
+      "type": "string",
+      "enum": [
+        "openai",
+        "openrouter",
+        "litellm"
+      ],
+      "description": "How to read the gateway's model list: `openai` reads model IDs, `openrouter` also limits, modalities, tool and reasoning support and prices, `litellm` reads LiteLLM's `/v1/model/info`."
+    },
     "Model.Type": {
       "anyOf": [
         {
@@ -3043,6 +3064,23 @@
         },
         "identity": {
           "type": "string"
+        },
+        "discovery": {
+          "type": "object",
+          "properties": {
+            "format": {
+              "$ref": "#/$defs/Config.Provider.DiscoveryFormat"
+            },
+            "path": {
+              "type": "string",
+              "pattern": "^\\/(?![/\\\\])[^\\\\\\s]*$",
+              "description": "The model list's URL path on the host of `settings.baseURL`, such as `/v1/models`. It isn't appended to the base URL's path. Defaults to the base URL's path plus `/models`, or for `litellm` that path without a trailing `/v1` plus `/v1/model/info`."
+            }
+          },
+          "required": [
+            "format"
+          ],
+          "additionalProperties": false
         },
         "models": {
           "type": "object",
