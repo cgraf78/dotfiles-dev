@@ -7,6 +7,7 @@ without waiting to be asked, for durable facts, preferences, decisions,
 workflows, conventions, environment details, and context needed across
 sessions, agents, or machines.
 
+- Keep shared facts in `hm`, runtime-specific behavior in native memory, and nothing in both.
 - A runtime's native-memory instructions (e.g. "update memories only when
   asked") govern its own store, not `hm`. Skip `hm` writes only when the user,
   the task brief, a read-only or plan mode, or the sandbox forbids them.
