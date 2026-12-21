@@ -642,14 +642,16 @@ _sched_state() {
 # Write repository $1's newest scheduled run for each active workflow on
 # branch $2 to file $5 as sched records, or stale records when the newest run
 # is older than --stale-days, or one schederror record when any part cannot
-# be read. The per-workflow queries run concurrently: each is dominated by API
-# latency rather than payload, so asking for a few runs per workflow, for
+# be read. The per-workflow queries run concurrently, at most four at a time
+# so total request concurrency stays bounded however many workflows a
+# repository has (see _fetch_scheduled): each is dominated by API latency
+# rather than payload, so asking for a few runs per workflow, for
 # _sched_run_jq to pick the newest, costs no extra requests; the responses are
 # only larger.
 _fetch_scheduled_one() {
   local repo=$1 branch=$2 oid=$3 rollup=$4 out=$5 ids id line name raw created epoch url run now cutoff
   local stale_cutoff
-  local failed=0 active=0
+  local failed=0 active=0 fanout=0
   # -X GET is required: gh switches to POST whenever fields are passed.
   if ! ids=$(gh api -X GET --paginate "repos/$_owner/$repo/actions/workflows" \
     -F per_page=100 --jq "$_sched_workflows_jq" 2>/dev/null); then
@@ -665,6 +667,11 @@ _fetch_scheduled_one() {
         -F exclude_pull_requests=true --jq "$_sched_run_jq" >"$out.$id" 2>/dev/null ||
         : >"$out.$id.failed"
     } &
+    fanout=$((fanout + 1))
+    if ((fanout >= 4)); then
+      wait
+      fanout=0
+    fi
   done
   wait
   now=$(date +%s)
@@ -748,11 +755,19 @@ _keep_credit() {
 # those are re-read and merged over their previous records, except that a
 # repository whose re-read fails keeps its previous records so a transient
 # error during --watch cannot turn a running nightly into a green result.
-# Queries up to eight repositories at once; with their per-workflow calls that
-# stays well under GitHub's limit on concurrent requests.
+# Queries up to twelve repositories at once, starting the next as soon as any
+# finishes instead of waiting for a whole batch: repositories take uneven
+# times, and a batch barrier leaves slots idle behind the slowest one. Each
+# repository runs at most four workflow queries at a time and its remaining
+# calls are sequential, so this phase never exceeds 48 concurrent requests,
+# under GitHub's documented limit of 100 concurrent requests, which other
+# activity sharing the token also counts against. `wait -n` needs bash 4.3;
+# older shells keep the batch barrier at the same limit. Reaping only
+# throttles launches: the unconditional `wait` after the loop is what
+# guarantees every output file is complete before anything reads it.
 _fetch_scheduled() {
   local line kind repo branch oid rollup i j running=0 merged='' name state reason detail
-  local fresh
+  local fresh wait_n=0
   local -a repos=() branches=() oids=() rollups=()
   ((_scheduled == 1)) || return 0
   while IFS= read -r line; do
@@ -769,13 +784,26 @@ _fetch_scheduled() {
   (($# > 0)) || _sched_records=
   ((${#repos[@]} > 0)) || return 0
   _sched_tmp=$(mktemp -d "${TMPDIR:-/tmp}/gh-ci-status.XXXXXX") || return 1
+  if ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 3))); then
+    wait_n=1
+  fi
   for ((i = 0; i < ${#repos[@]}; i++)); do
     _fetch_scheduled_one "${repos[$i]}" "${branches[$i]}" \
       "${oids[$i]}" "${rollups[$i]}" "$_sched_tmp/$i" &
     running=$((running + 1))
-    if ((running >= 8)); then
-      wait
-      running=0
+    if ((running >= 12)); then
+      if ((wait_n == 1)); then
+        # The reaped job's status is not an error to act on: a repository
+        # reports failures in its output file, and under set -e returning
+        # the status here would abort the whole run. Decrement exactly
+        # once per reap, and only here, where a full window guarantees a
+        # job is waiting to be reaped.
+        wait -n || :
+        running=$((running - 1))
+      else
+        wait
+        running=0
+      fi
     fi
   done
   wait
