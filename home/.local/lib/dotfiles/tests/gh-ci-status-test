@@ -1038,20 +1038,27 @@ _assert_contains "watch: a timeout is explained" \
 echo ""
 echo "=== batching ==="
 
-# More repositories than one batch of concurrent queries: records must still
-# follow the repository order.
+# More repositories than the concurrent window: every scheduled run is still
+# read, records follow repository order, and a repository that cannot be read
+# past the window boundary still reports its error.
 batch_records="$fixtures/batch"
 batch_sched=$(_tmpdir)
 expected_order=
 : >"$batch_records"
-for n in 01 02 03 04 05 06 07 08 09 10 11; do
+for n in 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20; do
   _rec repo "r$n" main "${n}00000000000000000000000000000000000000" SUCCESS >>"$batch_records"
+  if [[ $n == 15 ]]; then
+    : >"$batch_sched/r$n.workflows.fail"
+    continue
+  fi
   printf '9%s\n' "$n" >"$batch_sched/r$n.workflows"
   _sched "$batch_sched" "r$n" "9$n" Nightly success "$recent"
   expected_order+="r$n "
 done
 out=$(RECORDS=$batch_records SCHED_DIR=$batch_sched run --porcelain 2>&1)
-_assert_contains "batching: every repository's scheduled run is read" "scheduled=11" "$out"
+_assert_contains "batching: every repository's scheduled run is read" "scheduled=19" "$out"
+_assert_contains "batching: a repository past the window that cannot be read reports an error" \
+  "schederror${tab}none${tab}r15" "$out"
 _assert_eq "batching: scheduled records keep repository order" "$expected_order" \
   "$(printf '%s\n' "$out" | awk -F'\t' '$1 == "sched" {printf "%s ", $3}')"
 
