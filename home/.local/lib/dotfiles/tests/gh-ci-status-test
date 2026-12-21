@@ -21,6 +21,7 @@ fixtures=$(_tmpdir)
 stub_bin=$(_mock_bin)
 gh_log="$fixtures/gh.log"
 jq_capture="$fixtures/records.jq"
+list_jq_capture="$fixtures/list.jq"
 sched_jq_capture="$fixtures/sched.jq"
 workflows_jq_capture="$fixtures/workflows.jq"
 required_jq_capture="$fixtures/required.jq"
@@ -30,9 +31,15 @@ credit_jq_capture="$fixtures/credit.jq"
 sched_dir="$fixtures/sched"
 mkdir -p "$sched_dir"
 
-# One call counter drives --watch: call N serves records.N when present and
-# falls back to records, so a sequence of fixtures models checks settling.
-# A records.N.fail marker makes call N fail like a transient API error.
+# Records fixtures hold the rendered records of the owner's repositories. The
+# owner listing serves their repo names; each detail batch serves the records
+# of the repositories it names, failing for any with a records.batchfail.<repo>
+# marker, failing only its first attempt for records.batchfail-once.<repo>,
+# and pausing for any with records.slow.<repo>. One counter, advanced
+# only by the listing, drives --watch: fetch N serves records.N when present
+# and falls back to records, so a sequence of fixtures models checks settling.
+# A records.N.fail marker makes fetch N's listing fail like a transient API
+# error.
 # Scheduled runs come from $GH_STUB_SCHED_DIR: <repo>.workflows holds the
 # active workflow ids (a missing file means none) and <repo>.workflows.fail
 # fails that call. <repo>.<id> is workflow <id>'s newest run record; per-call
@@ -48,6 +55,20 @@ mkdir -p "$sched_dir"
 cat >"$stub_bin/gh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_STUB_LOG"
+# The command's request semaphore lives on descriptor 7; gh must never
+# inherit it.
+if { : >&7; } 2>/dev/null; then
+  printf 'FD7-OPEN %s\n' "$*" >>"$GH_STUB_LOG"
+fi
+# With $GH_STUB_INFLIGHT set, each call holds a marker there for a moment
+# and records how many calls were in flight when it started.
+if [[ -n ${GH_STUB_INFLIGHT:-} ]]; then
+  : >"$GH_STUB_INFLIGHT/$$"
+  trap 'rm -f "$GH_STUB_INFLIGHT/$$"' EXIT
+  inflight=("$GH_STUB_INFLIGHT"/*)
+  printf '%s\n' "${#inflight[@]}" >>"$GH_STUB_INFLIGHT.peaks"
+  sleep 0.2
+fi
 # Print the value of the --jq argument among "$@", if any.
 jq_program() {
   while (($#)); do
@@ -169,37 +190,79 @@ if [[ $1 == api && $2 == graphql && " $* " == *" -f repo="* ]]; then
 fi
 if [[ $1 == api && $2 == graphql ]]; then
   [[ -z ${GH_STUB_GRAPHQL_FAIL:-} ]] || exit 1
-  # Model the upstream timeout for a repository page larger than ten while
-  # preserving gh's contract of returning every page with --paginate.
-  if [[ -n ${GH_STUB_BOUNDED_PAGES:-} ]]; then
-    query=
-    paginate=0
-    args=("$@")
-    for arg in "${args[@]}"; do
-      [[ $arg != --paginate ]] || paginate=1
-      [[ $arg != query=* ]] || query=${arg#query=}
+  query=
+  paginate=0
+  viewer=
+  owner=
+  names=()
+  args=("$@")
+  for arg in "${args[@]}"; do
+    case $arg in
+      --paginate) paginate=1 ;;
+      query=*) query=${arg#query=} ;;
+      viewer=*) viewer=${arg#viewer=} ;;
+      owner=*) owner=${arg#owner=} ;;
+      n[0-9]*=*) names+=("${arg#*=}") ;;
+    esac
+  done
+  if ((${#names[@]} == 0)); then
+    # The owner listing. Only it advances the call counter, which picks
+    # records.N for every query of that fetch, so --watch fixtures count
+    # polls however many detail batches each poll makes.
+    jq_program "$@" >"$GH_STUB_LIST_JQ_CAPTURE"
+    # Model the upstream timeout: a listing must stay cheap enough for large
+    # pages, so it may not carry the nested rollups.
+    if [[ -n ${GH_STUB_BOUNDED_PAGES:-} ]]; then
+      [[ $query != *statusCheckRollup* && $query != *pullRequests* ]] || exit 1
+    fi
+    [[ $viewer != true || -z ${GH_STUB_USER_FAIL:-} ]] || exit 1
+    count=$(($(cat "$GH_STUB_COUNTER" 2>/dev/null || echo 0) + 1))
+    printf '%s\n' "$count" >"$GH_STUB_COUNTER"
+    [[ ! -f $GH_STUB_RECORDS.$count.fail ]] || exit 1
+    file=$GH_STUB_RECORDS
+    [[ ! -f $GH_STUB_RECORDS.$count ]] || file=$GH_STUB_RECORDS.$count
+    printf '%s\n' "$file" >"$GH_STUB_COUNTER.file"
+    IFS= read -r first <"$file" || first=
+    if [[ $first == missing-owner ]]; then
+      printf 'missing-owner\n'
+      exit 0
+    fi
+    if [[ $viewer == true ]]; then
+      printf 'owner\037%s\n' "${GH_STUB_USER:-stub-user}"
+    else
+      printf 'owner\037%s\n' "${GH_STUB_LOGIN:-$owner}"
+    fi
+    pages=("$file")
+    ((paginate == 0)) || [[ ! -f $file.page2 ]] || pages+=("$file.page2")
+    cat "${pages[@]}" | while IFS=$'\037' read -r kind name _; do
+      [[ $kind != repo ]] || printf 'name\037%s\n' "$name"
     done
-    [[ $query =~ repositories\(first:[[:space:]]*([0-9]+) ]] || exit 2
-    ((BASH_REMATCH[1] <= 10)) || exit 1
-    cat "$GH_STUB_RECORDS"
-    ((paginate == 0)) || cat "$GH_STUB_RECORDS.page2"
     exit 0
   fi
-  while (($#)); do
-    if [[ $1 == --jq ]]; then
-      printf '%s' "$2" >"$GH_STUB_JQ_CAPTURE"
-      break
-    fi
-    shift
-  done
-  count=$(($(cat "$GH_STUB_COUNTER" 2>/dev/null || echo 0) + 1))
-  printf '%s\n' "$count" >"$GH_STUB_COUNTER"
-  [[ ! -f $GH_STUB_RECORDS.$count.fail ]] || exit 1
-  if [[ -f $GH_STUB_RECORDS.$count ]]; then
-    cat "$GH_STUB_RECORDS.$count"
-  else
-    cat "$GH_STUB_RECORDS"
+  # A detail batch: print each aliased repository's records from the fetch's
+  # fixture in alias order, as the command's jq program does.
+  jq_program "$@" >"$GH_STUB_JQ_CAPTURE"
+  # Model the upstream timeout for nested rollups: a batch is small and never
+  # paginated.
+  if [[ -n ${GH_STUB_BOUNDED_PAGES:-} ]]; then
+    ((paginate == 0 && ${#names[@]} <= 4)) || exit 1
+    [[ $query != *'repositories('* ]] || exit 1
   fi
+  file=$(cat "$GH_STUB_COUNTER.file")
+  for name in "${names[@]}"; do
+    [[ ! -f $GH_STUB_RECORDS.batchfail.$name ]] || exit 1
+    if [[ -f $GH_STUB_RECORDS.batchfail-once.$name && ! -f $GH_STUB_RECORDS.batchfail-once.$name.tripped ]]; then
+      : >"$GH_STUB_RECORDS.batchfail-once.$name.tripped"
+      exit 1
+    fi
+    [[ ! -f $GH_STUB_RECORDS.slow.$name ]] || sleep 1
+  done
+  for name in "${names[@]}"; do
+    cat "$file" "$file.page2" 2>/dev/null | while IFS= read -r line; do
+      IFS=$'\037' read -r kind repo _ <<<"$line"
+      [[ $repo != "$name" ]] || printf '%s\n' "$line"
+    done
+  done
   exit 0
 fi
 exit 2
@@ -283,6 +346,7 @@ PYTTY
 run() {
   rm -f "$fixtures/counter" "${SCHED_DIR:-$sched_dir}"/*.count
   GH_STUB_LOG=$gh_log GH_STUB_JQ_CAPTURE=$jq_capture \
+    GH_STUB_LIST_JQ_CAPTURE=$list_jq_capture \
     GH_STUB_SCHED_JQ_CAPTURE=$sched_jq_capture \
     GH_STUB_WORKFLOWS_JQ_CAPTURE=$workflows_jq_capture \
     GH_STUB_REQUIRED_JQ_CAPTURE=$required_jq_capture \
@@ -382,11 +446,17 @@ echo "=== bounded repository pagination ==="
 paged_records="$fixtures/paged-records"
 _rec repo first-page main aaaaaaa SUCCESS >"$paged_records"
 _rec repo last-page main bbbbbbb SUCCESS >"$paged_records.page2"
+# The stub fails a listing that carries nested rollups and a detail query
+# that is paginated or names more than four repositories, as GitHub's gateway
+# timed out on large nested pages.
 out=$(GH_STUB_BOUNDED_PAGES=1 RECORDS=$paged_records run --no-scheduled --porcelain 2>&1)
 rc=$?
-_assert_exit "pagination: bounded repository query succeeds" 0 "$rc"
+_assert_exit "pagination: bounded repository queries succeed" 0 "$rc"
 _assert_contains "pagination: first repository page is included" 'first-page' "$out"
 _assert_contains "pagination: later repository pages are included" 'last-page' "$out"
+out=$(GH_STUB_BOUNDED_PAGES=1 run --no-scheduled --porcelain 2>&1)
+_assert_contains "pagination: more repositories than one batch are all read" \
+  "repositories=8" "$out"
 
 echo "=== status presentation ==="
 
@@ -436,11 +506,20 @@ rc=$?
 _assert_exit "summary: a failing item fails the run" 1 "$rc"
 _assert_contains "summary: owner defaults to the authenticated user" \
   "owner: stub-user (8 repositories, 4 open pull requests)" "$out"
-graphql_call=$(grep 'api graphql' "$gh_log")
-_assert_contains "summary: owner is sent as a string field" "-f owner=stub-user" "$graphql_call"
-_assert_contains "summary: forks are filtered server-side" "-F isFork=false" "$graphql_call"
+listing_call=$(grep 'api graphql --paginate' "$gh_log")
+batch_call=$(grep -m 1 ' -f n0=alpha' "$gh_log")
+_assert_contains "summary: without --owner the listing reads the viewer" \
+  "-F viewer=true" "$listing_call"
+_assert_not_contains "summary: without --owner no separate user lookup is made" \
+  "api user" "$(cat "$gh_log")"
+_assert_contains "summary: owner is sent as a string field" "-f owner=stub-user" "$batch_call"
+_assert_contains "summary: repository names are sent as string fields" "-f n0=alpha" "$batch_call"
+_assert_contains "summary: forks are filtered server-side" "-F isFork=false" "$listing_call"
 _assert_contains "summary: archived repositories are filtered server-side" \
-  "-F isArchived=false" "$graphql_call"
+  "-F isArchived=false" "$listing_call"
+_assert_eq "summary: repositories are read in batches of four" "2" \
+  "$(grep -c ' -f n0=' "$gh_log")"
+_assert_not_contains "summary: gh never inherits the request semaphore" "FD7-OPEN" "$(cat "$gh_log")"
 _assert_contains "summary: passing branch shows its short commit" \
   "pass     alpha    main@aaaaaaa" "$out"
 _assert_contains "summary: failing pull request shows auto-merge" \
@@ -898,6 +977,17 @@ _assert_contains "scheduled: one unreadable workflow marks its repository unread
   "schederror${tab}none${tab}alpha" "$out"
 _assert_not_contains "scheduled: a partly read repository reports no partial results" \
   "sched${tab}fail${tab}alpha" "$out"
+# The head lookup runs alongside the workflow queries, but a collapsed
+# repository still drops its head record: --watch treats a leading schederror
+# as a failed re-read.
+printf '61\n62\n' >"$one_failed/gamma.workflows"
+_sched "$one_failed" gamma 61 Nightly success "$recent"
+: >"$one_failed/gamma.62.1.fail"
+out=$(SCHED_DIR=$one_failed run 2>&1)
+_assert_contains "scheduled: a collapsed null-rollup repository reports no head result" \
+  "gamma    main (no checks)" "$out"
+_assert_contains "scheduled: a collapsed null-rollup repository is unreadable" \
+  "scheduled runs could not be read" "$(printf '%s\n' "$out" | grep -A1 'gamma    main')"
 
 : >"$gh_log"
 out=$(run --no-scheduled 2>&1)
@@ -967,8 +1057,21 @@ _assert_contains "porcelain failing: keeps the truncation record" "truncated${ta
 _assert_contains "porcelain failing: keeps stale failures" \
   "stale${tab}fail${tab}epsilon${tab}StaleNightly" "$out"
 : >"$gh_log"
-run --owner acme >/dev/null 2>&1
-_assert_not_contains "owner: an explicit owner skips the user lookup" "api user" "$(cat "$gh_log")"
+out=$(GH_STUB_LOGIN=acme run --owner ACME --porcelain 2>&1)
+listing_call=$(grep 'api graphql --paginate' "$gh_log")
+_assert_contains "owner: an explicit owner is listed directly" "-F viewer=false" "$listing_call"
+_assert_contains "owner: an explicit owner is sent as a string field" "-f owner=ACME" "$listing_call"
+_assert_contains "owner: an explicit owner keeps the spelling given" "owner=ACME" "$out"
+
+empty_records="$fixtures/empty-owner"
+: >"$empty_records"
+: >"$gh_log"
+out=$(RECORDS=$empty_records run 2>&1)
+_assert_exit "owner: an owner without repositories passes" 0 "$?"
+_assert_contains "owner: an owner without repositories is still named" \
+  "owner: stub-user (0 repositories, 0 open pull requests)" "$out"
+_assert_not_contains "owner: an owner without repositories needs no detail query" \
+  " -f n0=" "$(cat "$gh_log")"
 
 echo ""
 echo "=== exit status ==="
@@ -1062,6 +1165,47 @@ _assert_contains "batching: a repository past the window that cannot be read rep
 _assert_eq "batching: scheduled records keep repository order" "$expected_order" \
   "$(printf '%s\n' "$out" | awk -F'\t' '$1 == "sched" {printf "%s ", $3}')"
 
+# Detail batches finish in any order, but records keep the listing's order,
+# which is GitHub's name order rather than the shell's collation.
+listed_records="$fixtures/listed"
+listed_order=
+: >"$listed_records"
+for name in a-b a.b a_b B c d e f g z; do
+  _rec repo "$name" main 1111111111111111111111111111111111111111 SUCCESS >>"$listed_records"
+  listed_order+="$name "
+done
+: >"$listed_records.slow.a-b"
+out=$(RECORDS=$listed_records SCHED_DIR=$empty_sched run --porcelain 2>&1)
+_assert_eq "batching: records keep the listing order when an early batch finishes last" \
+  "$listed_order" "$(printf '%s\n' "$out" | awk -F'\t' '$1 == "repo" {printf "%s ", $3}')"
+
+# Requests across every repository and workflow share one bound, and a
+# repository's workflows run concurrently with other repositories'.
+inflight_records="$fixtures/inflight"
+inflight_sched=$(_tmpdir)
+inflight=$(_tmpdir)
+: >"$inflight_records"
+for n in 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+  _rec repo "w$n" main 2222222222222222222222222222222222222222 SUCCESS >>"$inflight_records"
+  : >"$inflight_sched/w$n.workflows"
+  for id in 1 2 3 4 5 6 7 8 9 10; do
+    printf '%s%s\n' "$n" "$id" >>"$inflight_sched/w$n.workflows"
+    _sched "$inflight_sched" "w$n" "$n$id" "Nightly$id" success "$recent"
+  done
+done
+: >"$gh_log"
+out=$(GH_STUB_INFLIGHT=$inflight RECORDS=$inflight_records SCHED_DIR=$inflight_sched \
+  run --porcelain 2>&1)
+peak=$(sort -n "$inflight.peaks" | tail -n 1)
+_assert_contains "concurrency: every workflow is read" "scheduled=300" "$out"
+if ((peak > 8 && peak <= 48)); then
+  _pass "concurrency: requests overlap across repositories within the bound of 48 ($peak)"
+else
+  _fail "concurrency: requests overlap across repositories within the bound of 48 (peak $peak)"
+fi
+_assert_not_contains "concurrency: gh never inherits the request semaphore" \
+  "FD7-OPEN" "$(cat "$gh_log")"
+
 echo ""
 echo "=== scheduled run ordering ==="
 
@@ -1119,13 +1263,43 @@ _assert_exit "errors: an unknown owner fails" 1 "$?"
 _assert_contains "errors: an unknown owner is named" \
   "no such GitHub user or organization: ghost" "$out"
 
-out=$(GH_STUB_GRAPHQL_FAIL=1 run 2>&1)
+out=$(GH_STUB_GRAPHQL_FAIL=1 run --owner acme 2>&1)
 _assert_exit "errors: a failed query fails" 1 "$?"
-_assert_contains "errors: a failed query names the owner" "could not query GitHub for stub-user" "$out"
+_assert_contains "errors: a failed query names the owner" "could not query GitHub for acme" "$out"
 
 out=$(GH_STUB_USER_FAIL=1 run 2>&1)
 _assert_exit "errors: an unresolvable user fails" 1 "$?"
-_assert_contains "errors: an unresolvable user suggests --owner" "pass --owner" "$out"
+_assert_contains "errors: an unresolvable user is named as such" \
+  "could not query GitHub for the authenticated gh user" "$out"
+
+# A detail batch is tried twice, then fails the fetch with nothing partial.
+: >"$records.batchfail.beta"
+: >"$gh_log"
+out=$(run --porcelain 2>&1)
+_assert_exit "errors: a failed detail batch fails" 1 "$?"
+_assert_contains "errors: a failed detail batch names the owner" \
+  "could not query GitHub for stub-user" "$out"
+_assert_not_contains "errors: a failed detail batch prints no partial records" \
+  "repo${tab}" "$out"
+_assert_eq "errors: a failed detail batch is retried once" "2" \
+  "$(grep -c ' -f n1=beta' "$gh_log")"
+rm -f "$records.batchfail.beta"
+
+# A transient batch failure is absorbed by the retry.
+: >"$records.batchfail-once.beta"
+: >"$gh_log"
+out=$(run --no-scheduled --porcelain 2>&1)
+_assert_contains "errors: a retried detail batch keeps the run's result" "repositories=8" "$out"
+_assert_contains "errors: a retried detail batch keeps its records" \
+  "repo${tab}pending${tab}beta" "$out"
+_assert_eq "errors: a transient batch failure is queried twice" "2" \
+  "$(grep -c ' -f n1=beta' "$gh_log")"
+rm -f "$records.batchfail-once.beta" "$records.batchfail-once.beta.tripped"
+
+out=$(TMPDIR="$fixtures/no-such-dir" run 2>&1)
+_assert_exit "usage: an unusable temporary directory is a local environment error" 2 "$?"
+_assert_contains "usage: an unusable temporary directory is named" \
+  "could not create a temporary directory" "$out"
 
 run --interval 0 >/dev/null 2>&1
 _assert_exit "usage: a zero interval is rejected" 2 "$?"
@@ -1190,11 +1364,33 @@ cat >"$fixtures/page.json" <<'JSON'
 ]}}}}
 JSON
 printf '{"data":{"repositoryOwner":null}}\n' >"$fixtures/missing.json"
-if command -v jq >/dev/null 2>&1 && [[ -s $jq_capture ]]; then
-  _assert_eq "jq program: renders the records the fixtures assume" \
-    "$(cat "$records")" "$(jq -r "$(cat "$jq_capture")" "$fixtures/page.json")"
+if command -v jq >/dev/null 2>&1 && [[ -s $jq_capture && -s $list_jq_capture ]]; then
+  # Split the page into detail responses of four aliased repositories, with
+  # the aliases listed in reverse: gh's jq sorts object keys, so the program
+  # must restore alias order itself rather than rely on document order.
+  rendered=$(jq -c '.data.repositoryOwner.repositories.nodes
+    | [range(0; length; 4) as $i | .[$i:$i + 4]] | .[]
+    | {data: (to_entries | map({key: "r\(.key)", value}) | reverse | from_entries)}' \
+    "$fixtures/page.json" | while IFS= read -r batch; do
+      printf '%s\n' "$batch" | jq -r "$(cat "$jq_capture")"
+    done)
+  _assert_eq "jq program: renders the records the fixtures assume" "$(cat "$records")" "$rendered"
+  _assert_eq "jq program: orders ten or more aliases numerically" "r2 r10" \
+    "$(printf '{"data":{"r10":{"name":"r10","pullRequests":{"totalCount":0,"nodes":[]}},"r2":{"name":"r2","pullRequests":{"totalCount":0,"nodes":[]}}}}' |
+      jq -r "$(cat "$jq_capture")" | cut -d "$us" -f 2 | paste -sd ' ' -)"
+  _assert_eq "jq program: skips a repository that did not resolve" "" \
+    "$(printf '{"data":{"r0":null}}' | jq -r "$(cat "$jq_capture")")"
+  printf '%s\n' '{"data":{"viewer":{"login":"me","repositories":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"name":"a"},{"name":"b"}]}}}}' \
+    >"$fixtures/list-viewer.json"
+  printf '%s\n' '{"data":{"repositoryOwner":{"login":"acme","repositories":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}' \
+    >"$fixtures/list-empty.json"
+  _assert_eq "jq program: the viewer listing names the login and repositories" \
+    "owner${us}me"$'\n'"name${us}a"$'\n'"name${us}b" \
+    "$(jq -r "$(cat "$list_jq_capture")" "$fixtures/list-viewer.json")"
+  _assert_eq "jq program: an owner without repositories is still named" \
+    "owner${us}acme" "$(jq -r "$(cat "$list_jq_capture")" "$fixtures/list-empty.json")"
   _assert_eq "jq program: renders a missing owner as one record" \
-    "missing-owner" "$(jq -r "$(cat "$jq_capture")" "$fixtures/missing.json")"
+    "missing-owner" "$(jq -r "$(cat "$list_jq_capture")" "$fixtures/missing.json")"
   # The newest run renders whether the listing puts it first or last; the
   # epoch comes from created_at so the shell can apply the age cutoff.
   cat >"$fixtures/runs.json" <<'JSON'

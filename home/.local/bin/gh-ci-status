@@ -2,9 +2,10 @@
 # Summarize GitHub CI across every repository an owner has.
 #
 # Repositories are discovered live from GitHub on every run, so a newly
-# created repository appears without editing this script. One paginated
-# GraphQL query returns each repository's default-branch check rollup plus
-# its open pull requests, and gh's built-in jq turns that into records.
+# created repository appears without editing this script. A names-only
+# GraphQL listing is followed by concurrent per-batch queries for each
+# repository's default-branch check rollup and open pull requests, and gh's
+# built-in jq turns those into records.
 # Python is only used to read a published advisory artifact.
 
 set -euo pipefail
@@ -191,50 +192,90 @@ command -v gh >/dev/null 2>&1 || _usage_error "gh is not installed or not on PAT
 # keeps both this separator and the porcelain tabs unambiguous.
 _sep=$'\x1f'
 
+# The owner's repositories are read in two steps. A cursor-paginated query
+# can only fetch its pages one after another, and the nested pull request and
+# check rollups make each page slow (about 1.4s for ten repositories), so one
+# query carrying everything cost most of a run. Instead a names-only listing,
+# cheap enough for 100 repositories a page, is followed by detail queries for
+# _batch repositories each, all in flight together through _gh.
+#
 # ownerAffiliations: OWNER keeps collaborator repositories out; forks and
-# archived repositories are filtered server-side unless requested, which also
-# keeps the query's rate-limit cost low for --watch. Default-branch rollups
-# cover the latest commit only; open pull requests are read in one page, and a
-# longer queue is reported as truncated rather than silently dropped. Keep
-# repository pages small: nested PR/check rollups can make larger pages hit
-# GitHub gateway timeouts; --paginate still includes every repository.
+# archived repositories are filtered server-side unless requested. Without
+# --owner the same query reads `viewer`, which returns the authenticated
+# login and saves a separate `gh api user` round trip before anything else
+# can start.
 # shellcheck disable=SC2016 # GraphQL variables, not shell expansions.
-_query='
-query($owner: String!, $endCursor: String, $isFork: Boolean, $isArchived: Boolean) {
-  repositoryOwner(login: $owner) {
-    repositories(first: 10, after: $endCursor, ownerAffiliations: [OWNER],
+_list_query='
+query($owner: String = "", $viewer: Boolean!, $endCursor: String,
+      $isFork: Boolean, $isArchived: Boolean) {
+  viewer @include(if: $viewer) {
+    login
+    repositories(first: 100, after: $endCursor, ownerAffiliations: [OWNER],
                  isFork: $isFork, isArchived: $isArchived,
-                 orderBy: {field: NAME, direction: ASC}) {
-      pageInfo { hasNextPage endCursor }
-      nodes {
-        name
-        defaultBranchRef {
-          name
-          target { ... on Commit { oid statusCheckRollup { state } } }
-        }
-        pullRequests(states: OPEN, first: 30, orderBy: {field: CREATED_AT, direction: ASC}) {
-          totalCount
-          nodes {
-            number
-            title
-            isDraft
-            url
-            autoMergeRequest { enabledAt }
-            commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
-          }
-        }
-      }
+                 orderBy: {field: NAME, direction: ASC}) { ...Names }
+  }
+  repositoryOwner(login: $owner) @skip(if: $viewer) {
+    login
+    repositories(first: 100, after: $endCursor, ownerAffiliations: [OWNER],
+                 isFork: $isFork, isArchived: $isArchived,
+                 orderBy: {field: NAME, direction: ASC}) { ...Names }
+  }
+}
+fragment Names on RepositoryConnection {
+  pageInfo { hasNextPage endCursor }
+  nodes { name }
+}'
+
+# A missing owner yields a single `missing-owner` record because GraphQL
+# reports it as null data rather than an error. Every page repeats the login.
+# shellcheck disable=SC2016 # jq variables, not shell expansions.
+_list_jq='
+def rec: map(tostring | gsub("[[:cntrl:]]"; " ")) | join("\u001f");
+(.data.viewer // .data.repositoryOwner) as $o
+| if $o == null then "missing-owner" else
+    (["owner", $o.login] | rec), ($o.repositories.nodes[] | ["name", .name] | rec)
+  end'
+
+# Repositories per detail query. Each aliased repository carries up to 30
+# pull requests with their rollups; four keep a request far below the size
+# whose nested rollups made GitHub answer HTTP 502 (fifty repositories), and
+# round each request to one rate-limit point, so a run costs no more than the
+# former ten-repository pages did.
+_batch=4
+
+# Fields read for each repository. Default-branch rollups cover the latest
+# commit only; open pull requests are read in one page, and a longer queue is
+# reported as truncated rather than silently dropped.
+_repo_fragment='
+fragment Repo on Repository {
+  name
+  defaultBranchRef {
+    name
+    target { ... on Commit { oid statusCheckRollup { state } } }
+  }
+  pullRequests(states: OPEN, first: 30, orderBy: {field: CREATED_AT, direction: ASC}) {
+    totalCount
+    nodes {
+      number
+      title
+      isDraft
+      url
+      autoMergeRequest { enabledAt }
+      commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
     }
   }
 }'
 
-# A missing owner yields a single `missing-owner` record because GraphQL
-# reports it as null data rather than an error.
+# Render a detail query's repositories, aliased r0, r1, ..., in alias order:
+# gh's embedded jq sorts object keys as strings rather than keeping document
+# order, and the listing's name order must survive into the summary. A null
+# alias renders nothing; gh fails the call anyway when an alias does not
+# resolve, so it is never read.
 # shellcheck disable=SC2016 # jq variables, not shell expansions.
 _records_jq='
 def rec: map(tostring | gsub("[[:cntrl:]]"; " ")) | join("\u001f");
-if .data.repositoryOwner == null then "missing-owner" else
-  .data.repositoryOwner.repositories.nodes[] as $r
+.data | to_entries | sort_by(.key | ltrimstr("r") | tonumber)
+| .[].value | select(. != null) as $r
   | (["repo", $r.name, ($r.defaultBranchRef.name // ""),
       ($r.defaultBranchRef.target.oid // ""),
       ($r.defaultBranchRef.target.statusCheckRollup.state // "")] | rec),
@@ -244,8 +285,7 @@ if .data.repositoryOwner == null then "missing-owner" else
          .isDraft, (.autoMergeRequest != null), .url, .title] | rec),
     (if $r.pullRequests.totalCount > ($r.pullRequests.nodes | length)
      then ["truncated", $r.name, $r.pullRequests.totalCount] | rec
-     else empty end)
-end'
+     else empty end)'
 
 # Map GitHub rollup state $1 onto the pass/fail/pending/none vocabulary the
 # summary and exit status use, reported via REPLY. EXPECTED means a required
@@ -260,25 +300,176 @@ _state() {
   esac
 }
 
-# Query GitHub and store the rendered records in _records, resolving the
-# owner from `gh api user` on first use. Returns 1 on a failed query instead
-# of exiting so --watch can retry a transient error on the next poll; an
-# unknown owner or unresolvable user still exits, since retrying cannot help.
-_fetch() {
-  local output
-  local -a filters=()
-  if [[ -z "$_owner" ]]; then
-    _owner=$(gh api user --jq .login 2>/dev/null) || _owner=
-    [[ -n "$_owner" ]] || _die "could not determine the authenticated gh user; pass --owner"
+# Run gh "$@" holding one of the run's request tokens (see _sem_open), so
+# however many repositories and workflows are queried at once, no more than
+# _requests calls are in flight. Every fetch runs where errexit is off (its
+# caller checks its status, and background jobs inherit that), and a caller
+# may ignore _gh's status, so the wrapper relies on neither: a failed read
+# takes no token and returns none, and gh's status is captured inside the
+# `if` before the token goes back. gh does not inherit the token descriptor. A token is
+# never held while waiting for another one or for a reader that needs one, so
+# `_gh ... | _gh ...` must not be written: that could deadlock.
+_gh() {
+  local status=0
+  if ! read -r -n 1 -u 7 _; then
+    return 1
   fi
+  if gh "$@" 7>&-; then status=0; else status=$?; fi
+  printf x >&7
+  return "$status"
+}
+
+# Concurrent GitHub requests allowed across the whole run. GitHub documents a
+# limit of 100 concurrent requests shared by REST and GraphQL and by every
+# other client using the same token, such as agents on other machines, so
+# this leaves half of it free.
+_requests=48
+
+# Open the request semaphore on descriptor 7: a FIFO preloaded with
+# _requests one-byte tokens. Each 1-byte read and write on a pipe is atomic,
+# and bash cannot buffer ahead on a pipe, so it reads one byte at a time and
+# concurrent subshells can share it. The FIFO is unlinked at once; the open
+# descriptor keeps it alive until the run exits, so it needs no cleanup. A
+# fixed descriptor number keeps this working on bash 3.2, which lacks {var}
+# redirections.
+_sem_open() {
+  mkfifo "$_tmp/sem" || return 1
+  exec 7<>"$_tmp/sem" || return 1
+  rm -f -- "$_tmp/sem"
+  printf "%${_requests}s" '' | tr ' ' x >&7
+}
+
+# Writers in the fetch phases create their .done marker only after every
+# write to their output file succeeded: errexit is off there, and a marker
+# that survives a failed write (a full disk) would turn lost records into a
+# green result.
+#
+# Make a fresh scratch directory for one fetch, named $1 under the run's
+# scratch directory, and report its path via REPLY. Every --watch poll starts
+# empty, so output and marker files of an earlier poll, keyed by position,
+# can never be read as this poll's.
+_scratch() {
+  REPLY=$_tmp/$1
+  rm -rf -- "$REPLY"
+  mkdir "$REPLY"
+}
+
+# Bounded launch window shared by the fan-out loops. Call _window_reset before
+# a loop and _window_add <limit> after starting each background job: once
+# <limit> jobs are running it reaps one with `wait -n` (bash 4.3+), or on an
+# older bash waits for the whole batch. The reaped job's status is ignored;
+# jobs report through their output files, and under set -e a returned status
+# would abort the run. A window only bounds processes and starts: the caller's
+# unconditional `wait` afterwards is what guarantees every output file is
+# complete. A subshell gets its own copy of the counter, so nested windows in
+# background jobs do not interfere.
+_window_reset() {
+  _window_running=0
+}
+_window_add() {
+  _window_running=$((_window_running + 1))
+  ((_window_running >= $1)) || return 0
+  if ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 3))); then
+    wait -n || :
+    _window_running=$((_window_running - 1))
+  else
+    wait
+    _window_running=0
+  fi
+}
+
+# Detail queries in flight at once. Each one is a nested rollup query that
+# GitHub's GraphQL compute budget charges more than a REST call, so they get
+# a tighter bound than the request semaphore.
+_batch_window=10
+
+# Write the records of repositories $3... to file $2, querying them as
+# aliases r0, r1, ... of owner $1, and create $2.done on success. A failed
+# query is tried once more: a run makes several GraphQL calls, and one
+# transient error in any of them would fail the whole fetch. gh fails the
+# whole query, printing the raw response instead of records, when any alias
+# cannot be resolved, as for a repository deleted after the listing; the file
+# is only read after .done exists.
+_fetch_batch() {
+  local owner=$1 out=$2 vars="" body="" i=0 name attempt
+  local -a args=()
+  shift 2
+  for name in "$@"; do
+    vars+=", \$n$i: String!"
+    body+=" r$i: repository(owner: \$owner, name: \$n$i) { ...Repo }"
+    # -f keeps names strings: -F would turn an all-digit name into an int.
+    args+=(-f "n$i=$name")
+    i=$((i + 1))
+  done
+  for attempt in 1 2; do
+    # A short pause lets a momentary secondary rate limit or gateway error
+    # clear before the second try.
+    ((attempt == 1)) || sleep 1
+    if _gh api graphql -f owner="$owner" "${args[@]}" \
+      -f query="query(\$owner: String!$vars) {$body } $_repo_fragment" \
+      --jq "$_records_jq" >"$out" 2>/dev/null; then
+      : >"$out.done"
+      return 0
+    fi
+  done
+  return 0
+}
+
+# Query GitHub and store the rendered records in _records, resolving the
+# owner to the authenticated login on first use. Returns 1 on a failed query
+# instead of exiting so --watch can retry a transient error on the next poll,
+# leaving _records as the last successful fetch left it; an unknown owner
+# still exits, since retrying cannot help.
+_fetch() {
+  local listing line kind value i b=0 batches dir records=''
+  local -a filters=() names=()
   ((_forks == 1)) || filters+=(-F isFork=false)
   ((_archived == 1)) || filters+=(-F isArchived=false)
   # -f keeps the owner a string: -F would turn an all-digit login into an int.
-  output=$(gh api graphql --paginate -f owner="$_owner" \
-    ${filters[@]+"${filters[@]}"} -f query="$_query" --jq "$_records_jq") ||
-    return 1
-  [[ $output != missing-owner* ]] || _die "no such GitHub user or organization: $_owner"
-  _records=$output
+  # The listing reports the authenticated login, but an owner given with
+  # --owner keeps the spelling the caller used.
+  if [[ -n $_owner ]]; then
+    filters+=(-f owner="$_owner" -F viewer=false)
+  else
+    filters+=(-F viewer=true)
+  fi
+  listing=$(_gh api graphql --paginate "${filters[@]}" \
+    -f query="$_list_query" --jq "$_list_jq") || return 1
+  [[ $listing != missing-owner* ]] || _die "no such GitHub user or organization: $_owner"
+  while IFS= read -r line; do
+    [[ -n $line ]] || continue
+    IFS=$_sep read -r kind value <<<"$line"
+    case $kind in
+      owner) [[ -n $_owner ]] || _owner=$value ;;
+      name) names+=("$value") ;;
+    esac
+  done <<<"$listing"
+  [[ -n $_owner ]] || _die "could not determine the authenticated gh user; pass --owner"
+  if ((${#names[@]} == 0)); then
+    _records=
+    return 0
+  fi
+  _scratch fetch || return 1
+  dir=$REPLY
+  _window_reset
+  for ((i = 0; i < ${#names[@]}; i += _batch)); do
+    _fetch_batch "$_owner" "$dir/$b" "${names[@]:i:_batch}" &
+    _window_add "$_batch_window"
+    b=$((b + 1))
+  done
+  batches=$b
+  # Nothing else runs in the background while _fetch does, so this waits for
+  # exactly the batches above.
+  wait
+  for ((b = 0; b < batches; b++)); do
+    [[ -e $dir/$b.done ]] || return 1
+  done
+  # Concatenating in batch order keeps the listing's name order; re-sorting
+  # here would use the shell's collation rather than GitHub's.
+  for ((b = 0; b < batches; b++)); do
+    [[ ! -s $dir/$b ]] || records+="$(<"$dir/$b")"$'\n'
+  done
+  _records=${records%$'\n'}
 }
 
 # Scheduled runs come from the REST Actions API, which GraphQL does not expose
@@ -338,14 +529,14 @@ except (OSError, ValueError, RuntimeError, zipfile.BadZipFile):
 _fetch_advisories() {
   local repo=$1 run=$2 workflow=$3 url=$4 found message id size messages
   local artifact=ci-advisory-v1
-  found=$(gh api -X GET "repos/$_owner/$repo/actions/runs/$run/artifacts" \
+  found=$(_gh api -X GET "repos/$_owner/$repo/actions/runs/$run/artifacts" \
     -f name="$artifact" -F per_page=1 \
     --jq '.artifacts[] | select(.name == "ci-advisory-v1" and .expired == false) | [.id, .size_in_bytes] | @tsv') ||
     return 1
   [[ -n $found ]] || return 0
   IFS=$'\t' read -r id size <<<"$found"
   [[ $id =~ ^[0-9]+$ && $size =~ ^[0-9]{1,5}$ ]] && ((10#$size <= 16384)) || return 1
-  messages=$(gh api "repos/$_owner/$repo/actions/artifacts/$id/zip" | _read_advisory_archive) || return 1
+  messages=$(_gh api "repos/$_owner/$repo/actions/artifacts/$id/zip" | _read_advisory_archive) || return 1
   while IFS= read -r message; do
     [[ -n $message ]] || continue
     printf '%s\n' "advisory$_sep$repo$_sep$workflow$_sep$message$_sep$url"
@@ -422,7 +613,7 @@ _head_own() {
   local repo=$1 branch=$2 oid=$3 active=$4 required checks statuses
   local requirement check commit_status kind context app name check_app conclusion status
   local protected='' count=0 found overall=pass
-  if ! required=$(gh api -X GET "repos/$_owner/$repo/branches/$branch" \
+  if ! required=$(_gh api -X GET "repos/$_owner/$repo/branches/$branch" \
     --jq "$_required_jq" 2>/dev/null); then
     _head_state=none _head_reason=lookup-error
     return
@@ -457,12 +648,12 @@ _head_own() {
     fi
     return
   fi
-  if ! checks=$(gh api -X GET --paginate "repos/$_owner/$repo/commits/$oid/check-runs" \
+  if ! checks=$(_gh api -X GET --paginate "repos/$_owner/$repo/commits/$oid/check-runs" \
     -f filter=latest -F per_page=100 --jq "$_head_checks_jq" 2>/dev/null); then
     _head_state=none _head_reason=lookup-error
     return
   fi
-  if ! statuses=$(gh api -X GET --paginate "repos/$_owner/$repo/commits/$oid/statuses" \
+  if ! statuses=$(_gh api -X GET --paginate "repos/$_owner/$repo/commits/$oid/statuses" \
     -F per_page=100 --jq "$_head_statuses_jq" 2>/dev/null); then
     _head_state=none _head_reason=lookup-error
     return
@@ -592,7 +783,7 @@ _creditable() {
 # pull request qualifies, and return 1 when the lookup fails.
 _head_credit() {
   local repo=$1 oid=$2 line number rollup
-  line=$(gh api graphql -f owner="$_owner" -f repo="$repo" -f oid="$oid" \
+  line=$(_gh api graphql -f owner="$_owner" -f repo="$repo" -f oid="$oid" \
     -f query="$_credit_query" --jq "$_credit_jq" 2>/dev/null) || return 1
   [[ -n $line ]] || return 0
   IFS=$_sep read -r number rollup <<<"$line"
@@ -639,87 +830,128 @@ _sched_state() {
   esac
 }
 
-# Write repository $1's newest scheduled run for each active workflow on
-# branch $2 to file $5 as sched records, or stale records when the newest run
-# is older than --stale-days, or one schederror record when any part cannot
-# be read. The per-workflow queries run concurrently, at most four at a time
-# so total request concurrency stays bounded however many workflows a
-# repository has (see _fetch_scheduled): each is dominated by API latency
-# rather than payload, so asking for a few runs per workflow, for
-# _sched_run_jq to pick the newest, costs no extra requests; the responses are
-# only larger.
-_fetch_scheduled_one() {
-  local repo=$1 branch=$2 oid=$3 rollup=$4 out=$5 ids id line name raw created epoch url run now cutoff
-  local stale_cutoff
-  local failed=0 active=0 fanout=0
+# Workflow queries, plus the head lookup, that one repository runs at once.
+# The request semaphore bounds GitHub concurrency on its own; this bounds the
+# processes a repository with many workflows can start.
+_workflow_window=8
+
+# Write workflow $3's newest scheduled run on repository $1's branch $2 to
+# file $6 as a sched record, or a stale record when it is older than epoch $5,
+# followed by its advisories; nothing when the run is older than epoch $4 or
+# missing. A cancelled or skipped run is written as a sched record at any
+# age, which the summary then ignores. Creates $6.done only when the
+# workflow was read, so a block that failed or never ran reads as an error,
+# never as a workflow without runs. Advisories are read as soon as their run
+# is known instead of after every workflow of the repository returns.
+#
+# Each query is dominated by API latency rather than payload, so asking for a
+# few runs per workflow, for _sched_run_jq to pick the newest, costs no extra
+# requests; the responses are only larger.
+_fetch_workflow_one() {
+  local repo=$1 branch=$2 id=$3 cutoff=$4 stale_cutoff=$5 out=$6
+  local line name raw created epoch url run
   # -X GET is required: gh switches to POST whenever fields are passed.
-  if ! ids=$(gh api -X GET --paginate "repos/$_owner/$repo/actions/workflows" \
-    -F per_page=100 --jq "$_sched_workflows_jq" 2>/dev/null); then
-    printf 'schederror%s%s\n' "$_sep" "$repo" >"$out"
+  line=$(_gh api -X GET "repos/$_owner/$repo/actions/workflows/$id/runs" \
+    -f event=schedule -f branch="$branch" -F per_page=5 \
+    -F exclude_pull_requests=true --jq "$_sched_run_jq" 2>/dev/null) || return 0
+  : >"$out" || return 0
+  line=${line%%$'\n'*}
+  IFS=$_sep read -r id name raw created epoch url run <<<"$line"
+  if [[ ! $epoch =~ ^[0-9]+$ ]] || ((epoch < cutoff)); then
+    : >"$out.done"
     return 0
   fi
-  for id in $ids; do
-    [[ $id =~ ^[0-9]+$ ]] || continue
-    active=$((active + 1))
-    {
-      gh api -X GET "repos/$_owner/$repo/actions/workflows/$id/runs" \
-        -f event=schedule -f branch="$branch" -F per_page=5 \
-        -F exclude_pull_requests=true --jq "$_sched_run_jq" >"$out.$id" 2>/dev/null ||
-        : >"$out.$id.failed"
-    } &
-    fanout=$((fanout + 1))
-    if ((fanout >= 4)); then
-      wait
-      fanout=0
+  # Cancelled and skipped runs stay ignored at any age: they were superseded
+  # rather than actionable, so only runs with a real result can go stale.
+  # A threshold at or above 45 days leaves no age that is both fresh enough
+  # to report and old enough to be stale, which disables stale detection.
+  _sched_state "$raw"
+  if [[ $REPLY != none ]] && ((epoch < stale_cutoff)); then
+    printf '%s\n' "stale$_sep$repo$_sep$name$_sep$raw$_sep$created$_sep$url" >>"$out" ||
+      return 0
+    : >"$out.done"
+    return 0
+  fi
+  printf '%s\n' "sched$_sep$repo$_sep$name$_sep$raw$_sep$created$_sep$url" >>"$out" ||
+    return 0
+  if [[ $raw == success && $run =~ ^[0-9]+$ ]]; then
+    if ! _fetch_advisories "$repo" "$run" "$name" "$url" >>"$out" 2>/dev/null; then
+      printf '%s\n' "advisory$_sep$repo$_sep$name$_sep""advisories could not be read$_sep$url" >>"$out" ||
+        return 0
     fi
-  done
-  wait
+  fi
+  : >"$out.done"
+}
+
+# Write repository $1's records to file $5 and create $5.done: the head
+# record first when the rollup $4 of branch $2's head $3 is empty, then each
+# active workflow's records in listing order (see _fetch_workflow_one), or a
+# single schederror record when any part cannot be read. Once the workflows
+# are listed, every workflow query and the head lookup run concurrently; the
+# head lookup needs the active workflow count, so it cannot start sooner.
+_fetch_scheduled_one() {
+  local repo=$1 branch=$2 oid=$3 rollup=$4 out=$5 ids id now cutoff stale_cutoff
+  local failed=0 active=0
+  if ! ids=$(_gh api -X GET --paginate "repos/$_owner/$repo/actions/workflows" \
+    -F per_page=100 --jq "$_sched_workflows_jq" 2>/dev/null); then
+    printf 'schederror%s%s\n' "$_sep" "$repo" >"$out" && : >"$out.done"
+    return 0
+  fi
+  # Ages are measured from one clock reading per repository and fetch, taken
+  # before the queries rather than after them; the difference is seconds.
   now=$(date +%s)
   if [[ ! $now =~ ^[0-9]+$ ]]; then
-    printf 'schederror%s%s\n' "$_sep" "$repo" >"$out"
+    printf 'schederror%s%s\n' "$_sep" "$repo" >"$out" && : >"$out.done"
     return 0
   fi
   cutoff=$((now - _sched_max_age))
   stale_cutoff=$((now - 10#$_stale_days * 86400))
-  : >"$out"
+  for id in $ids; do
+    [[ ! $id =~ ^[0-9]+$ ]] || active=$((active + 1))
+  done
+  _window_reset
   if [[ -z $rollup ]]; then
-    _fetch_head_one "$repo" "$branch" "$oid" "$active" "$out"
+    {
+      _fetch_head_one "$repo" "$branch" "$oid" "$active" "$out.head" &&
+        : >"$out.head.done"
+    } &
+    _window_add "$_workflow_window"
   fi
   for id in $ids; do
     [[ $id =~ ^[0-9]+$ ]] || continue
-    if [[ -e $out.$id.failed ]]; then
+    _fetch_workflow_one "$repo" "$branch" "$id" "$cutoff" "$stale_cutoff" "$out.$id" &
+    _window_add "$_workflow_window"
+  done
+  wait
+  : >"$out" || failed=1
+  if [[ -z $rollup ]]; then
+    if [[ -e $out.head.done ]]; then
+      cat -- "$out.head" >>"$out" || failed=1
+    else
       failed=1
-      continue
     fi
-    [[ -s $out.$id ]] || continue
-    IFS= read -r line <"$out.$id"
-    IFS=$_sep read -r id name raw created epoch url run <<<"$line"
-    if [[ ! $epoch =~ ^[0-9]+$ ]] || ((epoch < cutoff)); then
-      continue
-    fi
-    # Cancelled and skipped runs stay ignored at any age: they were superseded
-    # rather than actionable, so only runs with a real result can go stale.
-    # A threshold at or above 45 days leaves no age that is both fresh enough
-    # to report and old enough to be stale, which disables stale detection.
-    _sched_state "$raw"
-    if [[ $REPLY != none ]] && ((epoch < stale_cutoff)); then
-      printf '%s\n' "stale$_sep$repo$_sep$name$_sep$raw$_sep$created$_sep$url" >>"$out"
-      continue
-    fi
-    printf '%s\n' "sched$_sep$repo$_sep$name$_sep$raw$_sep$created$_sep$url" >>"$out"
-    if [[ $raw == success && $run =~ ^[0-9]+$ ]]; then
-      _fetch_advisories "$repo" "$run" "$name" "$url" >>"$out" 2>/dev/null ||
-        printf '%s\n' "advisory$_sep$repo$_sep$name$_sep""advisories could not be read$_sep$url" >>"$out"
+  fi
+  for id in $ids; do
+    [[ $id =~ ^[0-9]+$ ]] || continue
+    if [[ -e $out.$id.done ]]; then
+      cat -- "$out.$id" >>"$out" || failed=1
+    else
+      failed=1
     fi
   done
-  ((failed == 0)) || printf 'schederror%s%s\n' "$_sep" "$repo" >"$out"
+  # A collapsed repository keeps no head record either: --watch reads a
+  # leading schederror as a failed re-read and keeps the previous records.
+  if ((failed == 1)); then
+    printf 'schederror%s%s\n' "$_sep" "$repo" >"$out" || return 0
+  fi
+  : >"$out.done"
 }
 
-# Remove the scheduled-run scratch directory, if any. Runs from the EXIT and
-# signal traps so Ctrl-C during a --watch poll leaves nothing behind.
-_sched_cleanup() {
-  [[ -z ${_sched_tmp:-} ]] || rm -rf -- "$_sched_tmp"
-  _sched_tmp=
+# Remove the run's scratch directory, if any. Runs from the EXIT and signal
+# traps so Ctrl-C during a --watch poll leaves nothing behind.
+_cleanup() {
+  [[ -z ${_tmp:-} ]] || rm -rf -- "$_tmp"
+  _tmp=
 }
 
 # Succeed when a re-read repository's first record, of kind $1 with reason
@@ -750,24 +982,20 @@ _keep_credit() {
   printf '%s\n' "$fresh"
 }
 
+# Repositories whose scheduled runs are read at once. Like _workflow_window,
+# this bounds processes; the request semaphore bounds GitHub concurrency.
+_repo_window=24
+
 # Fetch scheduled runs into _sched_records. With no arguments, every listed
 # repository that has a default branch is read; with repository names, only
 # those are re-read and merged over their previous records, except that a
 # repository whose re-read fails keeps its previous records so a transient
 # error during --watch cannot turn a running nightly into a green result.
-# Queries up to twelve repositories at once, starting the next as soon as any
-# finishes instead of waiting for a whole batch: repositories take uneven
-# times, and a batch barrier leaves slots idle behind the slowest one. Each
-# repository runs at most four workflow queries at a time and its remaining
-# calls are sequential, so this phase never exceeds 48 concurrent requests,
-# under GitHub's documented limit of 100 concurrent requests, which other
-# activity sharing the token also counts against. `wait -n` needs bash 4.3;
-# older shells keep the batch barrier at the same limit. Reaping only
-# throttles launches: the unconditional `wait` after the loop is what
-# guarantees every output file is complete before anything reads it.
+# Repositories run in a sliding window, each starting as soon as another
+# finishes, since they take uneven times.
 _fetch_scheduled() {
-  local line kind repo branch oid rollup i j running=0 merged='' name state reason detail
-  local fresh wait_n=0
+  local line kind repo branch oid rollup i j merged='' name state reason detail
+  local fresh dir
   local -a repos=() branches=() oids=() rollups=()
   ((_scheduled == 1)) || return 0
   while IFS= read -r line; do
@@ -783,33 +1011,24 @@ _fetch_scheduled() {
   done <<<"$_records"
   (($# > 0)) || _sched_records=
   ((${#repos[@]} > 0)) || return 0
-  _sched_tmp=$(mktemp -d "${TMPDIR:-/tmp}/gh-ci-status.XXXXXX") || return 1
-  if ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 3))); then
-    wait_n=1
-  fi
+  _scratch sched || return 1
+  dir=$REPLY
+  _window_reset
   for ((i = 0; i < ${#repos[@]}; i++)); do
     _fetch_scheduled_one "${repos[$i]}" "${branches[$i]}" \
-      "${oids[$i]}" "${rollups[$i]}" "$_sched_tmp/$i" &
-    running=$((running + 1))
-    if ((running >= 12)); then
-      if ((wait_n == 1)); then
-        # The reaped job's status is not an error to act on: a repository
-        # reports failures in its output file, and under set -e returning
-        # the status here would abort the whole run. Decrement exactly
-        # once per reap, and only here, where a full window guarantees a
-        # job is waiting to be reaped.
-        wait -n || :
-        running=$((running - 1))
-      else
-        wait
-        running=0
-      fi
-    fi
+      "${oids[$i]}" "${rollups[$i]}" "$dir/$i" &
+    _window_add "$_repo_window"
   done
   wait
+  # A repository whose job never finished, as when a fork failed, must not
+  # read as one without scheduled runs.
+  for ((j = 0; j < ${#repos[@]}; j++)); do
+    [[ -e $dir/$j.done ]] ||
+      printf 'schederror%s%s\n' "$_sep" "${repos[$j]}" >"$dir/$j" || return 1
+  done
   if (($# == 0)); then
     for ((j = 0; j < ${#repos[@]}; j++)); do
-      [[ ! -s $_sched_tmp/$j ]] || _sched_records+="$(<"$_sched_tmp/$j")"$'\n'
+      [[ ! -s $dir/$j ]] || _sched_records+="$(<"$dir/$j")"$'\n'
     done
   else
     # Keep every record of a repository that was not re-read or whose re-read
@@ -819,7 +1038,7 @@ _fetch_scheduled() {
       IFS=$_sep read -r kind repo _ <<<"$line"
       for ((j = 0; j < ${#repos[@]}; j++)); do
         [[ ${repos[$j]} == "$repo" ]] || continue
-        IFS=$_sep read -r name _ state reason _ <"$_sched_tmp/$j" 2>/dev/null || name=
+        IFS=$_sep read -r name _ state reason _ <"$dir/$j" 2>/dev/null || name=
         # A transient head lookup error must not replace a pending head
         # record and make --watch stop before the check settles.
         _reread_failed "$name" "$reason" || continue 2
@@ -827,10 +1046,10 @@ _fetch_scheduled() {
       merged+="$line"$'\n'
     done <<<"$_sched_records"
     for ((j = 0; j < ${#repos[@]}; j++)); do
-      IFS=$_sep read -r name _ state reason detail oid <"$_sched_tmp/$j" 2>/dev/null || name=
-      [[ -s $_sched_tmp/$j ]] || continue
+      IFS=$_sep read -r name _ state reason detail oid <"$dir/$j" 2>/dev/null || name=
+      [[ -s $dir/$j ]] || continue
       ! _reread_failed "$name" "$reason" || continue
-      fresh=$(<"$_sched_tmp/$j")
+      fresh=$(<"$dir/$j")
       if [[ $name == head && $detail == credit-error ]]; then
         fresh=$(_keep_credit "${repos[$j]}" "$oid" "$fresh")
       fi
@@ -838,7 +1057,6 @@ _fetch_scheduled() {
     done
     _sched_records=$merged
   fi
-  _sched_cleanup
 }
 
 # Add one item in summary state $1 to the pass/fail/pending/none counters.
@@ -1186,10 +1404,14 @@ _print_human() {
 
 }
 
-trap _sched_cleanup EXIT
-trap '_sched_cleanup; exit 130' INT
-trap '_sched_cleanup; exit 143' TERM
-_fetch || _die "could not query GitHub for $_owner"
+trap _cleanup EXIT
+trap '_cleanup; exit 130' INT
+trap '_cleanup; exit 143' TERM
+_tmp=$(mktemp -d "${TMPDIR:-/tmp}/gh-ci-status.XXXXXX") ||
+  _usage_error "could not create a temporary directory"
+_sem_open || _usage_error "could not create the request semaphore"
+# Without --owner, a failed listing has not yet learned the login.
+_fetch || _die "could not query GitHub for ${_owner:-the authenticated gh user}"
 _fetch_scheduled || _die "could not create a temporary directory"
 _summarize
 if ((_watch == 1)); then
