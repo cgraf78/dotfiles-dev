@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# pre-push — refuse direct pushes to an owner repository's main branch.
+# pre-push — refuse direct pushes to an owner repository's main branch, then
+# run the checks other overlays install in pre-push.d/.
 #
 # Changes to the owner's GitHub repositories land through pull requests, so a
 # push that updates or deletes refs/heads/main or refs/heads/master on one of
@@ -16,21 +17,31 @@
 # working because Git does not pass the already-merged main it pushes before
 # the release tag to this hook; equal local and remote shas are skipped too.
 #
+# Every entry in pre-push.d/ then runs, in name order, with Git's own arguments
+# and ref lines, for every repository and remote. Any failure stops the push,
+# and so does an entry that cannot run: a check someone installed must not turn
+# itself off. Names that start with a dot are ignored. With no entries, the
+# main-branch rule is all there is.
+#
 # Last resort: git push --no-verify
 
 set -u
 
 remote_url=${2:-}
 
-hook_dir=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 0
-# A broken install must not lock every push on the machine; GitHub-side
-# protection remains, and the warning keeps the gap visible.
-# shellcheck source=policy.sh
-if ! . "$hook_dir/policy.sh"; then
-  echo "pre-push: $hook_dir/policy.sh is unreadable — main-branch guard skipped" >&2
-  cat >/dev/null
-  exit 0
-fi
+hook_dir=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || {
+  echo "pre-push: cannot find this hook's own directory" >&2
+  exit 1
+}
+
+# Git passes one line per ref: <local ref> <local sha> <remote ref> <remote
+# sha>. Read them all up front: both parts of this hook need them, and Git must
+# never see a broken pipe. The x keeps the final newline.
+ref_lines=$(cat && printf x) || {
+  echo "pre-push: cannot read the refs Git is about to push" >&2
+  exit 1
+}
+ref_lines=${ref_lines%x}
 
 # Owner repositories (lowercase owner/repo) where pushing main is intended.
 _push_main_allowed() {
@@ -40,36 +51,80 @@ _push_main_allowed() {
   esac
 }
 
-# Git passes one line per ref: <local ref> <local sha> <remote ref> <remote
-# sha>. Read every line even after a decision so Git never sees a broken pipe.
-protected=''
-while read -r _local_ref local_sha remote_ref remote_sha; do
-  case $remote_ref in
-    refs/heads/main | refs/heads/master) ;;
-    *) continue ;;
-  esac
-  [ "$local_sha" = "$remote_sha" ] && continue
-  # An all-zero remote sha means the branch does not exist yet: the first
-  # push of a new repository has no reviewed history to bypass.
-  case $remote_sha in *[!0]*) ;; *) continue ;; esac
-  protected=${protected:-$remote_ref}
-done
+# Print the first protected branch the push would move, if any.
+_push_protected() {
+  printf '%s' "$ref_lines" 2>/dev/null | while read -r _ local_sha remote_ref remote_sha; do
+    case $remote_ref in
+      refs/heads/main | refs/heads/master) ;;
+      *) continue ;;
+    esac
+    [ "$local_sha" = "$remote_sha" ] && continue
+    # An all-zero remote sha means the branch does not exist yet: the first
+    # push of a new repository has no reviewed history to bypass.
+    case $remote_sha in *[!0]*) ;; *) continue ;; esac
+    printf '%s\n' "$remote_ref"
+    break
+  done
+}
 
-[ -n "$protected" ] || exit 0
-_githook_owned_url "$remote_url" || exit 0
-repo=$(_githook_remote_repo "$remote_url") || exit 0
-_push_main_allowed "$repo" && exit 0
-_githook_fork && exit 0
+# Return 1, after saying why, when the push would move a protected main branch.
+_push_main_policy() {
+  local protected repo
 
-if _githook_agent_session; then
-  echo "pre-push: refusing to push $protected to $repo from an agent session; push a feature branch and open a pull request" >&2
-  exit 1
-fi
-if [ "${GIT_ALLOW_PUSH_MAIN:-0}" = 1 ]; then
-  echo "pre-push: GIT_ALLOW_PUSH_MAIN=1 — allowing direct push of $protected to $repo" >&2
-  exit 0
-fi
-# The override is documented in this header and the README, not in the
-# message: agent pushes relayed through a human tmux pane look human here.
-echo "pre-push: refusing to push $protected to $repo; push a feature branch and open a pull request" >&2
-exit 1
+  # A broken install must not lock every push on the machine; GitHub-side
+  # protection remains, and the warning keeps the gap visible.
+  # shellcheck source=policy.sh
+  if ! . "$hook_dir/policy.sh"; then
+    echo "pre-push: $hook_dir/policy.sh is unreadable — main-branch guard skipped" >&2
+    return 0
+  fi
+
+  protected=$(_push_protected)
+  [ -n "$protected" ] || return 0
+  _githook_owned_url "$remote_url" || return 0
+  repo=$(_githook_remote_repo "$remote_url") || return 0
+  _push_main_allowed "$repo" && return 0
+  _githook_fork && return 0
+
+  if _githook_agent_session; then
+    echo "pre-push: refusing to push $protected to $repo from an agent session; push a feature branch and open a pull request" >&2
+    return 1
+  fi
+  if [ "${GIT_ALLOW_PUSH_MAIN:-0}" = 1 ]; then
+    echo "pre-push: GIT_ALLOW_PUSH_MAIN=1 — allowing direct push of $protected to $repo" >&2
+    return 0
+  fi
+  # The override is documented in this header and the README, not in the
+  # message: agent pushes relayed through a human tmux pane look human here.
+  echo "pre-push: refusing to push $protected to $repo; push a feature branch and open a pull request" >&2
+  return 1
+}
+
+# Run each pre-push.d entry with Git's arguments; return 1 at the first that
+# fails or cannot run.
+_push_entries() {
+  local dir=$hook_dir/pre-push.d entry
+
+  [ -e "$dir" ] || [ -L "$dir" ] || return 0
+  if ! { [ -d "$dir" ] && [ -r "$dir" ] && [ -x "$dir" ]; }; then
+    echo "pre-push: cannot read $dir, so its checks cannot run" >&2
+    return 1
+  fi
+  for entry in "$dir"/*; do
+    # An empty directory leaves the pattern itself; a dangling link must not
+    # be mistaken for that.
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    if ! { [ -f "$entry" ] && [ -x "$entry" ]; }; then
+      echo "pre-push: $entry is missing its target or is not executable, so its check cannot run" >&2
+      return 1
+    fi
+    # An entry need not read its input, so a broken pipe is not worth a message.
+    if ! printf '%s' "$ref_lines" 2>/dev/null | "$entry" "$@"; then
+      echo "pre-push: stopped by ${entry##*/}" >&2
+      return 1
+    fi
+  done
+}
+
+_push_main_policy || exit 1
+_push_entries "$@" || exit 1

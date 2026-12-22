@@ -515,6 +515,11 @@ EOF
 echo
 echo "=== pre-push main guard ==="
 
+# A copy, so that the cases below can add pre-push.d/ entries to it.
+push_hooks="$test_root/push-hooks"
+mkdir -p "$push_hooks"
+cp "$HOOK_DIR/pre-push" "$HOOK_DIR/policy.sh" "$push_hooks/"
+
 zero=0000000000000000000000000000000000000000
 old_sha=1111111111111111111111111111111111111111
 new_sha=2222222222222222222222222222222222222222
@@ -529,7 +534,7 @@ _run_pre_push() {
     cd "$owned_repo" &&
       printf '%s' "$input" |
       env -u GIT_ALLOW_PUSH_MAIN HOME="$agent_home" TEST_AGENT_SESSION="$agent" "$@" \
-        "$HOOK_DIR/pre-push" origin "$url" 2>&1 >/dev/null
+        "$push_hooks/pre-push" origin "$url" 2>&1 >/dev/null
   )
   push_rc=$?
 }
@@ -619,19 +624,19 @@ fork_repo=$(_policy_repo fork https://github.com/cgraf78/aravis.git)
 git -C "$fork_repo" remote add upstream https://github.com/AravisProject/aravis.git
 push_err=$(cd "$fork_repo" && printf '%s' "$main_update" |
   env -u GIT_ALLOW_PUSH_MAIN HOME="$agent_home" TEST_AGENT_SESSION=1 \
-    "$HOOK_DIR/pre-push" origin https://github.com/cgraf78/aravis.git 2>&1 >/dev/null)
+    "$push_hooks/pre-push" origin https://github.com/cgraf78/aravis.git 2>&1 >/dev/null)
 _assert_exit "push main to an owner fork with third-party upstream: allowed" 0 "$?"
 mirror_repo=$(_policy_repo mirror https://github.com/cgraf78/example.git)
 git -C "$mirror_repo" remote add upstream https://github.com/cgraf78/other.git
 push_err=$(cd "$mirror_repo" && printf '%s' "$main_update" |
   env -u GIT_ALLOW_PUSH_MAIN HOME="$agent_home" TEST_AGENT_SESSION=0 \
-    "$HOOK_DIR/pre-push" origin "$owned_url" 2>&1 >/dev/null)
+    "$push_hooks/pre-push" origin "$owned_url" 2>&1 >/dev/null)
 _assert_exit "push main with an owner-owned upstream: still blocked" 1 "$?"
 local_upstream_repo=$(_policy_repo local-upstream https://github.com/cgraf78/example.git)
 git -C "$local_upstream_repo" remote add upstream /srv/mirror/example.git
 push_err=$(cd "$local_upstream_repo" && printf '%s' "$main_update" |
   env -u GIT_ALLOW_PUSH_MAIN HOME="$agent_home" TEST_AGENT_SESSION=0 \
-    "$HOOK_DIR/pre-push" origin "$owned_url" 2>&1 >/dev/null)
+    "$push_hooks/pre-push" origin "$owned_url" 2>&1 >/dev/null)
 _assert_exit "push main with a local-path upstream: still blocked" 1 "$?"
 
 # A blocked push from a host with a broken AgentGuard is still blocked; only
@@ -639,18 +644,25 @@ _assert_exit "push main with a local-path upstream: still blocked" 1 "$?"
 # fixture repository so the caller's own remotes cannot change the outcome.
 push_err=$(cd "$owned_repo" && printf '%s' "$main_update" |
   env -u GIT_ALLOW_PUSH_MAIN HOME="$test_root/no-helper-home" \
-    "$HOOK_DIR/pre-push" origin "$owned_url" 2>&1 >/dev/null)
+    "$push_hooks/pre-push" origin "$owned_url" 2>&1 >/dev/null)
 push_rc=$?
 _assert_exit "missing AgentGuard: main push still blocked" 1 "$push_rc"
 push_err=$(cd "$owned_repo" && printf '%s' "$main_update" |
   env GIT_ALLOW_PUSH_MAIN=1 HOME="$test_root/no-helper-home" \
-    "$HOOK_DIR/pre-push" origin "$owned_url" 2>&1 >/dev/null)
+    "$push_hooks/pre-push" origin "$owned_url" 2>&1 >/dev/null)
 _assert_exit "missing AgentGuard: human override still works" 0 "$?"
+
+# A hook that cannot read the refs knows nothing about the push.
+mkdir "$test_root/no-cat"
+printf '#!/bin/sh\nexit 1\n' >"$test_root/no-cat/cat"
+chmod +x "$test_root/no-cat/cat"
+_run_pre_push "$owned_url" 0 "$main_update" PATH="$test_root/no-cat:$PATH"
+_assert_exit "unreadable ref lines: blocked" 1 "$push_rc"
 
 # A missing policy helper must not lock every push on the machine.
 broken_hooks="$test_root/broken-hooks"
 mkdir -p "$broken_hooks"
-cp "$HOOK_DIR/pre-push" "$broken_hooks/pre-push"
+cp "$push_hooks/pre-push" "$broken_hooks/pre-push"
 push_err=$(cd "$owned_repo" && printf '%s' "$main_update" |
   "$broken_hooks/pre-push" origin "$owned_url" 2>&1 >/dev/null)
 push_rc=$?
@@ -671,8 +683,107 @@ git -C "$e2e_work" -c core.hooksPath="$test_root/no-hooks" \
   commit -q --allow-empty -m seed
 git -C "$e2e_work" remote add origin "$e2e_remote"
 env HOME="$agent_home" TEST_AGENT_SESSION=1 \
-  git -C "$e2e_work" -c core.hooksPath="$HOOK_DIR" push -q origin main 2>/dev/null
+  git -C "$e2e_work" -c core.hooksPath="$push_hooks" push -q origin main 2>/dev/null
 _assert_exit "git push main to a local-path remote: allowed" 0 "$?"
+
+echo
+echo "=== pre-push entries ==="
+
+# _push_entry NAME BODY: install an executable entry that logs its input.
+_push_entry() {
+  printf '#!/usr/bin/env bash\n%s\n' "$2" >"$push_hooks/pre-push.d/$1"
+  chmod +x "$push_hooks/pre-push.d/$1"
+}
+entry_log="$test_root/entry.log"
+topic_update="refs/heads/x $new_sha refs/heads/x $zero"$'\n'
+# shellcheck disable=SC2016 # expanded by the entry.
+log_input='{ printf "%s\n" "${0##*/}" "$PWD" "$@"; cat; } >>"$ENTRY_LOG"'
+export ENTRY_LOG=$entry_log
+
+mkdir "$push_hooks/pre-push.d"
+_run_pre_push "$owned_url" 1 "$topic_update"
+_assert_exit "push entries: an empty directory allows the push" 0 "$push_rc"
+
+_push_entry 20-second "$log_input"
+_push_entry 10-first "$log_input"
+_run_pre_push "$owned_url" 1 "$topic_update$topic_update"
+_assert_exit "push entries: passing entries allow the push" 0 "$push_rc"
+entry_repo=$(cd "$owned_repo" && pwd)
+expected=''
+for name in 10-first 20-second; do
+  expected+="$name"$'\n'"$entry_repo"$'\n'"origin"$'\n'"$owned_url"$'\n'"$topic_update$topic_update"
+done
+_assert_eq "push entries: each gets Git's arguments and every ref line, in name order" \
+  "${expected%$'\n'}" "$(cat "$entry_log")"
+
+# Every way past the main-branch rule still reaches the entries.
+for url in https://github.com/neovim/neovim.git "$test_root/remote.git" \
+  https://github.com/cgraf78/dotfiles-personal.git; do
+  : >"$entry_log"
+  _run_pre_push "$url" 1 "$main_update"
+  _assert_contains "push entries: run for $url" 10-first "$(cat "$entry_log")"
+done
+: >"$entry_log"
+_run_pre_push "$owned_url" 0 "$main_update" GIT_ALLOW_PUSH_MAIN=1
+_assert_contains "push entries: run after a human override" 10-first "$(cat "$entry_log")"
+: >"$entry_log"
+_run_pre_push "$owned_url" 0 "$main_update"
+_assert_exit "push entries: the main-branch rule still blocks" 1 "$push_rc"
+_assert_eq "push entries: do not run for a push already refused" '' "$(cat "$entry_log")"
+: >"$entry_log"
+(cd "$fork_repo" && printf '%s' "$main_update" |
+  env HOME="$agent_home" TEST_AGENT_SESSION=1 \
+    "$push_hooks/pre-push" origin https://github.com/cgraf78/aravis.git) >/dev/null 2>&1
+_assert_contains "push entries: run for a fork" 10-first "$(cat "$entry_log")"
+mv "$push_hooks/policy.sh" "$test_root/policy.sh.away"
+: >"$entry_log"
+_run_pre_push "$owned_url" 1 "$main_update"
+_assert_contains "push entries: run when the policy helper is missing" \
+  10-first "$(cat "$entry_log")"
+mv "$test_root/policy.sh.away" "$push_hooks/policy.sh"
+
+_push_entry 10-first 'echo "reason from the entry" >&2; exit 3'
+: >"$entry_log"
+_run_pre_push "$owned_url" 1 "$topic_update"
+_assert_exit "push entries: a failing entry stops the push" 1 "$push_rc"
+_assert_contains "push entries: the entry's own reason is shown" \
+  "reason from the entry" "$push_err"
+_assert_contains "push entries: the failing entry is named" "stopped by 10-first" "$push_err"
+_assert_eq "push entries: later entries do not run" '' "$(cat "$entry_log")"
+
+env HOME="$agent_home" TEST_AGENT_SESSION=0 \
+  git -C "$e2e_work" -c core.hooksPath="$push_hooks" push -q origin main:refs/heads/topic 2>/dev/null
+_assert_exit "push entries: git push fails with the entry" 1 "$?"
+_assert_eq "push entries: a stopped push sends nothing" '' \
+  "$(git -C "$e2e_remote" for-each-ref refs/heads/topic)"
+
+printf '#!/bin/sh\nexit 1\n' >"$push_hooks/pre-push.d/.hidden"
+chmod +x "$push_hooks/pre-push.d/.hidden"
+_push_entry 10-first 'exit 0'
+_run_pre_push "$owned_url" 1 "$topic_update"
+_assert_exit "push entries: a name that starts with a dot is ignored" 0 "$push_rc"
+
+# An entry may decide without reading its input, however long that is.
+_push_entry 10-first 'exit 0'
+long_update=''
+for ((n = 0; n < 2000; n++)); do long_update+=$topic_update; done
+_run_pre_push "$owned_url" 1 "$long_update"
+_assert_exit "push entries: an entry need not read its input" 0 "$push_rc"
+
+# A check that cannot run must stop the push, not vanish.
+chmod -x "$push_hooks/pre-push.d/10-first"
+_run_pre_push "$owned_url" 1 "$topic_update"
+_assert_exit "push entries: a non-executable entry stops the push" 1 "$push_rc"
+_assert_contains "push entries: a non-executable entry is named" 10-first "$push_err"
+ln -sf "$test_root/absent-entry" "$push_hooks/pre-push.d/10-first"
+_run_pre_push "$owned_url" 1 "$topic_update"
+_assert_exit "push entries: a broken link stops the push" 1 "$push_rc"
+rm -r "$push_hooks/pre-push.d"
+ln -s "$test_root/absent-dir" "$push_hooks/pre-push.d"
+_run_pre_push "$owned_url" 1 "$topic_update"
+_assert_exit "push entries: a broken directory link stops the push" 1 "$push_rc"
+rm "$push_hooks/pre-push.d"
+unset ENTRY_LOG
 
 echo
 echo "=== AgentGuard detection contract ==="
