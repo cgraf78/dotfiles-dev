@@ -49,61 +49,81 @@
                 }
               }
             ]
+          },
+          "state": {
+            "type": "string",
+            "description": "present (the default) or absent; absent removes the source file mise wrote for this entry, and a deleted entry leaves it in place",
+            "enum": [
+              "present",
+              "absent"
+            ]
           }
         },
-        "oneOf": [
-          {
-            "required": [
-              "ppa"
-            ],
-            "properties": {
-              "fingerprint": {
-                "type": "string"
-              }
-            },
-            "not": {
-              "anyOf": [
-                {
-                  "required": [
-                    "uris"
-                  ]
-                },
-                {
-                  "required": [
-                    "suites"
-                  ]
-                },
-                {
-                  "required": [
-                    "components"
-                  ]
-                },
-                {
-                  "required": [
-                    "architectures"
-                  ]
-                },
-                {
-                  "required": [
-                    "key"
-                  ]
-                }
-              ]
-            }
-          },
-          {
-            "required": [
-              "uris",
-              "key",
-              "fingerprint"
-            ],
-            "not": {
-              "required": [
-                "ppa"
-              ]
+        "if": {
+          "required": [
+            "state"
+          ],
+          "properties": {
+            "state": {
+              "const": "absent"
             }
           }
-        ]
+        },
+        "else": {
+          "oneOf": [
+            {
+              "required": [
+                "ppa"
+              ],
+              "properties": {
+                "fingerprint": {
+                  "type": "string"
+                }
+              },
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "uris"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "suites"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "components"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "architectures"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "key"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "required": [
+                "uris",
+                "key",
+                "fingerprint"
+              ],
+              "not": {
+                "required": [
+                  "ppa"
+                ]
+              }
+            }
+          ]
+        }
       },
       "propertyNames": {
         "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]*$"
@@ -2927,6 +2947,26 @@
           "description": "Path of the netrc file to use instead of `~/.netrc` (`%USERPROFILE%\\_netrc` on Windows).",
           "type": "string"
         },
+        "nix": {
+          "type": "object",
+          "unevaluatedProperties": false,
+          "properties": {
+            "local_builds": {
+              "default": true,
+              "description": "Build Nix flake outputs and dev shell inputs that the signed cache lacks.",
+              "type": "boolean"
+            },
+            "prefer": {
+              "description": "Prefer the experimental Nix backend for registry tools that offer it on this platform.",
+              "type": "boolean"
+            },
+            "system_store": {
+              "default": false,
+              "description": "Use a /nix/store set up for you with `mise nix store setup` for flake commands, with no relocation.",
+              "type": "boolean"
+            }
+          }
+        },
         "no_env": {
           "description": "Do not load environment variables from config files.",
           "type": "boolean"
@@ -4727,6 +4767,9 @@
             "^cargo:": {
               "$ref": "#/$defs/tool_cargo"
             },
+            "^nix:": {
+              "$ref": "#/$defs/tool_nix"
+            },
             "^npm:": {
               "$ref": "#/$defs/tool_npm"
             },
@@ -4763,6 +4806,13 @@
             "^(core:dotnet|dotnet|dotnet-core)(\\[.*\\])?$": {
               "$ref": "#/$defs/tool_core_dotnet"
             }
+          }
+        },
+        "packages": {
+          "type": "object",
+          "description": "[experimental] native packages needed by this task, keyed by name or `provider:name` with provider-specific version requirements",
+          "additionalProperties": {
+            "type": "string"
           }
         },
         "enable_tools": {
@@ -6562,6 +6612,23 @@
         }
       }
     },
+    "tool_nix": {
+      "description": "[experimental] a tool installed from the Nix binary cache",
+      "oneOf": [
+        {
+          "description": "version of the tool to install",
+          "type": "string"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/tool"
+            }
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "tool_npm": {
       "description": "a tool installed with the npm backend",
       "oneOf": [
@@ -7934,6 +8001,13 @@
       "additionalProperties": {
         "type": "string",
         "description": "url to plugin repository"
+      }
+    },
+    "packages": {
+      "type": "object",
+      "description": "[experimental] native packages for this project, keyed by name or `provider:name` with provider-specific version requirements",
+      "additionalProperties": {
+        "type": "string"
       }
     },
     "deps": {
@@ -10960,7 +11034,7 @@
                   },
                   "state": {
                     "type": "string",
-                    "description": "desired package state; macports, pacman, scoop, snap, zypper, and dnf layering packages with rpm-ostree support absent",
+                    "description": "desired package state; apt, macports, pacman, scoop, snap, zypper, and dnf layering packages with rpm-ostree support absent",
                     "enum": [
                       "present",
                       "absent"
@@ -12838,6 +12912,52 @@
               "hidden": {
                 "type": "boolean",
                 "description": "hide the user from the macOS login window and user lists (IsHidden); macOS only"
+              },
+              "subuids": {
+                "type": "object",
+                "description": "the user's only sub-UID range in /etc/subuid, for rootless containers; Linux only",
+                "additionalProperties": false,
+                "properties": {
+                  "start": {
+                    "type": "integer",
+                    "description": "first ID of the range",
+                    "maximum": 4294967294,
+                    "minimum": 0
+                  },
+                  "count": {
+                    "type": "integer",
+                    "description": "number of IDs in the range",
+                    "maximum": 4294967294,
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "start",
+                  "count"
+                ]
+              },
+              "subgids": {
+                "type": "object",
+                "description": "the user's only sub-GID range in /etc/subgid, for rootless containers; Linux only",
+                "additionalProperties": false,
+                "properties": {
+                  "start": {
+                    "type": "integer",
+                    "description": "first ID of the range",
+                    "maximum": 4294967294,
+                    "minimum": 0
+                  },
+                  "count": {
+                    "type": "integer",
+                    "description": "number of IDs in the range",
+                    "maximum": 4294967294,
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "start",
+                  "count"
+                ]
               }
             },
             "allOf": [
@@ -12863,6 +12983,8 @@
                     "comment": false,
                     "create_home": false,
                     "hidden": false,
+                    "subuids": false,
+                    "subgids": false,
                     "exclusive_groups": {
                       "const": false
                     },
@@ -13121,7 +13243,7 @@
         },
         "settings": {
           "type": "object",
-          "description": "settings that mise bootstrap applies: the built-in git and macos, and each bootstrap settings plugin's, keyed by plugin name; which keys a plugin accepts is up to the plugin",
+          "description": "settings that mise bootstrap applies: the built-in git, host and macos, and each bootstrap settings plugin's, keyed by plugin name; which keys a plugin accepts is up to the plugin",
           "propertyNames": {
             "pattern": "^[A-Za-z0-9_.-]+$"
           },
@@ -13292,6 +13414,23 @@
                     }
                   },
                   "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            },
+            "host": {
+              "type": "object",
+              "description": "the machine's hostname and timezone, which mise sets with sudo at the start of `mise bootstrap`; `host` is built in, not a plugin",
+              "properties": {
+                "hostname": {
+                  "type": "string",
+                  "description": "the hostname, such as \"elm\" or \"elm.example.com\": set with hostnamectl on Linux, which also keeps the 127.0.1.1 line of /etc/hosts naming it, and as HostName and ComputerName with scutil on macOS, with its first label, such as \"elm\", as LocalHostName; a Tera template, so \"{{ bootstrap.host.name }}\" names a remote host after its inventory entry and leaves a local machine's hostname alone",
+                  "minLength": 1
+                },
+                "timezone": {
+                  "type": "string",
+                  "description": "the timezone, an IANA name such as \"UTC\" or \"Europe/Berlin\": set with timedatectl on Linux and systemsetup on macOS; a Tera template",
+                  "minLength": 1
                 }
               },
               "additionalProperties": false
@@ -13683,6 +13822,20 @@
             }
           ]
         },
+        "^nix:": {
+          "description": "[experimental] a tool installed from the Nix binary cache",
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/tool_nix"
+              }
+            },
+            {
+              "$ref": "#/$defs/tool_nix"
+            }
+          ]
+        },
         "^npm:": {
           "description": "a tool installed with the npm backend",
           "oneOf": [
@@ -13895,6 +14048,13 @@
           "description": "what each group's branch name starts with; the group's name follows it",
           "default": "mise/upgrade-"
         },
+        "fixup_authors": {
+          "type": "array",
+          "description": "author emails, such as a CI bot's, whose commits on top of mise's commit are fixups: mise keeps them while it has nothing new for the pull request and replaces them with its next update, instead of leaving the branch alone as it does for other commits. Matched without regard to case. A commit whose message ends with a `Mise-Upgrade-Fixup: <branch>` trailer is a fixup whoever made it",
+          "items": {
+            "type": "string"
+          }
+        },
         "groups": {
           "type": "object",
           "description": "the groups, each opening its own pull request on the branch named after it",
@@ -13981,6 +14141,11 @@
               "verify": {
                 "type": "string",
                 "description": "a task to run after upgrading; the group opens no pull request if it fails"
+              },
+              "automerge": {
+                "type": "boolean",
+                "description": "turn on GitHub auto-merge for the group's pull request, so it merges once its required checks pass, by squash if the repository allows it, else a merge commit, else rebase; a breaking update that breaking = \"separate\" splits off waits for review",
+                "default": false
               }
             },
             "additionalProperties": {
