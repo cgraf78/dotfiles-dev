@@ -1,3 +1,4 @@
+home/.local/lib/dotfiles/tests/agent-privacy-test
 home/.local/lib/dotfiles/tests/agent-yolo-wrappers-test
 home/.local/lib/dotfiles/tests/agentguard-live-copy-test
 home/.local/lib/dotfiles/tests/cargo-job-cap-test
@@ -26,6 +27,7 @@ home/.local/lib/dotfiles/tests/hive-memory-config-test
 home/.local/lib/dotfiles/tests/lua-dev-test
 home/.local/lib/dotfiles/tests/mise-refresh-workflow-test
 home/.local/lib/dotfiles/tests/nvim-dev-test
+home/.local/lib/dotfiles/tests/pi-guarded-test
 home/.local/lib/dotfiles/tests/profile-deactivate-test
 home/.local/lib/dotfiles/tests/profile-state-test
 home/.local/lib/dotfiles/tests/schema-associations-test
