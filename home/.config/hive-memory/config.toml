@@ -39,12 +39,6 @@ read_stores = ["personal"]
 write_stores = ["personal"]
 allow_all_stores = false
 
-[agents.gemini]
-default_store = "personal"
-read_stores = ["personal"]
-write_stores = ["personal"]
-allow_all_stores = false
-
 [agents.grok]
 default_store = "personal"
 read_stores = ["personal"]

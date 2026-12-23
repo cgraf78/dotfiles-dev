@@ -17,7 +17,7 @@ dot_dev_merges_test() {
   _run_agent_cli_gate_for_test() (
     local agent="$1" cli_present="$2"
 
-    unset -f merge codex claude gemini grok opencode muse pi 2>/dev/null
+    unset -f merge codex claude grok opencode muse pi 2>/dev/null
     # shellcheck source=/dev/null
     . "$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/$agent.sh"
     case "$agent" in
@@ -25,7 +25,7 @@ dot_dev_merges_test() {
         # shellcheck disable=SC2329 # Invoked indirectly by the sourced hook.
         dot_codex_config_merge() { : >"$agent_gate_marker"; }
         ;;
-      claude | gemini | grok | muse)
+      claude | grok | muse)
         # shellcheck disable=SC2329 # Invoked indirectly by the sourced hook.
         _merge_hook_jq_available() {
           : >"$agent_gate_marker"
@@ -48,11 +48,10 @@ dot_dev_merges_test() {
     HOME="$agent_gate_home" PATH="$agent_gate_empty_path" merge
   )
 
-  for agent in codex claude gemini grok opencode muse pi; do
+  for agent in codex claude grok opencode muse pi; do
     case "$agent" in
       codex) agent_gate_target="$agent_gate_home/.codex/config.toml" ;;
       claude) agent_gate_target="$agent_gate_home/.claude/settings.json" ;;
-      gemini) agent_gate_target="$agent_gate_home/.gemini/settings.json" ;;
       grok) agent_gate_target="$agent_gate_home/.grok/hooks/agentguard.json" ;;
       opencode)
         agent_gate_target="$agent_gate_home/.config/opencode/plugins/dotfiles-agentguard.js"
@@ -164,7 +163,7 @@ cargo|_dot_tool_any_command cargo || return 0
 checkrun-nvim|_dot_tool_any_command checkrun || return 0
 claude|_dot_tool_any_command claude || return 0
 codex|_dot_tool_any_command codex || return 0
-gemini|_dot_tool_any_command gemini || return 0
+gemini|local dst="$HOME/.gemini/settings.json"
 gh|_dot_tool_any_command gh || return 0
 git|_dot_tool_any_command git || return 0
 grok|_dot_tool_any_command grok || return 0
@@ -390,7 +389,6 @@ ADAPTERS
   mkdir -p \
     "$agentguard_fixture/_shared" \
     "$agentguard_fixture/claude" \
-    "$agentguard_fixture/gemini" \
     "$agentguard_fixture/grok" \
     "$agentguard_fixture/muse"
 
@@ -399,7 +397,7 @@ ADAPTERS
   # to provider-owned reconciliation, commits its result atomically, and then
   # applies local policy. AgentGuard's own suite owns the real command-ownership
   # predicate and per-agent vocabulary.
-  for json_agent in claude gemini grok muse; do
+  for json_agent in claude grok muse; do
     printf '{"hooks":{"ProviderEvent":[{"hooks":[{"type":"command","command":"provider-%s-v2"}]}]}}\n' \
       "$json_agent" >"$agentguard_fixture/$json_agent/hooks.json"
   done
@@ -417,7 +415,6 @@ JQ
   json_agent_home="$TEST_HOME/json-agent-merge-home"
   mkdir -p \
     "$json_agent_home/.config/dot/merge-hooks.d/claude/settings.d" \
-    "$json_agent_home/.config/dot/merge-hooks.d/gemini/settings.d" \
     "$json_agent_home/.config/dot/merge-hooks.d/muse/settings.d"
   printf '{"permissions":{"allow":["LocalClaudePolicy"]}}\n' \
     >"$json_agent_home/.config/dot/merge-hooks.d/claude/settings.d/20-policy.json"
@@ -443,10 +440,9 @@ JQ
     HOME="$home" merge
   )
 
-  for json_agent in claude gemini grok muse; do
+  for json_agent in claude grok muse; do
     case "$json_agent" in
       claude) json_target="$json_agent_home/.claude/settings.json" ;;
-      gemini) json_target="$json_agent_home/.gemini/settings.json" ;;
       grok) json_target="$json_agent_home/.grok/hooks/agentguard.json" ;;
       muse) json_target="$json_agent_home/.config/muse/settings.json" ;;
     esac
@@ -484,10 +480,9 @@ JSON
 
   # An agent can read its config at any moment. It must find the old settings
   # or the new ones, never a file without the provider's guard hooks.
-  for json_agent in claude gemini muse; do
+  for json_agent in claude muse; do
     case "$json_agent" in
       claude) json_target="$json_agent_home/.claude/settings.json" ;;
-      gemini) json_target="$json_agent_home/.gemini/settings.json" ;;
       muse) json_target="$json_agent_home/.config/muse/settings.json" ;;
     esac
     printf '{"hooks":{"ProviderEvent":[{"hooks":[{"type":"command","command":"provider-%s-v3"}]}]}}\n' \
@@ -568,17 +563,15 @@ JSON
 
   rm -f \
     "$agentguard_fixture/claude/hooks.json" \
-    "$agentguard_fixture/gemini/hooks.json" \
     "$agentguard_fixture/grok/hooks.json" \
     "$agentguard_fixture/muse/hooks.json"
-  for json_agent in claude gemini grok muse; do
+  for json_agent in claude grok muse; do
     case "$json_agent" in
       claude) json_target="$json_agent_home/.claude/settings.json" ;;
-      gemini) json_target="$json_agent_home/.gemini/settings.json" ;;
       grok) json_target="$json_agent_home/.grok/hooks/agentguard.json" ;;
       muse) json_target="$json_agent_home/.config/muse/settings.json" ;;
     esac
-    if [[ "$json_agent" != "gemini" && "$json_agent" != "grok" ]]; then
+    if [[ "$json_agent" != "grok" ]]; then
       json_last_good="$json_agent_home/$json_agent-last-good.json"
       cp "$json_target" "$json_last_good"
       rm -f "$json_target"
@@ -593,11 +586,10 @@ JSON
       "AgentGuard $json_agent integration unavailable" "$json_merge_output"
   done
   _assert_eq "agent consumers: missing provider assets preserve live native hooks" \
-    "provider-claude-v2|provider-gemini-v2|provider-grok-v2|provider-muse-v2" \
+    "provider-claude-v2|provider-grok-v2|provider-muse-v2" \
     "$(
       jq -r '.hooks.ProviderEvent[0].hooks[0].command' \
         "$json_agent_home/.claude/settings.json" \
-        "$json_agent_home/.gemini/settings.json" \
         "$json_agent_home/.grok/hooks/agentguard.json" \
         "$json_agent_home/.config/muse/settings.json" |
         paste -sd '|' -
@@ -610,6 +602,187 @@ JSON
       test -L "$json_agent_home/.config/muse/settings.json" && printf link || printf regular
     )"
   unset -f _run_agentguard_json_merge_for_test merge 2>/dev/null
+
+  echo "=== Retired Gemini hooks ==="
+
+  gemini_home="$TEST_HOME/gemini-retirement-home"
+  gemini_settings="$gemini_home/.gemini/settings.json"
+  gemini_receipts="$gemini_home/.local/state/dot/overlays/dev/merge-receipts-v1"
+  # The ownership test as AgentGuard's filter makes it; its own suite covers
+  # the rest of that filter.
+  cat >"$TEST_HOME/gemini-reconcile.jq" <<'JQ'
+def owned: contains("AGENTGUARD_NAME=" + $agent + " ") and contains(" agent-hook-");
+$d[0] | .hooks = (.hooks // {} | with_entries(
+  .value |= [.[] | .hooks |= [.[] | select(.command | owned | not)] | select(.hooks | length > 0)]
+  | select(.value | length > 0))) | if .hooks == {} then del(.hooks) else . end
+JQ
+  # Args: $1 = path of the filter; "receipt" runs what the former hook did;
+  #   $3 = function to die in, as a killed update would.
+  _run_gemini_retirement_for_test() (
+    local filter="$1" action="${2:-merge}" die_in="${3:-}"
+    unset -f merge 2>/dev/null
+    # shellcheck source=/dev/null
+    . "$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/gemini.sh"
+    # shellcheck disable=SC2329 # Invoked by the sourced merge hook.
+    dot_agentguard_integration_file() {
+      [[ "$1/$2" == _shared/reconcile-hooks.jq && -r "$filter" ]] && printf '%s\n' "$filter"
+    }
+    # shellcheck disable=SC2329 # Invoked by dev_profile_state_converge.
+    _add_gemini_hooks() {
+      [[ -e "$1" ]] || printf '{}\n' >"$1"
+      jq '. * {hooks: {AfterAgent: [{matcher: "", hooks: [{type: "command", command: "env AGENTGUARD_NAME=gemini agent-hook-stop"}]}]}}' "$1" >"$1.new" && mv "$1.new" "$1"
+    }
+    # No `gemini` command, which is the case on every current host.
+    # shellcheck disable=SC2329 # A hook that asks for the command calls it.
+    _dot_tool_any_command() { return 1; }
+    # shellcheck disable=SC2329 # Invoked by the runtime's file transaction.
+    if [[ "$die_in" == rewrite ]]; then
+      eval "_real_record_write$(declare -f _dot_file_transaction_record_write | sed '1s/^_dot_file_transaction_record_write//')"
+      _dot_file_transaction_record_write() {
+        [[ "$3" != quarantined ]] || exit 9
+        _real_record_write "$@"
+      }
+    elif [[ -n "$die_in" ]]; then
+      eval "$die_in() { exit 9; }"
+    fi
+    HOME="$gemini_home"
+    if [[ "$action" == receipt ]]; then
+      printf '{}\n' >"$TEST_HOME/gemini-managed.json"
+      _add_gemini_hooks "$TEST_HOME/gemini-managed.json"
+      dev_profile_state_converge gemini json "$gemini_settings" \
+        "$TEST_HOME/gemini-managed.json" _add_gemini_hooks
+    else
+      "$action"
+    fi
+  )
+  # Count everything the receipt store holds, interrupted state included.
+  _gemini_receipt_count() {
+    local count=0 entry
+    for entry in "$gemini_receipts"/* "$gemini_receipts"/.retiring; do
+      [[ ! -e "$entry" ]] || count=$((count + 1))
+    done
+    printf '%s\n' "$count"
+  }
+  _gemini_mode() { stat -c '%a' "$gemini_settings" 2>/dev/null || stat -f '%Lp' "$gemini_settings"; }
+
+  mkdir -p "$gemini_home"
+  gemini_output=$(_run_gemini_retirement_for_test "$TEST_HOME/gemini-reconcile.jq" 2>&1)
+  _assert_eq "Gemini retirement: a host without settings needs nothing" "0|" "$?|$gemini_output"
+  _assert_eq "Gemini retirement: creates no directory" no "$([[ -e "$gemini_home/.gemini" ]] && echo yes || echo no)"
+
+  mkdir -p "$gemini_home/.gemini"
+  cat >"$gemini_settings" <<'JSON'
+{
+  "ui": {"theme": "user-theme"},
+  "hooks": {
+    "BeforeTool": [
+      {"matcher": "run_shell_command", "hooks": [
+        {"type": "command", "command": "env AGENTGUARD_NAME=gemini agent-hook-pre-bash"},
+        {"type": "command", "command": "user-hook"}
+      ]}
+    ]
+  },
+  "general": {"b": 1, "a": 2}
+}
+JSON
+  chmod 640 "$gemini_settings"
+  _run_gemini_retirement_for_test "" receipt >/dev/null 2>&1
+  _assert_eq "Gemini retirement: the fixture has a receipt" 1 "$(_gemini_receipt_count)"
+  chmod 640 "$gemini_settings"
+  gemini_before=$(cksum <"$gemini_settings")
+  gemini_output=$(_run_gemini_retirement_for_test "$TEST_HOME/missing.jq" 2>&1)
+  _assert_eq "Gemini retirement: fails without AgentGuard's filter" 1 "$?"
+  _assert_contains "Gemini retirement: says what it could not do" \
+    "could not remove the retired AgentGuard hooks" "$gemini_output"
+  _assert_eq "Gemini retirement: a failure leaves the settings alone" \
+    "$gemini_before" "$(cksum <"$gemini_settings")"
+
+  _run_gemini_retirement_for_test "$TEST_HOME/gemini-reconcile.jq" merge rewrite >/dev/null 2>&1
+  _assert_file_missing "Gemini retirement: the fixture was killed with the settings moved aside" \
+    "$gemini_settings"
+  _run_gemini_retirement_for_test "$TEST_HOME/gemini-reconcile.jq" >/dev/null 2>&1
+  _assert_exit "Gemini retirement: succeeds without the command" 0 "$?"
+  _assert_eq "Gemini retirement: only the user's hook and settings stay" \
+    '{"general":{"a":2,"b":1},"hooks":{"BeforeTool":[{"hooks":[{"command":"user-hook","type":"command"}],"matcher":"run_shell_command"}]},"ui":{"theme":"user-theme"}}' \
+    "$(jq -Sc . "$gemini_settings")"
+  _assert_eq "Gemini retirement: keeps the file's mode" 640 \
+    "$(_gemini_mode)"
+  _assert_eq "Gemini retirement: drops the receipt" 0 "$(_gemini_receipt_count)"
+  gemini_before=$(cksum <"$gemini_settings")
+  gemini_output=$(_run_gemini_retirement_for_test "$TEST_HOME/missing.jq" 2>&1)
+  _assert_eq "Gemini retirement: a second run needs nothing" "0|" "$?|$gemini_output"
+  _run_gemini_retirement_for_test "" dev_profile_state_retire_all >/dev/null 2>&1
+  _assert_eq "Gemini retirement: a later profile retirement leaves the settings alone" \
+    "0|$gemini_before" "$?|$(cksum <"$gemini_settings")"
+
+  # A former merge killed after it published, and an edit since. A rollback
+  # would bring the hooks back and lose the edit.
+  for gemini_start in present absent; do
+    [[ "$gemini_start" == present ]] || rm -f "$gemini_settings"
+    _run_gemini_retirement_for_test "" receipt dev_profile_state_commit >/dev/null 2>&1
+    _assert_eq "Gemini retirement: the $gemini_start fixture has an interrupted merge" 1 \
+      "$(compgen -G "$gemini_receipts/*.pending.json" | wc -l | tr -d ' ')"
+    jq '.later = true' "$gemini_settings" >"$gemini_settings.new" && mv "$gemini_settings.new" "$gemini_settings"
+    _run_gemini_retirement_for_test "$TEST_HOME/gemini-reconcile.jq" >/dev/null 2>&1
+    _assert_eq "Gemini retirement: settles an interrupted merge, settings $gemini_start before" \
+      "0|true|0|0" \
+      "$?|$(jq -r .later "$gemini_settings")|$(grep -c AGENTGUARD_NAME=gemini "$gemini_settings")|$(_gemini_receipt_count)"
+  done
+
+  # A profile retirement killed before it rewrote the settings.
+  _run_gemini_retirement_for_test "" receipt >/dev/null 2>&1
+  _run_gemini_retirement_for_test "" dev_profile_state_retire_all _dev_profile_state_install >/dev/null 2>&1
+  _assert_eq "Gemini retirement: the fixture has an interrupted profile retirement" yes \
+    "$([[ -e "$gemini_receipts/.retiring/manifest.json" ]] && echo yes || echo no)"
+  _run_gemini_retirement_for_test "$TEST_HOME/gemini-reconcile.jq" >/dev/null 2>&1
+  _assert_eq "Gemini retirement: settles an interrupted profile retirement" "0|0|0" \
+    "$?|$(grep -c AGENTGUARD_NAME=gemini "$gemini_settings")|$(_gemini_receipt_count)"
+  _run_gemini_retirement_for_test "" dev_profile_state_retire_all >/dev/null 2>&1
+  _assert_exit "Gemini retirement: the profile can still be retired afterwards" 0 "$?"
+
+  printf '{"hooks":{"E":[{"hooks":[{"command":"env AGENTGUARD_NAME=gemini agent-hook-stop"}]}]}}\n' >"$gemini_settings"
+  chmod 444 "$gemini_settings"
+  _run_gemini_retirement_for_test "$TEST_HOME/gemini-reconcile.jq" >/dev/null 2>&1
+  _assert_eq "Gemini retirement: cleans a read-only file and keeps it so" "0|{}|444" \
+    "$?|$(jq -c . "$gemini_settings")|$(_gemini_mode)"
+  rm -f "$gemini_settings"
+
+  printf '{ // mine\n"hooks":{"E":[{"hooks":[{"command":"env AGENTGUARD_NAME=gemini agent-hook-stop"}]}]}}\n' >"$gemini_settings"
+  gemini_before=$(cksum <"$gemini_settings")
+  gemini_output=$(_run_gemini_retirement_for_test "$TEST_HOME/gemini-reconcile.jq" 2>&1)
+  _assert_eq "Gemini retirement: settings with comments do not fail every update" \
+    "0|$gemini_before" "$?|$(cksum <"$gemini_settings")"
+  _assert_contains "Gemini retirement: asks to clean settings with comments by hand" \
+    "is not plain JSON" "$gemini_output"
+
+  printf '{"disabled":["env AGENTGUARD_NAME=gemini agent-hook-stop"]}\n' >"$gemini_settings"
+  gemini_before=$(cksum <"$gemini_settings")
+  gemini_output=$(_run_gemini_retirement_for_test "$TEST_HOME/gemini-reconcile.jq" 2>&1)
+  _assert_eq "Gemini retirement: does not rewrite text that is not a hook" \
+    "0||$gemini_before" "$?|$gemini_output|$(cksum <"$gemini_settings")"
+
+  # The settings are gone, but the receipt of the last merge is not.
+  rm -f "$gemini_settings"
+  _run_gemini_retirement_for_test "" receipt >/dev/null 2>&1
+  _assert_eq "Gemini retirement: the deleted-settings fixture has a receipt" 1 "$(_gemini_receipt_count)"
+  rm -f "$gemini_settings"
+  _run_gemini_retirement_for_test "$TEST_HOME/missing.jq" >/dev/null 2>&1
+  _assert_eq "Gemini retirement: drops the receipt of deleted settings" "0|0" \
+    "$?|$(_gemini_receipt_count)"
+  _assert_file_missing "Gemini retirement: does not restore deleted settings" "$gemini_settings"
+
+  printf '{"hooks":{"E":[{"hooks":[{"command":"env AGENTGUARD_NAME=gemini agent-hook-stop"}]}]}}\n' \
+    >"$gemini_home/linked.json"
+  gemini_before=$(cksum <"$gemini_home/linked.json")
+  # The user replaced the merged file with a link; its receipt must not stay.
+  _run_gemini_retirement_for_test "" receipt >/dev/null 2>&1
+  _assert_eq "Gemini retirement: the linked-settings fixture has a receipt" 1 "$(_gemini_receipt_count)"
+  rm -f "$gemini_settings"
+  ln -s "$gemini_home/linked.json" "$gemini_settings"
+  _run_gemini_retirement_for_test "$TEST_HOME/gemini-reconcile.jq" >/dev/null 2>&1
+  _assert_eq "Gemini retirement: leaves linked settings alone and drops their receipt" \
+    "0|$gemini_before|0" "$?|$(cksum <"$gemini_settings")|$(_gemini_receipt_count)"
+  unset -f _run_gemini_retirement_for_test _gemini_receipt_count _gemini_mode merge 2>/dev/null
 
   echo "=== Git config merge hook ==="
 
