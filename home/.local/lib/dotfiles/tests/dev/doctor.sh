@@ -1932,7 +1932,7 @@ SH
   result=$(HOME="$tooling_home" PATH="$hm_bin:$doctor_bin:$PATH" DOCTOR_HM_JSON=$hm_healthy \
     _doctor_records _dr_check_agent_tooling)
   _assert_eq 'Agent tooling passes every agent config folder its merge hooks write' \
-    $'.claude\n.codex\n.config/muse\n.grok/hooks\n.config/opencode/plugins\n.pi/agent/extensions\n.grok\n.gemini' \
+    $'.claude\n.codex\n.config/muse\n.grok/hooks\n.config/opencode/plugins\n.pi/agent/extensions\n.grok' \
     "$(<"$temps_log")"
   _assert_contains 'Agent tooling files the temporaries row in its own section' \
     $'warn\tleftover config temporaries stub' "$result"

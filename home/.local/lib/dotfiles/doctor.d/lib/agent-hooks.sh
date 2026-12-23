@@ -121,9 +121,8 @@ _DR_AGENTGUARD_REGISTRATIONS=(
   'pi|Pi|plugin|.pi/agent/extensions/dotfiles-agentguard.js'
 )
 # Agent config folders the dev merge hooks also write, beyond the folder of
-# each registration above: grok-config.sh writes ~/.grok/config.toml, and
-# gemini.sh removes its retired hooks from ~/.gemini/settings.json.
-_DR_AGENT_CONFIG_EXTRA_DIRS=(.grok .gemini)
+# each registration above: grok-config.sh writes ~/.grok/config.toml.
+_DR_AGENT_CONFIG_EXTRA_DIRS=(.grok)
 
 # Merge hooks rewrite agent configs through sibling temporaries, and an
 # update killed mid-write leaves one behind. Base owns the check and its

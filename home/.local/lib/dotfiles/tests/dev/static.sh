@@ -400,7 +400,7 @@ config_root = root / ".config/dot/merge-hooks.d"
 # The runtimes whose hook wiring AgentGuard ships. This is deliberately not the
 # base ownership policy's full dev merge-hook list: grok-config, for example,
 # legitimately names AGENTGUARD_NAME in a comment about Claude-compat hooks.
-owned_dirs = [config_root / name for name in ("claude", "codex", "gemini", "grok", "muse", "opencode", "pi")]
+owned_dirs = [config_root / name for name in ("claude", "codex", "grok", "muse", "opencode", "pi")]
 for directory in owned_dirs:
     for path in directory.rglob("*"):
         if not path.is_file() or path.name == "README.md":
@@ -454,9 +454,6 @@ if managed_model_policy:
         f"{codex_config.relative_to(root)}: contains shared model policy: "
         + ", ".join(managed_model_policy)
     )
-
-if (config_root / "gemini/settings.d").exists():
-    errors.append("gemini/settings.d: the retired Gemini hook reads no layers")
 
 for adapter in (config_root / "opencode/agentguard.js", config_root / "pi/agentguard.js"):
     if adapter.exists():

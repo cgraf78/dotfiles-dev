@@ -35,7 +35,6 @@
 # schedule, so any format we impose gets clobbered on next tool startup.
 */.claude/settings.json
 */.codex/config.toml
-*/.gemini/settings.json
 
 # Claude Code slash-command files are structured markdown with a front-matter
 # metadata block. Formatting would be cosmetic churn.

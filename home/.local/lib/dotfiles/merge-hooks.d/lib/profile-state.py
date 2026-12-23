@@ -35,7 +35,7 @@ def _identity(policy: str, path: tuple[str, ...], value: Any) -> str | None:
             ("permissions", "additionalDirectories"),
         } and isinstance(value, str):
             return value
-    if policy in {"claude", "muse", "gemini", "codex"}:
+    if policy in {"claude", "muse", "codex"}:
         if len(path) == 2 and path[0] == "hooks" and isinstance(value, dict):
             commands = [
                 hook.get("command") for hook in value.get("hooks", []) if isinstance(hook, dict)
