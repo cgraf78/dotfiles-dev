@@ -399,7 +399,7 @@ config_root = root / ".config/dot/merge-hooks.d"
 # The runtimes whose hook wiring AgentGuard ships. This is deliberately not the
 # base ownership policy's full dev merge-hook list: grok-config, for example,
 # legitimately names AGENTGUARD_NAME in a comment about Claude-compat hooks.
-owned_dirs = [config_root / name for name in ("claude", "codex", "gemini", "grok", "muse", "opencode")]
+owned_dirs = [config_root / name for name in ("claude", "codex", "gemini", "grok", "muse", "opencode", "pi")]
 for directory in owned_dirs:
     for path in directory.rglob("*"):
         if not path.is_file() or path.name == "README.md":
@@ -457,9 +457,9 @@ if managed_model_policy:
 if list((config_root / "gemini/settings.d").glob("*.json")):
     errors.append("gemini/settings.d: local JSON integration fragment remains")
 
-opencode_adapter = config_root / "opencode/agentguard.js"
-if opencode_adapter.exists():
-    errors.append(f"{opencode_adapter.relative_to(root)}: provider adapter remains in dotfiles")
+for adapter in (config_root / "opencode/agentguard.js", config_root / "pi/agentguard.js"):
+    if adapter.exists():
+        errors.append(f"{adapter.relative_to(root)}: provider adapter remains in dotfiles")
 
 # dot's family file selection skips hidden names (the shell's `*` never matches
 # them), so editor and OS litter such as .DS_Store or swap files is not part of

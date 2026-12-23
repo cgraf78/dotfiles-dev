@@ -472,7 +472,78 @@ PLUGIN
     $'warn\tOpenCode AgentGuard plugin unmanaged' "$result"
   rm "$reg_home/.config/opencode/plugins/dotfiles-agentguard.js"
   mv "$reg_home/plugin.js" "$reg_home/.config/opencode/plugins/dotfiles-agentguard.js"
+
+  # Two adapters at once: each is checked against its own marker.
+  pi_extensions="$reg_home/.pi/agent/extensions"
+  pi_file="$pi_extensions/dotfiles-agentguard.js"
+  _reg_agent pi
+  mkdir -p "$pi_extensions"
+  printf '%s\n' '// agentguard-managed:pi-extension' 'run("agent-hook-pre-bash");' >"$pi_file"
+  result=$(_reg_records)
+  _assert_contains 'Registration table checks the Pi extension by its own marker' \
+    $'ok\tPi AgentGuard hooks\t1 command(s) in ~/.pi/agent/extensions/dotfiles-agentguard.js' "$result"
+  _assert_contains 'Registration table checks OpenCode next to Pi' \
+    $'ok\tOpenCode AgentGuard hooks' "$result"
+  printf '%s\n' '// agentguard-managed:opencode-plugin' 'run("agent-hook-pre-bash");' >"$pi_file"
+  _assert_contains "Registration table refuses another agent's adapter for Pi" \
+    $'warn\tPi AgentGuard plugin unmanaged' "$(_reg_records)"
   rm -f "$reg_bin/opencode"
+
+  # The restricted PATH has no timeout(1), so stand in for the bounded runner,
+  # which has cases of its own below.
+  _pi_records() (
+    # shellcheck disable=SC2329 # Invoked by the check under test.
+    _dr_dev_bounded() {
+      shift
+      "$@"
+    }
+    HOME="$reg_home" PATH="$reg_path" _doctor_records _dr_check_pi_extension
+  )
+  ln -sf "$(command -v jq)" "$reg_bin/jq"
+  # Args: version line(s) that the stub prints.
+  _pi_version() {
+    printf '#!/bin/sh\nprintf "%%s\\n" "%s"\n' "$1" >"$reg_bin/pi"
+    chmod +x "$reg_bin/pi"
+  }
+  _pi_version 9.9.9
+  printf '%s\n' 'mine' >"$pi_file"
+  _assert_eq 'Pi check leaves an unmanaged file to the registration table' '' "$(_pi_records)"
+  printf '%s\n' '// agentguard-managed:pi-extension' >"$pi_file"
+  _assert_eq 'Pi check is silent for a current Pi that loads the guard' '' "$(_pi_records)"
+  for pi_case in index.ts index.js .gitignore .ignore .fdignore; do
+    : >"$pi_extensions/$pi_case"
+    _assert_contains "Pi check warns when $pi_case can hide the guard" \
+      $'warn\tPi may run without AgentGuard\t~/.pi/agent/extensions/'"$pi_case is there" "$(_pi_records)"
+    rm -f "$pi_extensions/$pi_case"
+  done
+  printf '%s\n' '{"pi": {"extensions": ["./a.ts"]}}' >"$pi_extensions/package.json"
+  _assert_contains 'Pi check warns when package.json names the extensions' \
+    'package.json names extensions' "$(_pi_records)"
+  printf '%s\n' '{"name": "types"}' >"$pi_extensions/package.json"
+  _assert_eq 'Pi check accepts a package.json without extensions' '' "$(_pi_records)"
+  printf '%s\n' '{"extensions": ["/my/own.ts", "-dotfiles-agentguard.js"]}' >"$reg_home/.pi/agent/settings.json"
+  _assert_contains 'Pi check warns when settings switch extensions off' \
+    'settings.json switches extensions off' "$(_pi_records)"
+  printf '%s\n' '{"extensions": ["/my/own.ts"], "theme": "x"}' >"$reg_home/.pi/agent/settings.json"
+  _assert_eq 'Pi check accepts added extensions' '' "$(_pi_records)"
+  _assert_contains 'Pi check warns when Pi uses another directory' \
+    'PI_CODING_AGENT_DIR points to' "$(PI_CODING_AGENT_DIR=/elsewhere _pi_records)"
+  _assert_eq 'Pi check accepts the default directory by name' '' \
+    "$(PI_CODING_AGENT_DIR=$reg_home/.pi/agent _pi_records)"
+  _pi_version 1.1.99
+  _assert_contains 'Pi check fails a Pi that is too old' \
+    $'fail\tPi is too old for AgentGuard\t1.1.99, needs 1.2.0' "$(_pi_records)"
+  for pi_case in 1.2.0 1.10.0 2.0.0; do
+    _pi_version "$pi_case"
+    _assert_eq "Pi check accepts version $pi_case" '' "$(_pi_records)"
+  done
+  _pi_version $'Launcher 0.0.1 says hello\n1.10.0'
+  _assert_eq 'Pi check reads the version behind lines of a launcher' '' "$(_pi_records)"
+  _pi_version 'no idea'
+  _assert_contains 'Pi check warns when the version is unknown' \
+    $'warn\tPi version unknown' "$(_pi_records)"
+  rm -f "$reg_bin/pi"
+  _assert_eq 'Pi check is silent without Pi' '' "$(_pi_records)"
 
   # The copy that AgentGuard's guards run from. AgentGuard's own publisher
   # answers; the stub gives each answer it can give.
@@ -1807,7 +1878,7 @@ SH
   result=$(HOME="$tooling_home" PATH="$hm_bin:$doctor_bin:$PATH" DOCTOR_HM_JSON=$hm_healthy \
     _doctor_records _dr_check_agent_tooling)
   _assert_eq 'Agent tooling passes every agent config folder its merge hooks write' \
-    $'.claude\n.codex\n.config/muse\n.gemini\n.grok/hooks\n.config/opencode/plugins\n.grok' \
+    $'.claude\n.codex\n.config/muse\n.gemini\n.grok/hooks\n.config/opencode/plugins\n.pi/agent/extensions\n.grok' \
     "$(<"$temps_log")"
   _assert_contains 'Agent tooling files the temporaries row in its own section' \
     $'warn\tleftover config temporaries stub' "$result"

@@ -61,6 +61,7 @@ program	home/.local/lib/dotfiles/merge-hooks.d/lib/superpowers-muse-sync
 program	home/.local/lib/dotfiles/merge-hooks.d/mise.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/muse.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/opencode.sh
+program	home/.local/lib/dotfiles/merge-hooks.d/pi.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/sapling.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/superpowers.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/vscode.sh
