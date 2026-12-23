@@ -1,3 +1,4 @@
+home/.local/lib/dotfiles/tests/agent-privacy-test
 home/.local/lib/dotfiles/tests/agent-yolo-wrappers-test
 home/.local/lib/dotfiles/tests/agentguard-live-copy-test
 home/.local/lib/dotfiles/tests/cargo-job-cap-test
