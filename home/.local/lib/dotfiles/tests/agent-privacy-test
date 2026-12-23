@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# agent-privacy-test - coding agents' folders are closed to other accounts.
+
+# shellcheck disable=SC2329 # The sourced hook calls these.
+
+set -o pipefail
+export NO_COLOR=1
+
+# shellcheck source=helpers.sh
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh"
+
+source_home=${DOT_TEST_SOURCE_HOME:-$HOME}
+HOME=$(_tmpdir)
+export HOME
+unset XDG_DATA_HOME
+umask 022
+
+dot_hook_source() { return 0; }
+dot_hook_log() { printf 'log:%s\n' "$*"; }
+dot_hook_warn() { printf 'warn:%s\n' "$*"; }
+# shellcheck source=/dev/null
+. "$source_home/.local/lib/dotfiles/merge-hooks.d/agent-privacy.sh"
+
+mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
+
+_assert_eq 'a home without agents: nothing to do' '' "$(merge 2>&1)"
+
+folders=(.claude .codex .grok .pi .local/share/muse .local/share/opencode)
+for folder in "${folders[@]}"; do
+  mkdir -p "$HOME/$folder/sessions"
+  printf 'transcript\n' >"$HOME/$folder/sessions/one.jsonl"
+done
+printf '{}\n' >"$HOME/.claude.json"
+output=$(merge 2>&1)
+_assert_exit 'the hook succeeds' 0 "$?"
+for folder in "${folders[@]}"; do
+  _assert_eq "$folder is closed to others" 700 "$(mode "$HOME/$folder")"
+  _assert_contains "$folder is named once changed" "$folder" "$output"
+done
+_assert_eq '.claude.json is closed to others' 600 "$(mode "$HOME/.claude.json")"
+_assert_eq 'files inside keep their own mode' 644 "$(mode "$HOME/.claude/sessions/one.jsonl")"
+_assert_eq 'the shared parent keeps its mode' 755 "$(mode "$HOME/.local/share")"
+_assert_eq 'a second run changes and prints nothing' '' "$(merge 2>&1)"
+
+chmod 2750 "$HOME/.claude"
+merge >/dev/null
+group_mode=$(mode "$HOME/.claude")
+_assert_eq 'group access alone is taken away too' 700 "${group_mode: -3}"
+_assert_eq 'a setgid folder is not changed again' '' "$(merge 2>&1)"
+chmod 500 "$HOME/.codex"
+merge >/dev/null
+_assert_eq "the owner's own permissions stay" 500 "$(mode "$HOME/.codex")"
+chmod 700 "$HOME/.codex"
+
+export XDG_DATA_HOME=$HOME/data
+mkdir -p "$XDG_DATA_HOME/opencode"
+merge >/dev/null
+_assert_eq 'a moved data folder is followed' 700 "$(mode "$XDG_DATA_HOME/opencode")"
+unset XDG_DATA_HOME
+
+rm -rf "$HOME/.pi"
+mkdir "$HOME/shared"
+ln -s "$HOME/shared" "$HOME/.pi"
+merge >/dev/null
+_assert_eq "a link's target keeps its mode" 755 "$(mode "$HOME/shared")"
+
+chmod 755 "$HOME/.claude" "$HOME/.codex"
+chmod() {
+  case "$*" in *.claude) return 1 ;; esac
+  command chmod "$@"
+}
+output=$(merge 2>&1)
+_assert_exit 'a refused change does not fail the update' 0 "$?"
+_assert_contains 'a refused change is named' "could not make $HOME/.claude private" "$output"
+chmod() { return 0; }
+command chmod 755 "$HOME/.claude"
+output=$(merge 2>&1)
+_assert_contains 'a change without effect is named' "could not make $HOME/.claude private" "$output"
+_assert_not_contains 'a change without effect is no success' 'Made private' "$output"
+unset -f chmod
+_assert_eq 'the other folders are still closed' 700 "$(mode "$HOME/.codex")"
+
+_test_summary

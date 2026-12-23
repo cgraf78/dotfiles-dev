@@ -29,7 +29,7 @@ expected_agent = {
     "allow_all_stores": False,
 }
 agents = config.get("agents") or {}
-for name in ("claude", "codex", "gemini", "grok"):
+for name in ("claude", "codex", "grok"):
     if agents.get(name) != expected_agent:
         raise SystemExit(f"unexpected agents.{name} policy: {agents.get(name)!r}")
 PY

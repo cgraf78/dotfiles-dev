@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# pi-guarded-test — `pi` starts with AgentGuard's extension or not at all, and
+# everything else about the command stays as it was.
+
+set -o pipefail
+export NO_COLOR=1
+
+# shellcheck disable=SC1091 # dotfiles test helper lives under HOME.
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh"
+
+repo=$(_dev_repo_root) || exit 1
+wrapper=$repo/home/.local/bin/pi-guarded
+aliases=$repo/home/.config/shell/interactive.d/70-dev-aliases.sh
+root=$(_tmpdir)
+home=$root/home
+guard=$home/.pi/agent/extensions/dotfiles-agentguard.js
+library=$home/.local/lib/dotfiles/merge-hooks.d/lib/agentguard.sh
+mkdir -p "$root/bin" "${guard%/*}" "${library%/*}" "$home/.local/bin"
+ln -s "$repo/home/.local/lib/dotfiles/merge-hooks.d/lib/agentguard.sh" "$library"
+ln -s "$wrapper" "$home/.local/bin/pi-guarded"
+
+# A stand-in for Pi that shows what it was given.
+{
+  printf '#!%s\n' "${BASH:-$(command -v bash)}"
+  cat <<'EOF'
+case "${1-}:${3-}" in
+  *:pid) echo "$$" ;;
+  *:stdin) cat ;;
+  *:signal) kill -TERM "$$" ;;
+  *:exit) exit 42 ;;
+  *) printf '[%s]' "$@" ;;
+esac
+EOF
+} >"$root/bin/pi"
+chmod +x "$root/bin/pi"
+
+_pi() {
+  "${DOT_TEST_ENV_CLEAN[@]}" HOME="$home" PATH="${pi_path:-$home/.local/bin:$root/bin:$DOT_TEST_SYSTEM_PATH}" \
+    "$home/.local/bin/pi-guarded" "$@"
+}
+_install_guard() {
+  rm -rf "$guard"
+  printf '%s\n' '// agentguard-managed:pi-extension' 'export default () => {};' >"$guard"
+}
+
+echo "=== pi-guarded: starts ==="
+_install_guard
+_assert_eq "no arguments load the guard" "[-e][$guard]" "$(_pi)"
+_assert_eq "arguments follow unchanged" \
+  "[-e][$guard][-p][two words][][*][--model][a/b]" "$(_pi -p "two words" "" "*" --model a/b)"
+_assert_eq "text after -- is no option" "[-e][$guard][--][--no-extensions]" "$(_pi -- --no-extensions)"
+_assert_eq "a word that starts like the option passes" \
+  "[-e][$guard][--no-extensions-please]" "$(_pi --no-extensions-please)"
+for command in install remove uninstall update list config auth mcp --help -h --version -v; do
+  _assert_eq "$command runs as it is" "[$command][x]" "$(_pi "$command" x)"
+done
+for command in list update install; do
+  _assert_eq "$command is found behind --agent-dir" "[$command][--agent-dir][/a b][x]" \
+    "$(_pi --agent-dir "/a b" "$command" x)"
+done
+_assert_eq "a repeated --agent-dir hides no command" "[update][--agent-dir][/a][--agent-dir][/b]" \
+  "$(_pi --agent-dir /a --agent-dir /b update)"
+_assert_eq "--agent-dir without a command starts an agent" "[-e][$guard][--agent-dir][/a][-p][hi]" \
+  "$(_pi --agent-dir /a -p hi)"
+_assert_eq "a directory named like a command is no command" "[-e][$guard][--agent-dir][update]" \
+  "$(_pi --agent-dir update)"
+_assert_eq "--agent-dir alone is left to Pi" "[-e][$guard][--agent-dir]" "$(_pi --agent-dir)"
+_assert_eq "a command word later on is a message" "[-e][$guard][-p][update]" "$(_pi -p update)"
+
+echo "=== pi-guarded: the process ==="
+_assert_eq "standard input reaches Pi" "typed" "$(printf typed | _pi stdin)"
+_pi exit
+_assert_exit "the exit status is Pi's" 42 "$?"
+(_pi signal) 2>/dev/null
+_assert_exit "a signal ends it as it ends Pi" 143 "$?"
+"${DOT_TEST_ENV_CLEAN[@]}" HOME="$home" PATH="$home/.local/bin:$root/bin:$DOT_TEST_SYSTEM_PATH" \
+  "$home/.local/bin/pi-guarded" pid >"$root/pid" &
+started=$!
+wait "$started"
+_assert_eq "Pi takes the wrapper's place" "$started" "$(<"$root/pid")"
+
+echo "=== pi-guarded: refusals ==="
+_assert_refused() {
+  local label=$1 text=$2 output status
+  shift 2
+  output=$(_pi "$@" 2>&1)
+  status=$?
+  _assert_exit "$label is refused" 1 "$status"
+  _assert_contains "$label says why" "$text" "$output"
+  _assert_not_contains "$label does not start Pi" '[-' "$output"
+}
+_assert_refused "--no-extensions" 'would start Pi without AgentGuard' --no-extensions
+_assert_refused "-ne behind other options" 'would start Pi without AgentGuard' -p hi -ne
+rm -f "$guard"
+_assert_refused "a missing guard" "Run 'dot update'"
+_assert_eq "update works without the guard" "[update]" "$(_pi update)"
+printf '%s\n' 'export default () => {};' >"$guard"
+_assert_refused "a foreign file" "Run 'dot update'"
+_install_guard
+mv "$guard" "$root/elsewhere.js"
+ln -s "$root/elsewhere.js" "$guard"
+_assert_refused "a link" "Run 'dot update'"
+_install_guard
+mv "$library" "$library.away"
+_assert_refused "a missing library" "Run 'dot update'"
+mv "$library.away" "$library"
+
+echo "=== pi-guarded: finding pi ==="
+mkdir -p "$root/first"
+ln -s "$wrapper" "$root/first/pi"
+_assert_eq "never calls itself under the name pi" "[-e][$guard]" \
+  "$(pi_path="$root/first:$root/bin:$DOT_TEST_SYSTEM_PATH" _pi)"
+mkdir -p "$root/script"
+script_path=$root/script:$home/.local/bin:$root/bin:$DOT_TEST_SYSTEM_PATH
+for text in '#!/bin/sh\nexec pi-guarded "$@"' '#!/bin/sh\npi-guarded "$@"' 'exec pi-guarded "$@"'; do
+  printf '%b\n' "$text" >"$root/script/pi"
+  chmod +x "$root/script/pi"
+  _assert_eq "a script that runs pi-guarded is passed over: $text" "[-e][$guard]" \
+    "$(pi_path=$script_path _pi)"
+done
+printf '#!/bin/sh\nexec second "$@"\n' >"$root/script/pi"
+printf '#!/bin/sh\nexec pi-guarded "$@"\n' >"$root/script/second"
+chmod +x "$root/script/second"
+output=$(pi_path=$script_path _pi 2>&1)
+_assert_exit "a loop through a second script ends" 1 "$?"
+_assert_contains "the loop is named" 'runs pi-guarded again' "$output"
+_assert_eq "Pi started from a guarded Pi is no loop" "[-e][$guard]" "$(PI_GUARDED_PID=1 _pi)"
+output=$(pi_path="$root/first:$DOT_TEST_SYSTEM_PATH" _pi 2>&1)
+_assert_exit "no pi is a missing command" 127 "$?"
+_assert_contains "no pi says so" 'command not found' "$output"
+for shell in bash zsh; do
+  shell_bin=$(command -v "$shell") || continue
+  options=(--norc --noprofile)
+  [[ $shell == bash ]] || options=(-f)
+  # shellcheck disable=SC2016 # The inner shell expands its own arguments.
+  _assert_eq "the pi function runs it ($shell)" "[-e][$guard][-p][a b]" \
+    "$("${DOT_TEST_ENV_CLEAN[@]}" HOME="$home" PATH="$home/.local/bin:$root/bin:$DOT_TEST_SYSTEM_PATH" \
+      "$shell_bin" "${options[@]}" -c 'source "$1" >/dev/null 2>&1; pi -p "a b"' _ "$aliases")"
+done
+
+_test_summary
