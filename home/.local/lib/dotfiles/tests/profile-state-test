@@ -1201,13 +1201,27 @@ _assert_eq 'a saved original left by a kill does not block later updates' \
   '0|{"created":true,"fresh":"dev","owned":"dev"}' \
   "$converge_status|$(jq -cS . "$deferred_destination")"
 
-# An empty config is no reason to leave the program without its managed part.
+# A program that dies while saving leaves an empty file. The user's settings
+# are then only in the receipt, and must come back with the managed ones.
 # shellcheck disable=SC2329 # Called through dev_profile_state_converge.
-_converge_from_nothing() { cp "$deferred_managed" "$1"; }
+_converge_onto_any() {
+  if [[ -e $1 ]]; then _converge_builder "$1"; else cp "$deferred_managed" "$1"; fi
+}
 : >"$deferred_destination"
-dev_profile_state_converge test-object json "$deferred_destination" "$deferred_managed" _converge_from_nothing
-_assert_eq 'an empty config gets the managed settings' \
-  '{"fresh":"dev","owned":"dev"}' "$(jq -cS . "$deferred_destination")"
+dev_profile_state_converge test-object json "$deferred_destination" "$deferred_managed" _converge_onto_any
+_assert_eq 'an emptied config gets back the user settings and the managed ones' \
+  '{"created":true,"fresh":"dev","owned":"dev"}' "$(jq -cS . "$deferred_destination")"
+deferred_new=$HOME/live/new.json
+: >"$deferred_new"
+dev_profile_state_converge test-object json "$deferred_new" "$deferred_managed" _converge_onto_any
+_assert_eq 'an empty config without a receipt gets the managed settings' \
+  '{"fresh":"dev","owned":"dev"}' "$(jq -cS . "$deferred_new")"
+printf 'not json\n' >"$deferred_new"
+converge_status=0
+dev_profile_state_converge test-object json "$deferred_new" \
+  "$deferred_managed" _converge_onto_any 2>/dev/null || converge_status=$?
+_assert_eq 'a damaged config with content is still left for its owner' \
+  '1|not json' "$converge_status|$(cat "$deferred_new")"
 
 # A rename from another filesystem copies in place, so a reader could see half
 # a file. The renamed file must come from the config's own directory.

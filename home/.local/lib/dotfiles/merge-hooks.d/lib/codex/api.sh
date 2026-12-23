@@ -544,7 +544,8 @@ dot_codex_config_merge() {
   # The live file is published once, with the commands and their trust hashes
   # together: Codex silently skips a hook whose hash does not match, so a
   # session that read the new commands with the old hashes would run unguarded.
-  local main_sum
+  local entry
+  local -a committed=()
   # shellcheck disable=SC2034 # Read by dev_profile_state_commit via scope.
   local DEV_PROFILE_STATE_RECORD_COMMITTED_SUM=1
   if ! _codex_build_managed_main "$managed" "$agentguard_src" \
@@ -555,7 +556,7 @@ dot_codex_config_merge() {
     _dev_profile_state_tempdir_remove "$managed_dir" || true
     return 1
   fi
-  main_sum=$DEV_PROFILE_STATE_COMMITTED_SUM
+  committed+=("$DEV_PROFILE_STATE_COMMITTED_SUM $dst")
   _dev_profile_state_tempdir_remove "$managed_dir" || return 1
 
   # Render each named profile into its own ~/.codex/<name>.config.toml overlay.
@@ -575,12 +576,15 @@ dot_codex_config_merge() {
       _dev_profile_state_tempdir_remove "$managed_dir" || true
       return 1
     fi
+    committed+=("$DEV_PROFILE_STATE_COMMITTED_SUM $profile_dst")
     _dev_profile_state_tempdir_remove "$managed_dir" || return 1
   done < <(_codex_profiles)
 
   # Never let the cache vouch for a config this merge did not write: Codex may
   # have saved an older one since, and later updates would then skip it.
   _codex_write_config_cache "$dst" "$trust_helper" || true
-  [[ $(git hash-object --no-filters -- "$dst") == "$main_sum" ]] ||
-    rm -f -- "$(_codex_config_cache_file)"
+  for entry in "${committed[@]}"; do
+    [[ $(git hash-object --no-filters -- "${entry#* }") == "${entry%% *}" ]] ||
+      rm -f -- "$(_codex_config_cache_file)"
+  done
 }

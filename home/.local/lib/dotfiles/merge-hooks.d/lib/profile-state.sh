@@ -723,9 +723,10 @@ dev_profile_state_begin() {
     }
     _DEV_PROFILE_STATE_ORIGINAL_EXISTS=1
     if [[ ! -s $original ]]; then
-      # An empty file has no settings to keep, and rejecting it would leave
-      # the program without its managed ones.
-      _dev_profile_state_empty_document "$policy" >"$current"
+      # A program that died while saving leaves an empty file. That is damage,
+      # not a choice: rebuild it, with the user's settings from the receipt.
+      # Refusing it would leave the program without its managed settings.
+      current_valid=0
     elif ! _dev_profile_state_json "$format" "$original" "$current" "$policy"; then
       current_valid=0
     fi
@@ -733,7 +734,7 @@ dev_profile_state_begin() {
     _dev_profile_state_empty_document "$policy" >"$current"
   fi
 
-  if ((current_valid == 0)) && [[ $policy != codex ]]; then
+  if ((current_valid == 0)) && [[ $policy != codex && -s $original ]]; then
     _dev_profile_state_tempdir_remove "$transaction_dir" || true
     return 1
   fi

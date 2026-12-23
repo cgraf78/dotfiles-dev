@@ -406,6 +406,20 @@ PY
     _assert_eq "codex hook: an unchanged config is not rewritten" \
       "$codex_identity" "$(_codex_config_identity)"
 
+    # An emptied file is rebuilt, and the user's own settings come back.
+    codex_whole_main=$(cat "$CODEX_CONFIG")
+    codex_whole_profile=$(cat "$CODEX_DIR/layered.config.toml")
+    : >"$CODEX_CONFIG"
+    : >"$CODEX_DIR/layered.config.toml"
+    _run_codex_merge >/dev/null 2>&1
+    codex_empty_status=$?
+    _assert_exit "codex hook: empty config files do not fail the update" \
+      0 "$codex_empty_status"
+    _assert_eq "codex hook: an emptied main config is rebuilt whole" \
+      "$codex_whole_main" "$(cat "$CODEX_CONFIG")"
+    _assert_eq "codex hook: an emptied profile is rebuilt whole" \
+      "$codex_whole_profile" "$(cat "$CODEX_DIR/layered.config.toml")"
+
     # Codex can write back an older config right after the update. The cache
     # must not vouch for it, or the new hooks would never arrive.
     sed 's/provider-pre-shell/provider-pre-shell-next/' \
