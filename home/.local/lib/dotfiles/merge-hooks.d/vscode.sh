@@ -297,7 +297,7 @@ _merge_vscode_settings() {
   # Both inputs stream straight from the comment stripper: this runs once per
   # settings layer, and normalizing each side into a temporary file first cost
   # two jq starts and three temp-file operations per layer. Unparsable or
-  # empty input fails this jq, taking the same warn-and-skip path as before.
+  # empty input fails this jq.
   dot_sibling_tmp_for "$dst" || return 1
   out="$REPLY"
   if ! jq -n --indent 4 --sort-keys --slurpfile s <(_strip_jsonc "$src") \
@@ -326,8 +326,9 @@ _merge_vscode_settings() {
       else $merged
       end
     ' >"$out"; then
-    dot_hook_warn "    warning: settings merge failed for $(basename "$(dirname "$(dirname "$dst")")") — skipping"
+    dot_hook_warn "    warning: settings merge failed for $(basename "$(dirname "$(dirname "$dst")")")"
     rm -f "$out"
+    return 1
   else
     _vscode_commit_tmp "$out" "$dst"
   fi
@@ -497,13 +498,11 @@ _vscode_checkrun_settings() {
     _vscode_checkrun_schema_config "$schemas"
   fi
 
-  if _vscode_write_checkrun_settings "$cap" "$schemas" "$include_sley" "$tmp"; then
-    _vscode_commit_tmp "$tmp" "$out"
-  else
-    rm -f "$tmp"
-    printf '{}\n' >"$out"
-  fi
+  local rc=0
+  _vscode_write_checkrun_settings "$cap" "$schemas" "$include_sley" "$tmp" &&
+    _vscode_commit_tmp "$tmp" "$out" || rc=1
   rm -f "$cap" "$schemas" "$tmp"
+  return "$rc"
 }
 
 # The settings that carry the Checkrun schema projection. Their values name
@@ -828,27 +827,33 @@ _vscode_keybinding_families() {
 _merge_vscode_settings_config() {
   local cfg_dir="$1" opts="${2:-}" logical_cfg_dir="${3:-$1}"
 
-  local settings_src
+  local settings=$cfg_dir/settings.json settings_src checkrun_settings
+  local include_sley=1
+
+  # Every step must succeed. A layer that is left out here looks retired to the
+  # caller, which would then remove its settings from the live file.
   while IFS= read -r settings_src; do
-    _merge_vscode_settings "$settings_src" "$cfg_dir/settings.json"
+    _merge_vscode_settings "$settings_src" "$settings" || {
+      dot_hook_warn "    warning: cannot merge VS Code settings from $settings_src"
+      return 1
+    }
   done < <(_vscode_settings_sources)
 
-  local checkrun_settings
-  checkrun_settings=$(mktemp)
-  if _vscode_opts_contains "$opts" "no-sley"; then
-    _vscode_checkrun_settings "$checkrun_settings" 0
-    _remove_vscode_generated_checkrun_settings "$cfg_dir/settings.json"
-    _merge_vscode_settings "$checkrun_settings" "$cfg_dir/settings.json"
-    _remove_vscode_sley_settings "$cfg_dir/settings.json"
-  else
-    _vscode_checkrun_settings "$checkrun_settings" 1
-    _remove_vscode_generated_checkrun_settings "$cfg_dir/settings.json"
-    _merge_vscode_settings "$checkrun_settings" "$cfg_dir/settings.json"
+  ! _vscode_opts_contains "$opts" "no-sley" || include_sley=0
+  checkrun_settings=$(mktemp) || return 1
+  if ! _vscode_checkrun_settings "$checkrun_settings" "$include_sley" ||
+    ! _remove_vscode_generated_checkrun_settings "$settings" ||
+    ! _merge_vscode_settings "$checkrun_settings" "$settings"; then
+    rm -f "$checkrun_settings"
+    return 1
   fi
   rm -f "$checkrun_settings"
-  _merge_vscode_window_title "$cfg_dir/settings.json"
+  if [[ $include_sley == 0 ]]; then
+    _remove_vscode_sley_settings "$settings" || return 1
+  fi
+  _merge_vscode_window_title "$settings" || return 1
   if _vscode_mcp_auth_applicable "$logical_cfg_dir/settings.json"; then
-    _merge_vscode_mcp_auth "$cfg_dir/settings.json"
+    _merge_vscode_mcp_auth "$settings" || return 1
   fi
 }
 
@@ -908,36 +913,6 @@ _vscode_build_keybinding_source() {
   rm -rf -- "$kb_dir"
 }
 
-# Merge keybindings into a VS Code config dir.
-_merge_vscode_keybindings_config() {
-  local cfg_dir=$1
-
-  # Aggregate every applicable source before reconciliation. This keeps
-  # two current fragments with the same action but distinct conditions from
-  # mistaking each other for stale output, while preserving the existing
-  # later-fragment-first output precedence.
-  local kb_aggregate
-  kb_aggregate=$(mktemp)
-  if ! _vscode_build_keybinding_source "$kb_aggregate"; then
-    rm -f "$kb_aggregate"
-    dot_hook_warn "    warning: keybindings source aggregation failed for $cfg_dir — skipping"
-    return 1
-  fi
-  if ! _merge_vscode_keybindings \
-    "$kb_aggregate" \
-    "$cfg_dir/keybindings.json"; then
-    rm -f "$kb_aggregate"
-    return 1
-  fi
-  rm -f "$kb_aggregate"
-}
-
-_merge_vscode_config() {
-  local cfg_dir=$1 opts=${2:-}
-  _merge_vscode_settings_config "$cfg_dir" "$opts" "$cfg_dir" || return 1
-  _merge_vscode_keybindings_config "$cfg_dir"
-}
-
 _vscode_profile_state_publisher() {
   local destination=$1
   if _vscode_is_wsl && {
@@ -973,6 +948,7 @@ _merge_vscode_config_tracked() {
   managed_dir=$REPLY
   keybinding_source=$managed_dir/keybindings-source.json
   if ! _merge_vscode_settings_config "$managed_dir" "$opts" "$cfg_dir"; then
+    dot_hook_warn "    warning: settings merge failed for $cfg_dir — keeping its current settings"
     _dev_profile_state_tempdir_remove "$managed_dir" || true
     return 1
   fi
@@ -1435,9 +1411,9 @@ _vscode_remote_settings_dirs() {
 _vscode_remote_schema_settings() {
   local out=$1 full
   full=$(mktemp) || return 1
-  _vscode_checkrun_settings "$full" 0
-  if ! jq --indent 4 --sort-keys --argjson keys "$_vscode_schema_setting_keys" \
-    'with_entries(select(.key as $key | $keys | index($key)))' "$full" >"$out"; then
+  if ! _vscode_checkrun_settings "$full" 0 ||
+    ! jq --indent 4 --sort-keys --argjson keys "$_vscode_schema_setting_keys" \
+      'with_entries(select(.key as $key | $keys | index($key)))' "$full" >"$out"; then
     rm -f "$full"
     return 1
   fi
@@ -1499,7 +1475,10 @@ _merge_vscode_remote_settings_tracked() {
 _merge_vscode_remote_configs_tracked() {
   local remote_settings_dir status=0
   while IFS= read -r remote_settings_dir; do
-    _merge_vscode_remote_settings_tracked "$remote_settings_dir" || status=1
+    _merge_vscode_remote_settings_tracked "$remote_settings_dir" || {
+      dot_hook_warn "    warning: settings merge failed for $remote_settings_dir — keeping its current settings"
+      status=1
+    }
   done < <(_vscode_remote_settings_dirs)
   return "$status"
 }
@@ -1674,9 +1653,9 @@ _vscode_local_extensions() {
 # Emit the config-bearing variant records that should drive settings and
 # keybinding reconciliation. Multiple extension hosts can deliberately share a
 # single user config directory (for example, stable and insiders builds). Each
-# _merge_vscode_config call fully reconciles that directory, so replaying every
-# host does duplicate work and makes the final result depend on the last call
-# anyway. Keep that existing last-declaration-wins policy explicit.
+# _merge_vscode_config_tracked call fully reconciles that directory, so
+# replaying every host does duplicate work and makes the final result depend on
+# the last call anyway. Keep that existing last-declaration-wins policy explicit.
 _vscode_config_variants() {
   local -a variants=("$@")
   local i j line rest cfg_dir later_rest later_cfg_dir superseded
@@ -2289,14 +2268,16 @@ _vscode_merge() {
     return 0
   fi
 
-  _merge_vscode_remote_configs_tracked || return 1
+  # The remote settings and each local target are independent, so keep going
+  # after one fails, and report the failure at the end.
+  local ext_dir cfg_dir opts rest merge_rc=0
+  _merge_vscode_remote_configs_tracked || merge_rc=1
 
   if ((${#variants[@]} == 0)); then
-    _vscode_write_signature
-    return 0
+    ((merge_rc != 0)) || _vscode_write_signature
+    return "$merge_rc"
   fi
 
-  local ext_dir cfg_dir opts rest merge_rc=0
   for line in ${extension_variants[@]+"${extension_variants[@]}"}; do
     _vscode_merge_extensions_tracked \
       "$line" -- \

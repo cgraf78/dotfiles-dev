@@ -3,7 +3,8 @@
 This directory declares the `vscode` merge-hook instance. VS Code declarative
 source families and private helpers live in this directory.
 
-- `settings.d/` layers VS Code `settings.json` fragments.
+- `settings.d/` layers VS Code `settings.json` fragments. One that is empty or
+  not valid stops the merge, and the current settings stay as they are.
 - `keybindings/` layers shared and platform-specific `keybindings.jsonc`
   fragments.
 - `extensions.d/` declares marketplace extension bundles and install profiles.
