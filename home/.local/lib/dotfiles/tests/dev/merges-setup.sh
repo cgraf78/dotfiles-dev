@@ -82,9 +82,13 @@ _live_config_probe_bin() {
     cat >"$bin/$tool" <<PROBE
 #!/bin/sh
 cksum <"$live" >>"$log" 2>/dev/null || echo missing >>"$log"
-if [ -n "$outside" ] && [ -f "$outside" ] && [ "$tool" = jq ] &&
-  ls "\${XDG_STATE_HOME:-\$HOME/.local/state}"/dot/overlays/dev/merge-receipts-v1/*.pending.json >/dev/null 2>&1; then
-  cat "$outside" >"$live" && rm -f "$outside"
+if [ -n "$outside" ] && [ -f "$outside" ] && [ "$tool" = jq ]; then
+  for pending in "\${XDG_STATE_HOME:-\$HOME/.local/state}"/dot/overlays/dev/merge-receipts-v1/*.pending.json; do
+    [ ! -f "\$pending" ] || [ ! -f "$outside" ] || {
+      cat "$outside" >"$live"
+      rm -f "$outside"
+    }
+  done
 fi
 exec "$real" "\$@"
 PROBE
