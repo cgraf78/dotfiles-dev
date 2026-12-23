@@ -158,6 +158,7 @@ dot_dev_merges_test() {
   local expected_guard
   guard_table=$(
     cat <<'DEV_HOOK_GUARDS'
+agent-privacy|_agent_private_paths || return 0
 agentguard|_dot_tool_any_command agent-hook-pre-bash || return 0
 cargo|_dot_tool_any_command cargo || return 0
 checkrun-nvim|_dot_tool_any_command checkrun || return 0
