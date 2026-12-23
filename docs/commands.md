@@ -66,8 +66,16 @@ exit code. The newest scheduled result replaces the previous one, so a clean
 run clears the warning. Ordinary GitHub annotations do not become advisories.
 Porcelain prints `advisory<TAB>warning<TAB>repo<TAB>workflow<TAB>message<TAB>url`.
 
+When GitHub does not answer for some repository, for example because of a rate
+limit, the overall state is `unknown` unless something else failed: the summary
+says so, `--failing` keeps the repository visible, and porcelain counts such
+repositories in `head_errors` (branch checks) and `sched_errors` (scheduled
+runs). `--watch` asks them once more before it ends. A lasting refusal, such as
+a token that may not read a repository's Actions, only leaves a warning, and a
+failed lookup of the pull request behind a merge never fails a run.
+
 Exit status is 0 when nothing failed (checks still running are not failures),
-1 on any failure or query error, 2 on a usage or local environment error, and
+1 on any failure or missing answer from GitHub, 2 on a usage or local environment error, and
 8 when `--watch` times out with checks still pending.
 
 This command is self-contained rather than a launcher: it is one script with

@@ -88,7 +88,10 @@ if [[ $1 == api && $2 == -X && $3 == GET ]]; then
   case $path in
     */actions/workflows)
       jq_program "$@" >"$GH_STUB_WORKFLOWS_JQ_CAPTURE"
-      [[ ! -f $dir/$repo.workflows.fail ]] || exit 1
+      count=$(($(cat "$dir/$repo.workflows.count" 2>/dev/null || echo 0) + 1))
+      printf '%s\n' "$count" >"$dir/$repo.workflows.count"
+      [[ ! -f $dir/$repo.workflows.$count.fail ]] || exit 1
+      [[ ! -f $dir/$repo.workflows.fail ]] || { cat "$dir/$repo.workflows.fail"; exit 1; }
       cat "$dir/$repo.workflows" 2>/dev/null
       exit 0
       ;;
@@ -139,7 +142,8 @@ if [[ $1 == api && $2 == -X && $3 == GET ]]; then
       ;;
     */commits/*/check-runs)
       jq_program "$@" >"$GH_STUB_CHECKS_JQ_CAPTURE"
-      [[ ! -f $dir/$repo.checks.fail ]] || exit 1
+      # gh prints the reply of a failed request.
+      [[ ! -f $dir/$repo.checks.fail ]] || { cat "$dir/$repo.checks.fail"; exit 1; }
       counter=$dir/$repo.checks.count
       count=$(($(cat "$counter" 2>/dev/null || echo 0) + 1))
       printf '%s\n' "$count" >"$counter"
@@ -577,6 +581,85 @@ _assert_contains "scheduled: runs are read from the default branch" \
 _assert_contains "scheduled: each workflow is asked for a few recent runs" \
   "-F per_page=5" "$(grep 'alpha/actions/workflows/11/runs' "$gh_log")"
 
+echo "=== GitHub gives no answer ==="
+
+# A green summary would claim what nobody read.
+unread_records=$(_tmpdir)/records
+{
+  _rec repo readable main 1111111111111111111111111111111111111111 SUCCESS
+  _rec repo unread main 2222222222222222222222222222222222222222 ''
+} >"$unread_records"
+unread_sched=$(_tmpdir)
+: >"$unread_sched/unread.required.fail"
+out=$(RECORDS=$unread_records SCHED_DIR=$unread_sched run 2>&1)
+_assert_exit "no answer: a failed check lookup fails the run" 1 "$?"
+_assert_contains "no answer: the summary says so" \
+  "! summary: 1 pass, 0 fail, 0 pending, 1 without CI result (0 scheduled runs checked); GitHub did not answer for 1" "$out"
+out=$(RECORDS=$unread_records SCHED_DIR=$unread_sched run --failing 2>&1)
+_assert_contains "no answer: --failing keeps the repository" \
+  "unread    main@2222222 (check lookup unavailable)" "$out"
+_assert_not_contains "no answer: --failing still hides the readable one" "readable main" "$out"
+out=$(RECORDS=$unread_records SCHED_DIR=$unread_sched run --porcelain 2>&1)
+_assert_contains "no answer: porcelain state" $'state=unknown\n' "$out"
+_assert_contains "no answer: porcelain count" $'\nhead_errors=1\n' "$out"
+rm "$unread_sched/unread.required.fail"
+_rec meta true >"$unread_sched/unread.required"
+out=$(RECORDS=$unread_records SCHED_DIR=$unread_sched run --porcelain 2>&1)
+_assert_exit "no answer: an answer that leaves the result open is no failure" 0 "$?"
+_assert_contains "no answer: and does not change the state" $'state=pass\n' "$out"
+{
+  _rec meta true
+  _rec required Required 15368
+} >"$unread_sched/unread.required"
+printf '%s\n' '{"message":"Resource not accessible by personal access token","status":"403"}' >"$unread_sched/unread.checks.fail"
+RECORDS=$unread_records SCHED_DIR=$unread_sched run >/dev/null 2>&1
+_assert_exit "no answer: a token without access is no failure" 0 "$?"
+printf '%s\n' '{"message":"API rate limit exceeded","status":"403"}' >"$unread_sched/unread.checks.fail"
+RECORDS=$unread_records SCHED_DIR=$unread_sched run >/dev/null 2>&1
+_assert_exit "no answer: a rate limit is one" 1 "$?"
+rm "$unread_sched/unread.checks.fail" "$unread_sched/unread.required"
+printf '%s\n' '{"message":"Resource not accessible by personal access token","status":"403"}' >"$unread_sched/unread.workflows.fail"
+out=$(RECORDS=$unread_records SCHED_DIR=$unread_sched run 2>&1)
+_assert_exit "no answer: a token without access to workflows is no failure" 0 "$?"
+_assert_contains "no answer: but its warning stays" "scheduled runs could not be read" "$out"
+
+# --watch: a head that moves and then gives no answer must not end green, and
+# an answer that is missing only at the start must not decide the result.
+unread_watch=$(_tmpdir)/records
+{
+  _rec repo busy main 3333333333333333333333333333333333333333 SUCCESS
+  _rec repo unread main 4444444444444444444444444444444444444444 ''
+} >"$unread_watch"
+{
+  _rec repo busy main 3333333333333333333333333333333333333333 PENDING
+  _rec repo unread main 2222222222222222222222222222222222222222 ''
+} >"$unread_watch.1"
+moved_unread=$(_tmpdir)
+_rec meta false >"$moved_unread/unread.required"
+: >"$moved_unread/unread.workflows.2.fail"
+: >"$moved_unread/unread.workflows.3.fail"
+out=$(RECORDS=$unread_watch SCHED_DIR=$moved_unread run --watch --interval=1 --timeout=5 2>&1)
+_assert_exit "no answer: --watch reports a moved head without an answer" 1 "$?"
+_assert_contains "no answer: --watch says so" "GitHub did not answer for 1" "$out"
+rm "$unread_watch".*
+cp "$unread_watch" "$unread_watch.1"
+sed -i.bak 's/SUCCESS/PENDING/' "$unread_watch.1"
+late_unread=$(_tmpdir)
+_rec meta false >"$late_unread/unread.required"
+: >"$late_unread/unread.workflows.1.fail"
+RECORDS=$unread_watch SCHED_DIR=$late_unread run --watch --interval=1 --timeout=5 >/dev/null 2>&1
+_assert_exit "no answer: --watch asks once more at the end" 0 "$?"
+late_pending=$(_tmpdir)
+_rec meta false >"$late_pending/unread.required"
+printf '1\n' >"$late_pending/unread.workflows"
+: >"$late_pending/unread.workflows.1.fail"
+_sched "$late_pending" unread 1 Nightly success "$recent"
+_rec 1 Nightly in_progress 2026-01-02T03:04:05Z "$recent" https://github.test/o/unread/actions/runs/1 \
+  >"$late_pending/unread.1.1"
+out=$(RECORDS=$unread_watch SCHED_DIR=$late_pending run --watch --interval=1 --timeout=30 2>&1)
+_assert_exit "no answer: --watch goes on when the late answer is pending" 0 "$?"
+_assert_not_contains "no answer: and does not claim a timeout" "stopped watching" "$out"
+
 echo "=== missing rollup visibility ==="
 
 head_records="$fixtures/head-records"
@@ -947,7 +1030,7 @@ _assert_eq "watch: a settled credited head is looked up once" 1 \
   "$(grep -c 'c-settled/branches' "$gh_log")"
 _assert_eq "watch: a settled credit is queried once" 1 \
   "$(grep -c -- '-f repo=c-settled' "$gh_log")"
-_assert_eq "watch: an unreadable repository is not re-read while settled" 1 \
+_assert_eq "watch: an unreadable repository is not re-read while checks are pending" 1 \
   "$(grep -c 'c-unreadable/actions/workflows' "$gh_log")"
 
 # A credit lookup that keeps failing must not hold back the repository's

@@ -55,7 +55,8 @@ schedule that suddenly stops cannot keep reporting its last pass as ok.
 
 Exit status:
   0  Nothing failed. Checks still running do not count as failures.
-  1  Something failed, or GitHub could not be queried.
+  1  Something failed, or GitHub did not answer for some repository (state
+     "unknown").
   2  Usage or local environment error.
   8  --watch timed out with checks still pending.
 EOF
@@ -605,17 +606,35 @@ _head_worst() {
   fi
 }
 
+# Succeed when $1, what a failed query printed, is a refusal by GitHub that
+# lasts until the token or the repository changes. That is an answer; a rate
+# limit or a missing connection is none.
+_lasting_refusal() {
+  case $1 in
+    *'"Resource not accessible by '* | *'"status":"404"'*) return 0 ;;
+  esac
+  return 1
+}
+
+# Set the head's result after a query failed; $1 is what it printed.
+_head_unread() {
+  _head_state=none _head_reason=read-error
+  ! _lasting_refusal "$1" || _head_reason=lookup-error
+}
+
 # Set _head_state and _head_reason to the best supported state of the head's
 # own checks for a commit whose GraphQL rollup is null. Lookup failures stay
 # visible as unknown; missing required contexts never become a pass merely
-# because another check run succeeded.
+# because another check run succeeded. read-error means that GitHub did not
+# answer, so the run cannot vouch for the repository; lookup-error means that
+# its answer does not say enough, which stays so until the settings change.
 _head_own() {
   local repo=$1 branch=$2 oid=$3 active=$4 required checks statuses
   local requirement check commit_status kind context app name check_app conclusion status
   local protected='' count=0 found overall=pass
   if ! required=$(_gh api -X GET "repos/$_owner/$repo/branches/$branch" \
     --jq "$_required_jq" 2>/dev/null); then
-    _head_state=none _head_reason=lookup-error
+    _head_unread "$required"
     return
   fi
   while IFS= read -r requirement; do
@@ -650,12 +669,12 @@ _head_own() {
   fi
   if ! checks=$(_gh api -X GET --paginate "repos/$_owner/$repo/commits/$oid/check-runs" \
     -f filter=latest -F per_page=100 --jq "$_head_checks_jq" 2>/dev/null); then
-    _head_state=none _head_reason=lookup-error
+    _head_unread "$checks"
     return
   fi
   if ! statuses=$(_gh api -X GET --paginate "repos/$_owner/$repo/commits/$oid/statuses" \
     -F per_page=100 --jq "$_head_statuses_jq" 2>/dev/null); then
-    _head_state=none _head_reason=lookup-error
+    _head_unread "$statuses"
     return
   fi
   while IFS= read -r requirement; do
@@ -891,10 +910,12 @@ _fetch_workflow_one() {
 # head lookup needs the active workflow count, so it cannot start sooner.
 _fetch_scheduled_one() {
   local repo=$1 branch=$2 oid=$3 rollup=$4 out=$5 ids id now cutoff stale_cutoff
-  local failed=0 active=0
+  local failed=0 active=0 reason
   if ! ids=$(_gh api -X GET --paginate "repos/$_owner/$repo/actions/workflows" \
     -F per_page=100 --jq "$_sched_workflows_jq" 2>/dev/null); then
-    printf 'schederror%s%s\n' "$_sep" "$repo" >"$out" && : >"$out.done"
+    reason=
+    ! _lasting_refusal "$ids" || reason=refused
+    printf 'schederror%s%s%s%s\n' "$_sep" "$repo" "$_sep" "$reason" >"$out" && : >"$out.done"
     return 0
   fi
   # Ages are measured from one clock reading per repository and fetch, taken
@@ -958,7 +979,7 @@ _cleanup() {
 # $2, shows the re-read failed rather than produced a result.
 _reread_failed() {
   [[ $1 == schederror ]] && return 0
-  [[ $1 == head && $2 == lookup-error ]]
+  [[ $1 == head && ($2 == lookup-error || $2 == read-error) ]]
 }
 
 # Print re-read records $3 of repository $1, whose head at commit $2 got no
@@ -1092,6 +1113,14 @@ _head_result() {
   done <<<"${_sched_records:-}"
 }
 
+# Succeed when repository $1's records are only that they could not be read.
+_is_unreadable() {
+  case $'\n'${_sched_records:-} in
+    *$'\n'"schederror$_sep$1"[$'\n'"$_sep"]*) return 0 ;;
+  esac
+  return 1
+}
+
 # Print the repositories whose head needs a fresh fallback lookup during
 # --watch: a null rollup with no head record for the current commit, as when
 # a merge lands mid-watch. Otherwise a settled repository is never re-read and
@@ -1105,7 +1134,7 @@ _stale_heads() {
   while IFS= read -r line; do
     IFS=$_sep read -r kind repo branch oid rollup <<<"$line"
     [[ $kind == repo && -n $branch && -z $rollup ]] || continue
-    [[ $'\n'${_sched_records:-} != *$'\n'"schederror$_sep$repo"$'\n'* ]] || continue
+    ! _is_unreadable "$repo" || continue
     _head_result "$repo" "$oid"
     ((_head_found == 1)) || printf '%s ' "$repo"
   done <<<"$_records"
@@ -1138,7 +1167,9 @@ _summarize() {
   _sched_count=0
   _sched_pending=0
   _pending_repos=''
+  _unread_repos=''
   _sched_errors=0
+  _head_errors=0
   _stale_count=0
   _width=4
   while IFS= read -r line; do
@@ -1153,7 +1184,14 @@ _summarize() {
         if [[ -z $rollup && -n $branch && $_scheduled == 1 ]]; then
           _head_result "$repo" "$oid"
           reason=$_head_reason
+          # A head that moved during --watch and whose new checks were not
+          # returned has no record of its own.
+          ((_head_found == 1)) || _is_unreadable "$repo" || reason=read-error
           [[ $reason != via-pr ]] || via=$_head_detail
+          if [[ $reason == read-error ]]; then
+            _head_errors=$((_head_errors + 1))
+            _unread_repos+=" $repo"
+          fi
           if [[ $REPLY == pending ]]; then _mark_pending_repo "$repo"; fi
         fi
         _repos=$((_repos + 1))
@@ -1194,7 +1232,10 @@ _summarize_scheduled() {
       continue
     fi
     if [[ $kind == schederror ]]; then
-      _sched_errors=$((_sched_errors + 1))
+      if [[ $name != refused ]]; then
+        _sched_errors=$((_sched_errors + 1))
+        _unread_repos+=" $repo"
+      fi
       _rows+=("schederror${_sep}none$_sep$repo")
       continue
     fi
@@ -1219,10 +1260,14 @@ _summarize_scheduled() {
   done <<<"$_sched_records"
 }
 
-# Report the run's overall state via REPLY: fail beats pending beats pass.
+# Report the run's overall state via REPLY: fail beats unknown beats pending
+# beats pass. Unknown means that GitHub did not answer for some repository, so
+# neither green nor "still running" would be true of the whole.
 _overall() {
   if ((_fail > 0)); then
     REPLY=fail
+  elif ((_head_errors + _sched_errors > 0)); then
+    REPLY=unknown
   elif ((_pending > 0)); then
     REPLY=pending
   else
@@ -1237,15 +1282,17 @@ _is_problem() {
 }
 
 # Succeed when repository $1 has anything --failing must keep visible: a
-# failing or pending branch or pull request, or a truncation notice, because
-# hidden pull requests could be failing. Keeping the repo line gives problem
+# failing or pending branch or pull request, a branch whose checks GitHub did
+# not return, or a truncation notice, because hidden pull requests could be
+# failing. Keeping the repo line gives problem
 # pull requests their context.
 _repo_has_problem() {
-  local want=$1 row kind state repo
+  local want=$1 row kind state repo reason
   for row in ${_rows[@]+"${_rows[@]}"}; do
-    IFS=$_sep read -r kind state repo _ <<<"$row"
+    IFS=$_sep read -r kind state repo _ _ reason _ <<<"$row"
     [[ $repo == "$want" ]] || continue
     case $kind in truncated | schederror | advisory) return 0 ;; esac
+    [[ $kind != repo || $reason != read-error ]] || return 0
     ! _is_problem "$state" || return 0
   done
   return 1
@@ -1275,9 +1322,9 @@ _print_porcelain() {
   _overall
   printf 'state=%s\nowner=%s\nrepositories=%s\npull_requests=%s\n' \
     "$REPLY" "$_owner" "$_repos" "$_prs"
-  printf 'pass=%s\nfail=%s\npending=%s\nnone=%s\ntruncated=%s\nscheduled=%s\nsched_errors=%s\nstale=%s\n' \
+  printf 'pass=%s\nfail=%s\npending=%s\nnone=%s\ntruncated=%s\nscheduled=%s\nsched_errors=%s\nstale=%s\nhead_errors=%s\n' \
     "$_pass" "$_fail" "$_pending" "$_none" "$_truncated" "$_sched_count" "$_sched_errors" \
-    "$_stale_count"
+    "$_stale_count" "$_head_errors"
   for row in ${_rows[@]+"${_rows[@]}"}; do
     IFS=$_sep read -r kind state repo _ <<<"$row"
     _visible "$kind" "$state" "$repo" || continue
@@ -1299,7 +1346,7 @@ _tone() {
     pass) _glyph=✓ _shade=$'\e[38;2;63;185;80m' ;;
     fail) _glyph=✗ _shade=$'\e[38;2;248;81;73m' ;;
     pending) _glyph=◷ _shade=$'\e[38;2;210;153;34m' ;;
-    warning) _glyph='!' _shade=$'\e[38;2;210;153;34m' ;;
+    warning | unknown) _glyph='!' _shade=$'\e[38;2;210;153;34m' ;;
     *) _glyph=○ _shade=$'\e[38;2;139;148;158m' ;;
   esac
   _reset=$'\e[0m'
@@ -1330,7 +1377,7 @@ _print_human() {
           no-workflows) label="$branch (no active workflows)" ;;
           no-head-required) label="$branch@${oid:0:7} (required checks missing)" ;;
           no-required-config) label="$branch@${oid:0:7} (no required checks found)" ;;
-          lookup-error) label="$branch@${oid:0:7} (check lookup unavailable)" ;;
+          lookup-error | read-error) label="$branch@${oid:0:7} (check lookup unavailable)" ;;
           *)
             if [[ $state == none ]]; then
               label="${branch:-no default branch} (no checks)"
@@ -1400,6 +1447,8 @@ _print_human() {
     "$_shade" "$_glyph" \
     "$_pass" "$_fail" "$_pending" "$_none"
   ((_scheduled == 0)) || printf ' (%s scheduled runs checked)' "$_sched_count"
+  ((_head_errors + _sched_errors == 0)) ||
+    printf '; GitHub did not answer for %s' "$((_head_errors + _sched_errors))"
   printf '%s\n' "$_reset"
 
 }
@@ -1416,10 +1465,21 @@ _fetch_scheduled || _die "could not create a temporary directory"
 _summarize
 if ((_watch == 1)); then
   _deadline=$((SECONDS + 10#$_timeout))
+  _asked_again=0
   # Failures do not end the watch: a pending re-run may still turn them
   # green, and the final summary reports whatever remains. A failed poll is
   # retried until the deadline instead of discarding a long watch.
-  while ((_pending > 0 && SECONDS < _deadline)); do
+  while :; do
+    if ((_pending == 0 && _asked_again == 0)) && [[ -n $_unread_repos ]]; then
+      # Repositories that gave no answer are not asked on every poll. Ask once
+      # more at the end, so one failed request early on does not decide the
+      # result, and go on watching if one of them turns out to be pending.
+      _asked_again=1
+      # shellcheck disable=SC2086 # Repository names contain no spaces.
+      _fetch_scheduled $_unread_repos || _die "could not create a temporary directory"
+      _summarize
+    fi
+    ((_pending > 0 && SECONDS < _deadline)) || break
     printf '%s: %s pending, %s failing; checking again in %ss\n' \
       "$_prog" "$_pending" "$_fail" "$((10#$_interval))" >&2
     sleep "$((10#$_interval))"
@@ -1449,12 +1509,13 @@ else
   _print_human
 fi
 
-# A dashboard run succeeds unless something failed: pending checks are normal
+# A dashboard run succeeds unless something failed or could not be read: pending checks are normal
 # while CI runs and are already shown. Only a --watch that gave up with checks
 # still pending exits 8, so scripts can tell "never settled" from "passed".
 _overall
 case $REPLY in
   fail) exit 1 ;;
+  unknown) ((_watch == 1 && _pending > 0)) && exit 8 || exit 1 ;;
   pending) ((_watch == 1)) && exit 8 || exit 0 ;;
   *) exit 0 ;;
 esac
