@@ -8,7 +8,7 @@ stacked landings exactly before it deletes a branch or removes a worktree. It
 is this host's tooling for the base playbook's "remove the completed worktree
 with its merged branch" step.
 
-- Land only when the requested work includes landing, and only after
+- Land only when the base playbook's "Land and clean up" step allows it, after
   `git pr-watch` (git-tools/pr-watch.md) reported the pull request's current
   head done. `git pr-land` checks readiness again and refuses a pull request
   that is not ready; do not merge around it with `gh pr merge`. Run it alone,
