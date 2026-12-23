@@ -416,7 +416,7 @@ _DR_PI_MINIMUM=1.2.0
 # Print why Pi would not load the guard from its extension directory, or nothing.
 # These are the rules of Pi's own loader; the guard's file itself can be fine.
 _dr_pi_extension_hidden() {
-  local agent_dir=$HOME/.pi/agent name line entry other=''
+  local agent_dir=$HOME/.pi/agent name line entry listed=''
   local directory=$agent_dir/extensions
   local guard=$directory/dotfiles-agentguard.js
   if [[ -n ${PI_CODING_AGENT_DIR:-} && ! $PI_CODING_AGENT_DIR -ef $agent_dir ]]; then
@@ -442,19 +442,21 @@ _dr_pi_extension_hidden() {
     while IFS= read -r entry; do
       [[ $entry == /* ]] || entry=$directory/$entry
       [[ -e $entry ]] || continue
-      [[ $entry -ef $guard ]] && return
-      other=yes
+      listed=other
+      [[ $entry -ef $guard ]] || continue
+      listed=guard
+      break
     done < <(jq -r '.pi.extensions[]? | strings' "$directory/package.json" 2>/dev/null)
-    if [[ -n $other ]]; then
+    if [[ $listed == other ]]; then
       printf '%s names other extensions' "$(_dr_tilde "$directory/package.json")"
       return
     fi
     # `-` and `+` name one file, `!` is a pattern, and the later kind wins: `!`,
     # then `+`, then `-`. A pattern with wildcards counts as a match.
     # shellcheck disable=SC2016 # jq expands $guard.
-    if jq -e --arg guard "$guard" '
-      def names: ltrimstr("./") | . == "extensions/dotfiles-agentguard.js" or . == $guard;
-      def matches: names or . == "dotfiles-agentguard.js" or test("[*?{\\[(]");
+    if jq -e --arg guard "$guard" --arg home "$HOME/" '
+      def names: sub("^~/"; $home) | ltrimstr("./") | . == "extensions/dotfiles-agentguard.js" or . == $guard;
+      def matches: names or . == "dotfiles-agentguard.js" or test("^!|[*?{\\[(]");
       [.extensions[]? | strings] as $all
       | any($all[]; startswith("-") and (.[1:] | names))
         or (any($all[]; startswith("!") and (.[1:] | matches))
@@ -464,6 +466,7 @@ _dr_pi_extension_hidden() {
       return
     fi
   fi
+  [[ -z $listed ]] || return 0
   for name in index.ts index.js; do
     [[ -e $directory/$name ]] || continue
     printf '%s hides every other file' "$(_dr_tilde "$directory/$name")"

@@ -538,7 +538,15 @@ ok|["./other.js", "./dotfiles-agentguard.js"]
 ok|["./gone.js"]
 ok|[]
 CASES
-  rm -f "$pi_extensions/package.json"
+  # package.json names the guard, but the settings still have the last word, and
+  # an index.js no longer counts.
+  printf '{"pi": {"extensions": ["./dotfiles-agentguard.js"]}}\n' >"$pi_extensions/package.json"
+  : >"$pi_extensions/index.js"
+  _assert_eq 'Pi check accepts an index.js next to a package.json with the guard' '' "$(_pi_records)"
+  printf '{"extensions": ["-extensions/dotfiles-agentguard.js"]}\n' >"$reg_home/.pi/agent/settings.json"
+  _assert_contains 'Pi check reads the settings although package.json names the guard' \
+    'settings.json excludes it' "$(_pi_records)"
+  rm -f "$pi_extensions/package.json" "$pi_extensions/index.js"
   # `pi config` writes the first two forms.
   while IFS='|' read -r pi_expected pi_case; do
     printf '{"theme": "x", "extensions": %s}\n' "${pi_case//GUARD/$pi_file}" >"$reg_home/.pi/agent/settings.json"
@@ -553,6 +561,9 @@ warn|["-extensions/dotfiles-agentguard.js"]
 ok|["-extensions/other.js"]
 warn|["-./extensions/dotfiles-agentguard.js"]
 warn|["-GUARD"]
+warn|["-~/.pi/agent/extensions/dotfiles-agentguard.js"]
+warn|["!~/.pi/agent/extensions/dotfiles-agentguard.js"]
+warn|["!!other.js"]
 ok|["-dotfiles-agentguard.js"]
 warn|["!**"]
 warn|["!dotfiles-agentguard.js"]
