@@ -1345,7 +1345,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Open usage limits from model dialog"
+              "description": "Deprecated: usage moved to /usage"
             },
             "model.list": {
               "anyOf": [
