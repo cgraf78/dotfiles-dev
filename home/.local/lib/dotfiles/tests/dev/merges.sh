@@ -2118,8 +2118,17 @@ TOML
     "no store at $TEST_HOME/gdrive/hive-memory/personal" "$_hive_unmounted_output"
   _assert_not_contains "hive hook: unmounted drive folder gets no store" \
     "stores init" "$(cat "$_HIVE_LOG")"
-  _assert_eq "hive hook: unmounted drive folder stays empty" \
-    "" "$(ls -A "$TEST_HOME/gdrive")"
+  # By glob, because this suite's PATH has no `ls`: a listing that cannot run
+  # looks like an empty folder.
+  _assert_eq "hive hook: unmounted drive folder stays empty" "" "$(
+    cd "$TEST_HOME/gdrive" || {
+      printf 'no folder'
+      exit
+    }
+    shopt -s dotglob nullglob
+    entries=(*)
+    printf '%s' "${entries[*]-}"
+  )"
 
   : >"$_HIVE_LOG"
   export HIVE_MEMORY_STORES_LIST_RC=7
