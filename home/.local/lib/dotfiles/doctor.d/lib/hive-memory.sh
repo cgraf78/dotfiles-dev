@@ -73,6 +73,16 @@ _dr_hive_memory_error() {
   REPLY=${REPLY//[$'\t\r\n']/ }
 }
 
+# True when a coding agent that reads and writes the store is installed: the
+# agents that ~/.config/hive-memory/config.toml grants access to.
+_dr_hive_memory_wanted() {
+  local agent
+  for agent in claude codex gemini grok; do
+    ! command -v "$agent" >/dev/null 2>&1 || return 0
+  done
+  return 1
+}
+
 # Report what the probe in DIR found: wait for it, then file its rows.
 _dr_hive_memory_finish() {
   local dir=$1 rc=1 parsed stderr='' line detail secs=''
@@ -171,6 +181,13 @@ _dr_hive_memory_finish() {
     _dr_dev_row warn 'hm binary behind configured keys' "unknown key(s): $keys" \
       "$hm_keys_hint"
     problems=1
+  fi
+  if [[ $reachable == false && -n $root && ! -e $root ]] && ! _dr_hive_memory_wanted; then
+    # The configured store is shared by every host with this config, but its
+    # mount is only set up where an agent uses it. A mount that drops where one
+    # does still warns below.
+    ((problems)) || _dr_skip 'Hive Memory' "no agent here uses it, and $(_dr_tilde "$root") does not exist"
+    return 0
   fi
   if [[ $reachable == false ]]; then
     _dr_dev_row warn 'Hive Memory store unreachable' "${error:-$root}" \

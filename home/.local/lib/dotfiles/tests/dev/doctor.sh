@@ -21,7 +21,7 @@ _dev_doctor_home_is_fixture() {
 dot_dev_doctor_test() {
   local result_file current_module sections failures extension_home path
   local doctor_home doctor_bin result drift expected status
-  local hm_home hm_bin hm_store hm_healthy hm_old integ_home integ_bin
+  local hm_home hm_bin hm_store hm_healthy hm_old hm_no_agents hm_absent agent integ_home integ_bin
   local integ_call integ_name integ_emitter integ_dep integ_asset
   local probe_root tooling_home temps_lib temps_saved temps_def temps_log
   local agent_home installed_config installed_config_before installed_doctor_output
@@ -117,6 +117,7 @@ exit "${DOCTOR_HM_EXIT:-0}"
 HM
   chmod +x "$hm_bin/hm"
   hm_store=$hm_home/store
+  mkdir -p "$hm_store"
   hm_healthy='{"store":"personal","root":"'$hm_store'","reachable":true,"manifest_error":null,"store_error":null,"index_stale":true,"cloud_conflict_files":0,"unknown_config_keys":[]}'
   hm_trip=$(_tmpdir)
   cat >"$hm_trip/hm" <<SH
@@ -1086,6 +1087,32 @@ SH
     _hm_records)
   _assert_contains 'Hive Memory names a manifest error when the store is unreachable' \
     $'warn\tHive Memory store unreachable\tstore manifest missing; ' "$result"
+  # A host without an agent need not have the store. PATH holds only jq and the
+  # system tools, so an agent installed on this machine does not count.
+  hm_no_agents=$(_tmpdir)
+  ln -s "$(command -v jq)" "$hm_no_agents/jq"
+  hm_absent='{"root":"'$hm_home'/gdrive/store","reachable":false,"manifest_error":"No such file","store_error":null,"unknown_config_keys":[]}'
+  result=$(PATH="$hm_no_agents:$DOT_TEST_SYSTEM_PATH" DOCTOR_HM_JSON=$hm_absent _hm_records)
+  _assert_contains 'Hive Memory skips a missing store where no agent is installed' \
+    $'skip\tHive Memory\tno agent here uses it, and ~/gdrive/store does not exist' "$result"
+  _assert_not_contains 'Hive Memory does not warn about a store no agent uses' 'warn' "$result"
+  result=$(PATH="$hm_no_agents:$DOT_TEST_SYSTEM_PATH" DOCTOR_HM_JSON=${hm_absent/'"unknown_config_keys":[]'/'"unknown_config_keys":["x.y"]'} \
+    _hm_records)
+  _assert_contains 'Hive Memory names unknown keys even without a store' \
+    $'warn\thm binary behind configured keys' "$result"
+  result=$(PATH="$hm_no_agents:$DOT_TEST_SYSTEM_PATH" DOCTOR_HM_JSON=${hm_absent/"$hm_home/gdrive/store"/"$hm_store"} \
+    _hm_records)
+  _assert_contains 'Hive Memory warns about a broken store even without an agent' \
+    $'warn\tHive Memory store unreachable' "$result"
+  for agent in claude codex gemini grok; do
+    printf '#!/bin/sh\n' >"$hm_no_agents/$agent"
+    chmod +x "$hm_no_agents/$agent"
+    result=$(PATH="$hm_no_agents:$DOT_TEST_SYSTEM_PATH" DOCTOR_HM_JSON=$hm_absent _hm_records)
+    _assert_contains "Hive Memory warns about a missing store where $agent is installed" \
+      $'warn\tHive Memory store unreachable\tNo such file; ' "$result"
+    rm "$hm_no_agents/$agent"
+  done
+
   result=$(DOCTOR_HM_JSON=${hm_healthy/'"cloud_conflict_files":0'/'"cloud_conflict_files":2'} _hm_records)
   _assert_contains 'Hive Memory warns about cloud conflict copies' \
     $'warn\tHive Memory store has 2 cloud conflict file(s)\trun \'hm doctor --fix\' to quarantine them' \
