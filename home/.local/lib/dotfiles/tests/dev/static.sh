@@ -233,12 +233,10 @@ SH
     GH_TOKEN=shell-gh-token \
     bash -c '. "$1"; . "$2"; printf "gh=%s\ngithub=%s\ncodex=%s\nsley=%s\noverride=%s\nwatchblock=%s\npermallow=%s\n" "$GH_TOKEN" "$GITHUB_PERSONAL_ACCESS_TOKEN" "$CODEX_GITHUB_PERSONAL_ACCESS_TOKEN" "$(command -v sley)" "$OPENCODE_DISABLE_CLAUDE_CODE_SKILLS" "$AGENTGUARD_WATCH_BLOCK" "$AGENTGUARD_PERMISSION_REQUEST_ALLOW"' \
     _ "$root/.config/shell/env.d/70-dev.sh" "$root/.config/shell/env.d/80-dev-environment.sh")
-  check_contains_value 'Noninteractive Bash preserves the base GitHub token' \
+  check_contains_value "Noninteractive Bash keeps a caller's GitHub token" \
     'gh=shell-gh-token' "$env_output"
-  check_contains_value 'Noninteractive Bash propagates the GitHub token' \
-    'github=shell-gh-token' "$env_output"
-  check_contains_value 'Noninteractive Bash propagates the Codex token' \
-    'codex=shell-gh-token' "$env_output"
+  check_contains_value "Noninteractive Bash copies a caller's token to no other name" \
+    $'github=\ncodex=\n' "$env_output"
   check_contains_value 'Noninteractive Bash resolves Sley from local bin' \
     "sley=$shell_bin/sley" "$env_output"
   check_contains_value 'Dev overlay turns on PR watch blocking' \
@@ -307,40 +305,42 @@ SH
       GH_TOKEN=shell-gh-token \
       zsh -c '. "$1"; . "$2"; printf "gh=%s\nsley=%s\n" "$GH_TOKEN" "$(command -v sley)"' \
       _ "$root/.config/shell/env.d/70-dev.sh" "$root/.config/shell/env.d/80-dev-environment.sh")
-    check_contains_value 'Noninteractive Zsh preserves the base GitHub token' \
+    check_contains_value "Noninteractive Zsh keeps a caller's GitHub token" \
       'gh=shell-gh-token' "$zsh_output"
     check_contains_value 'Noninteractive Zsh resolves Sley from local bin' \
       "sley=$shell_bin/sley" "$zsh_output"
   fi
 
-  # Aliases follow base's token without requiring a dev-owned credential file.
+  # Processes from before the exports ended pass the token down under three
+  # names. Only that exact set goes; whatever else a caller passes stays.
+  # Each case: the three values (- for unset), then what the shell has after.
   for token_sh in bash zsh; do
     command -v "$token_sh" >/dev/null 2>&1 || continue
     for token_helper in '' "$fill_stub"; do
-      # shellcheck disable=SC2016 # Expansion belongs to the isolated child shell.
-      token_probe='. "$1"; printf "%s|%s|%s\n" "${GH_TOKEN-unset}" "${GITHUB_PERSONAL_ACCESS_TOKEN-unset}" "${CODEX_GITHUB_PERSONAL_ACCESS_TOKEN-unset}"'
-      token_output=$("${DOT_TEST_ENV_CLEAN[@]}" HOME="$shell_fixture" PATH="$shell_bin:$DOT_TEST_SYSTEM_PATH" \
-        GH_TOKEN=base-token "$token_sh" -c "$token_helper$token_probe" \
-        _ "$root/.config/shell/env.d/80-dev-environment.sh")
-      check_equal "Dev aliases derive from base GH_TOKEN ($token_sh, helper=${token_helper:+yes})" \
-        'base-token|base-token|base-token' "$token_output"
-      token_output=$("${DOT_TEST_ENV_CLEAN[@]}" HOME="$shell_fixture" PATH="$shell_bin:$DOT_TEST_SYSTEM_PATH" \
-        GH_TOKEN=base-token GITHUB_PERSONAL_ACCESS_TOKEN=github-override \
-        CODEX_GITHUB_PERSONAL_ACCESS_TOKEN=codex-override \
-        "$token_sh" -c "$token_helper$token_probe" \
-        _ "$root/.config/shell/env.d/80-dev-environment.sh")
-      check_equal "Dev token alias overrides survive ($token_sh, helper=${token_helper:+yes})" \
-        'base-token|github-override|codex-override' "$token_output"
-      token_output=$("${DOT_TEST_ENV_CLEAN[@]}" HOME="$shell_fixture" PATH="$shell_bin:$DOT_TEST_SYSTEM_PATH" \
-        "$token_sh" -c "$token_helper$token_probe" \
-        _ "$root/.config/shell/env.d/80-dev-environment.sh")
-      check_equal "Absent GH_TOKEN creates no dev aliases ($token_sh, helper=${token_helper:+yes})" \
-        'unset|unset|unset' "$token_output"
-      token_output=$("${DOT_TEST_ENV_CLEAN[@]}" HOME="$shell_fixture" PATH="$shell_bin:$DOT_TEST_SYSTEM_PATH" \
-        GH_TOKEN= "$token_sh" -c "$token_helper$token_probe" \
-        _ "$root/.config/shell/env.d/80-dev-environment.sh")
-      check_equal "Empty GH_TOKEN creates no dev aliases ($token_sh, helper=${token_helper:+yes})" \
-        '|unset|unset' "$token_output"
+      for token_options in '' -u; do
+        while read -r token_name gh github codex want; do
+          token_vars=()
+          [[ $gh == - ]] || token_vars+=("GH_TOKEN=${gh/#empty/}")
+          [[ $github == - ]] || token_vars+=("GITHUB_PERSONAL_ACCESS_TOKEN=${github/#empty/}")
+          [[ $codex == - ]] || token_vars+=("CODEX_GITHUB_PERSONAL_ACCESS_TOKEN=${codex/#empty/}")
+          # shellcheck disable=SC2016 # Expansion belongs to the isolated child shell.
+          token_output=$("${DOT_TEST_ENV_CLEAN[@]}" HOME="$shell_fixture" PATH="$shell_bin:$DOT_TEST_SYSTEM_PATH" \
+            ${token_vars[@]+"${token_vars[@]}"} "$token_sh" ${token_options:+"$token_options"} -c \
+            "$token_helper"'. "$1"; printf "%s|%s|%s\n" "${GH_TOKEN-unset}" "${GITHUB_PERSONAL_ACCESS_TOKEN-unset}" "${CODEX_GITHUB_PERSONAL_ACCESS_TOKEN-unset}"' \
+            _ "$root/.config/shell/env.d/80-dev-environment.sh" 2>&1)
+          check_equal "Inherited GitHub token: $token_name ($token_sh $token_options, helper=${token_helper:+yes})" \
+            "$want" "$token_output"
+        done <<'TOKEN_CASES'
+old-set old old old unset|unset|unset
+none - - - unset|unset|unset
+callers-token mine - - mine|unset|unset
+callers-token-over-old-set mine old old mine|old|old
+own-second-name old mine old old|mine|old
+two-of-three old old - old|old|unset
+only-one-old-name - - old unset|unset|old
+all-empty empty empty empty ||
+TOKEN_CASES
+      done
     done
   done
   check_contains 'Deployed Selene policy preserves unused-variable warnings' .config/checkrun/selene.toml 'unused_variable = "warn"'
