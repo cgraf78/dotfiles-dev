@@ -13,9 +13,14 @@ _shell_env_set DS_DEV_CHATBOT claude
 _shell_env_set LG_CONFIG_FILE "$HOME/.config/lazygit/config.yml"
 _shell_env_set GITHOOK_PRECOMMIT_STRICT_LINT 1
 
-# Base owns GitHub credential loading. Development consumers use these aliases,
-# while explicit caller values survive both authoritative and fill-only loads.
-if [ -n "${GH_TOKEN:-}" ]; then
-  _shell_env_set GITHUB_PERSONAL_ACCESS_TOKEN "${GITHUB_PERSONAL_ACCESS_TOKEN:-$GH_TOKEN}"
-  _shell_env_set CODEX_GITHUB_PERSONAL_ACCESS_TOKEN "${CODEX_GITHUB_PERSONAL_ACCESS_TOKEN:-$GH_TOKEN}"
+# GitHub credentials are not exported: programs read the stored token when they
+# run. This file used to copy GH_TOKEN into two more names. Agents, tmux servers
+# and other processes from that time still pass all three down, so drop them
+# here. Only that copy ever gave all three names one value, so a value that a
+# caller sets now stays; one set for a process of that time was copied too, and
+# goes with it.
+if [ -n "${GH_TOKEN:-}" ] &&
+  [ "$GH_TOKEN" = "${GITHUB_PERSONAL_ACCESS_TOKEN:-}" ] &&
+  [ "$GH_TOKEN" = "${CODEX_GITHUB_PERSONAL_ACCESS_TOKEN:-}" ]; then
+  unset GH_TOKEN GITHUB_PERSONAL_ACCESS_TOKEN CODEX_GITHUB_PERSONAL_ACCESS_TOKEN
 fi
