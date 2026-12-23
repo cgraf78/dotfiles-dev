@@ -70,7 +70,9 @@ When GitHub does not answer for some repository, for example because of a rate
 limit, the overall state is `unknown` unless something else failed: the summary
 says so, `--failing` keeps the repository visible, and porcelain counts such
 repositories in `head_errors` (branch checks) and `sched_errors` (scheduled
-runs).
+runs). `--watch` asks them once more before it ends. A lasting refusal, such as
+a token that may not read a repository's Actions, only leaves a warning, and a
+failed lookup of the pull request behind a merge never fails a run.
 
 Exit status is 0 when nothing failed (checks still running are not failures),
 1 on any failure or missing answer from GitHub, 2 on a usage or local environment error, and

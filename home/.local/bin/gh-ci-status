@@ -606,15 +606,20 @@ _head_worst() {
   fi
 }
 
-# Set the head's result after a query failed; $1 is what it printed, which for
-# an HTTP error is GitHub's reply. A refusal that lasts until the token or the
-# repository changes is an answer (lookup-error). Anything else, such as a
-# rate limit or no connection, is none (read-error).
+# Succeed when $1, what a failed query printed, is a refusal by GitHub that
+# lasts until the token or the repository changes. That is an answer; a rate
+# limit or a missing connection is none.
+_lasting_refusal() {
+  case $1 in
+    *'"Resource not accessible by '* | *'"status":"404"'*) return 0 ;;
+  esac
+  return 1
+}
+
+# Set the head's result after a query failed; $1 is what it printed.
 _head_unread() {
   _head_state=none _head_reason=read-error
-  case $1 in
-    *'"Resource not accessible by '* | *'"status":"404"'*) _head_reason=lookup-error ;;
-  esac
+  ! _lasting_refusal "$1" || _head_reason=lookup-error
 }
 
 # Set _head_state and _head_reason to the best supported state of the head's
@@ -905,10 +910,12 @@ _fetch_workflow_one() {
 # head lookup needs the active workflow count, so it cannot start sooner.
 _fetch_scheduled_one() {
   local repo=$1 branch=$2 oid=$3 rollup=$4 out=$5 ids id now cutoff stale_cutoff
-  local failed=0 active=0
+  local failed=0 active=0 reason
   if ! ids=$(_gh api -X GET --paginate "repos/$_owner/$repo/actions/workflows" \
     -F per_page=100 --jq "$_sched_workflows_jq" 2>/dev/null); then
-    printf 'schederror%s%s\n' "$_sep" "$repo" >"$out" && : >"$out.done"
+    reason=
+    ! _lasting_refusal "$ids" || reason=refused
+    printf 'schederror%s%s%s%s\n' "$_sep" "$repo" "$_sep" "$reason" >"$out" && : >"$out.done"
     return 0
   fi
   # Ages are measured from one clock reading per repository and fetch, taken
@@ -1106,6 +1113,14 @@ _head_result() {
   done <<<"${_sched_records:-}"
 }
 
+# Succeed when repository $1's records are only that they could not be read.
+_is_unreadable() {
+  case $'\n'${_sched_records:-} in
+    *$'\n'"schederror$_sep$1"[$'\n'"$_sep"]*) return 0 ;;
+  esac
+  return 1
+}
+
 # Print the repositories whose head needs a fresh fallback lookup during
 # --watch: a null rollup with no head record for the current commit, as when
 # a merge lands mid-watch. Otherwise a settled repository is never re-read and
@@ -1119,7 +1134,7 @@ _stale_heads() {
   while IFS= read -r line; do
     IFS=$_sep read -r kind repo branch oid rollup <<<"$line"
     [[ $kind == repo && -n $branch && -z $rollup ]] || continue
-    [[ $'\n'${_sched_records:-} != *$'\n'"schederror$_sep$repo"$'\n'* ]] || continue
+    ! _is_unreadable "$repo" || continue
     _head_result "$repo" "$oid"
     ((_head_found == 1)) || printf '%s ' "$repo"
   done <<<"$_records"
@@ -1152,6 +1167,7 @@ _summarize() {
   _sched_count=0
   _sched_pending=0
   _pending_repos=''
+  _unread_repos=''
   _sched_errors=0
   _head_errors=0
   _stale_count=0
@@ -1168,8 +1184,14 @@ _summarize() {
         if [[ -z $rollup && -n $branch && $_scheduled == 1 ]]; then
           _head_result "$repo" "$oid"
           reason=$_head_reason
+          # A head that moved during --watch and whose new checks were not
+          # returned has no record of its own.
+          ((_head_found == 1)) || _is_unreadable "$repo" || reason=read-error
           [[ $reason != via-pr ]] || via=$_head_detail
-          [[ $reason != read-error ]] || _head_errors=$((_head_errors + 1))
+          if [[ $reason == read-error ]]; then
+            _head_errors=$((_head_errors + 1))
+            _unread_repos+=" $repo"
+          fi
           if [[ $REPLY == pending ]]; then _mark_pending_repo "$repo"; fi
         fi
         _repos=$((_repos + 1))
@@ -1210,7 +1232,10 @@ _summarize_scheduled() {
       continue
     fi
     if [[ $kind == schederror ]]; then
-      _sched_errors=$((_sched_errors + 1))
+      if [[ $name != refused ]]; then
+        _sched_errors=$((_sched_errors + 1))
+        _unread_repos+=" $repo"
+      fi
       _rows+=("schederror${_sep}none$_sep$repo")
       continue
     fi
@@ -1462,6 +1487,13 @@ if ((_watch == 1)); then
       printf '%s: query failed; retrying\n' "$_prog" >&2
     fi
   done
+  # Repositories that gave no answer are not asked on every poll. Ask once more
+  # at the end, so one failed request early on does not decide the result.
+  if ((_pending == 0)) && [[ -n $_unread_repos ]]; then
+    # shellcheck disable=SC2086 # Repository names contain no spaces.
+    _fetch_scheduled $_unread_repos || _die "could not create a temporary directory"
+    _summarize
+  fi
   ((_pending == 0)) ||
     printf '%s: stopped watching after %ss with checks still pending\n' \
       "$_prog" "$((10#$_timeout))" >&2
