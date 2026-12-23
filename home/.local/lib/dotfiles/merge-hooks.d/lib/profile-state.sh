@@ -795,6 +795,10 @@ dev_profile_state_begin() {
       _DEV_PROFILE_STATE_BEFORE_EXISTS=true
     fi
   fi
+  # The receipt remembers that there was no config at the first update. Once
+  # the user has settings of their own, there is one to keep.
+  _dev_profile_state_document_empty "$policy" "$baseline" ||
+    _DEV_PROFILE_STATE_BEFORE_EXISTS=true
 
   if [[ $_DEV_PROFILE_STATE_ORIGINAL_EXISTS -eq 1 ]]; then
     temporary=$(mktemp "${original_state}.tmp.XXXXXX") || {
@@ -1076,7 +1080,7 @@ dev_profile_state_converge() {
     baseline=$REPLY
     work=$_DEV_PROFILE_STATE_TRANSACTION_DIR/work
     publish_rc=0
-    if [[ $_DEV_PROFILE_STATE_BEFORE_EXISTS == true ]] &&
+    if ! _dev_profile_state_document_empty "$policy" "$baseline" &&
       ! _dev_profile_state_publish "$format" "$baseline" "$work"; then
       publish_rc=1
     elif ! "$@" "$work"; then

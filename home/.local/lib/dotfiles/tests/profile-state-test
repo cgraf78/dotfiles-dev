@@ -1223,6 +1223,22 @@ dev_profile_state_converge test-object json "$deferred_new" \
 _assert_eq 'a damaged config with content is still left for its owner' \
   '1|not json' "$converge_status|$(cat "$deferred_new")"
 
+# A config that did not exist at the first update gets settings later. They
+# are the user's, however often the update runs.
+deferred_later=$HOME/live/later.json
+dev_profile_state_converge test-object json "$deferred_later" "$deferred_managed" _converge_onto_any
+jq '.later = 1' "$deferred_later" >"$fixture/later.json"
+cp "$fixture/later.json" "$deferred_later"
+dev_profile_state_converge test-object json "$deferred_later" "$deferred_managed" _converge_onto_any
+dev_profile_state_converge test-object json "$deferred_later" "$deferred_managed" _converge_onto_any
+_assert_eq 'a setting added after the first update survives later ones' \
+  '{"fresh":"dev","later":1,"owned":"dev"}' "$(jq -cS . "$deferred_later")"
+# The same for callers that rebuild the live file in place.
+dev_profile_state_begin test-object json "$deferred_later" "$deferred_managed"
+_assert_eq 'an in-place update also starts from the added setting' \
+  '{"later":1}' "$(jq -cS . "$deferred_later" 2>/dev/null)"
+dev_profile_state_abort
+
 # A rename from another filesystem copies in place, so a reader could see half
 # a file. The renamed file must come from the config's own directory.
 deferred_renames=$fixture/deferred-renames

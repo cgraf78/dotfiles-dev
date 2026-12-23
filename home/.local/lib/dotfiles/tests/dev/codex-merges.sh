@@ -420,6 +420,21 @@ PY
     _assert_eq "codex hook: an emptied profile is rebuilt whole" \
       "$codex_whole_profile" "$(cat "$CODEX_DIR/layered.config.toml")"
 
+    # This profile did not exist before the first update. A setting added to it
+    # later stays, and removing it again leaves a profile that still updates.
+    codex_later="$CODEX_DIR/experimental.config.toml"
+    codex_later_before=$(cat "$codex_later")
+    printf 'added_later = "mine"\n%s\n' "$codex_later_before" >"$codex_later"
+    _run_codex_merge >/dev/null 2>&1
+    _run_codex_merge >/dev/null 2>&1
+    _assert_contains "codex hook: a setting added to a generated profile is kept" \
+      'added_later = "mine"' "$(cat "$codex_later")"
+    printf '%s\n' "$codex_later_before" >"$codex_later"
+    _run_codex_merge >/dev/null 2>&1
+    codex_later_status=$?
+    _assert_eq "codex hook: a profile without own settings still updates" \
+      "0|$codex_later_before" "$codex_later_status|$(cat "$codex_later")"
+
     # Codex can write back an older config right after the update. The cache
     # must not vouch for it, or the new hooks would never arrive.
     sed 's/provider-pre-shell/provider-pre-shell-next/' \
