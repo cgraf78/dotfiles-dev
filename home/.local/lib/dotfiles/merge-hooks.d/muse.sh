@@ -76,6 +76,16 @@ _strip_muse_permissions() {
   fi
 }
 
+# Apply every managed layer to the settings file named by the last argument.
+_build_muse_settings() {
+  local target=${!#} src
+  _merge_hook_agentguard_json_layer "Muse settings" muse "$target" || return 1
+  for src in "${@:1:$#-1}"; do
+    _merge_muse_settings "$src" "$target" || return 1
+  done
+  _strip_muse_permissions "$target"
+}
+
 merge() {
   _dot_tool_any_command muse || return 0
   dot_json_available || return 0
@@ -94,17 +104,7 @@ merge() {
   managed_dir=$REPLY
   managed=$managed_dir/muse.json
   printf '{}\n' >"$managed"
-  _merge_hook_agentguard_json_layer "Muse settings" muse "$managed" || {
-    _dev_profile_state_tempdir_remove "$managed_dir" || true
-    return 1
-  }
-  for src in "${src_files[@]}"; do
-    _merge_muse_settings "$src" "$managed" || {
-      _dev_profile_state_tempdir_remove "$managed_dir" || true
-      return 1
-    }
-  done
-  _strip_muse_permissions "$managed" || {
+  _build_muse_settings "${src_files[@]}" "$managed" || {
     _dev_profile_state_tempdir_remove "$managed_dir" || true
     return 1
   }
@@ -113,31 +113,10 @@ merge() {
   # unsupported event can be retired without encoding Muse vocabulary here.
   # It also stages symlink migration transactionally and reports a missing
   # dependency as a failed refresh instead of silently installing bare policy.
-  if ! dev_profile_state_begin muse json "$dst" "$managed"; then
+  if ! dev_profile_state_converge muse json "$dst" "$managed" \
+    _build_muse_settings "${src_files[@]}"; then
     _dev_profile_state_tempdir_remove "$managed_dir" || true
     return 1
   fi
-  _dev_profile_state_tempdir_remove "$managed_dir" || {
-    dev_profile_state_abort || true
-    return 1
-  }
-  if ! _merge_hook_agentguard_json_layer "Muse settings" muse "$dst"; then
-    dev_profile_state_abort || true
-    return 1
-  fi
-
-  for src in "${src_files[@]}"; do
-    if ! _merge_muse_settings "$src" "$dst"; then
-      dev_profile_state_abort || true
-      return 1
-    fi
-  done
-  if ! _strip_muse_permissions "$dst"; then
-    dev_profile_state_abort || true
-    return 1
-  fi
-  dev_profile_state_commit || {
-    dev_profile_state_abort || true
-    return 1
-  }
+  _dev_profile_state_tempdir_remove "$managed_dir"
 }

@@ -82,6 +82,20 @@ _merge_claude_settings() {
   dot_json_layer "Claude settings" "$src" "$dst" "$filter"
 }
 
+# Apply every managed layer to the settings file named by the last argument.
+#
+# AgentGuard supplies the complete current generation and its generic
+# ownership-aware reconciler. Do not apply later policy layers unless that
+# required base refresh succeeds; this preserves the entire last-known-good
+# target during a dependency or coordinated-rollout gap.
+_build_claude_settings() {
+  local target=${!#} src
+  _merge_hook_agentguard_json_layer "Claude settings" claude "$target" || return 1
+  for src in "${@:1:$#-1}"; do
+    _merge_claude_settings "$src" "$target" || return 1
+  done
+}
+
 merge() {
   _dot_tool_any_command claude || return 0
   dot_json_available || return 0
@@ -100,42 +114,14 @@ merge() {
   managed_dir=$REPLY
   managed=$managed_dir/claude.json
   printf '{}\n' >"$managed"
-  _merge_hook_agentguard_json_layer "Claude settings" claude "$managed" || {
+  _build_claude_settings "${src_files[@]}" "$managed" || {
     _dev_profile_state_tempdir_remove "$managed_dir" || true
     return 1
   }
-  for src in "${src_files[@]}"; do
-    _merge_claude_settings "$src" "$managed" || {
-      _dev_profile_state_tempdir_remove "$managed_dir" || true
-      return 1
-    }
-  done
-  if ! dev_profile_state_begin claude json "$dst" "$managed"; then
+  if ! dev_profile_state_converge claude json "$dst" "$managed" \
+    _build_claude_settings "${src_files[@]}"; then
     _dev_profile_state_tempdir_remove "$managed_dir" || true
     return 1
   fi
-  _dev_profile_state_tempdir_remove "$managed_dir" || {
-    dev_profile_state_abort || true
-    return 1
-  }
-
-  # AgentGuard supplies the complete current generation and its generic
-  # ownership-aware reconciler. Do not apply later policy layers unless that
-  # required base refresh succeeds; this preserves the entire last-known-good
-  # target during a dependency or coordinated-rollout gap.
-  if ! _merge_hook_agentguard_json_layer "Claude settings" claude "$dst"; then
-    dev_profile_state_abort || true
-    return 1
-  fi
-
-  for src in "${src_files[@]}"; do
-    if ! _merge_claude_settings "$src" "$dst"; then
-      dev_profile_state_abort || true
-      return 1
-    fi
-  done
-  dev_profile_state_commit || {
-    dev_profile_state_abort || true
-    return 1
-  }
+  _dev_profile_state_tempdir_remove "$managed_dir"
 }

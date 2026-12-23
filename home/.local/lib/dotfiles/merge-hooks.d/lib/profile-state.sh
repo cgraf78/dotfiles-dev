@@ -450,6 +450,14 @@ _dev_profile_state_pending_recover() {
   original_mode=$(jq -r .original_mode "$pending") || return 1
   transaction=$(jq -r .transaction "$pending") || return 1
   transaction_dir=$(jq -r .transaction_dir "$pending") || return 1
+  if jq -e '.live_untouched == true' "$pending" >/dev/null; then
+    # The update stopped before it published anything, so there is nothing to
+    # roll back, and the program may have saved its config since.
+    [[ $transaction_dir != "${TMPDIR:-/tmp}/dev-profile-state.$transaction" ]] ||
+      _dev_profile_state_tempdir_remove "$transaction_dir" || true
+    rm -f -- "$pending" && rm -f -- "$original"
+    return
+  fi
   [[ $transaction_dir == "${TMPDIR:-/tmp}/dev-profile-state.$transaction" ]] ||
     return 1
   if [[ -f $root/$key.json && ! -L $root/$key.json ]] &&
@@ -485,7 +493,7 @@ _dev_profile_state_pending_recover() {
 _dev_profile_state_pending_write() {
   local pending=$1 policy=$2 format=$3 destination=$4
   local publisher=$5 original_exists=$6 original_mode=$7 transaction=$8
-  local transaction_dir=$9 temporary
+  local transaction_dir=$9 live_untouched=${10} temporary
   temporary=$(mktemp "${pending}.tmp.XXXXXX") || return 1
   chmod 0600 "$temporary" || {
     rm -f "$temporary"
@@ -496,7 +504,8 @@ _dev_profile_state_pending_write() {
     --arg publisher "$publisher" --arg original_mode "$original_mode" \
     --arg transaction "$transaction" --arg transaction_dir "$transaction_dir" \
     --argjson original_exists "$original_exists" \
-    '{version: 1, phase: "updating", policy: $policy, format: $format,
+    --argjson live_untouched "$live_untouched" \
+    '{version: 1, phase: "updating", live_untouched: $live_untouched, policy: $policy, format: $format,
       path: $path, publisher: $publisher, transaction: $transaction,
       transaction_dir: $transaction_dir,
       original_exists: $original_exists,
@@ -673,7 +682,10 @@ dev_profile_state_begin() {
   original_state=$root/$key.original
   _dev_profile_state_pending_recover \
     "$root" "$key" "$policy" "$format" "$destination" "$publisher" || return 1
-  [[ ! -e $original_state && ! -L $original_state ]] || return 1
+  # Without a pending record this is a leftover: the update stopped before it
+  # wrote the record, or after it removed it. Refusing it would block every
+  # later update of this config.
+  rm -f -- "$original_state" || return 1
 
   _dev_profile_state_tempdir || return 1
   transaction_dir=$REPLY
@@ -710,14 +722,19 @@ dev_profile_state_begin() {
       return 1
     }
     _DEV_PROFILE_STATE_ORIGINAL_EXISTS=1
-    if ! _dev_profile_state_json "$format" "$destination" "$current" "$policy"; then
+    if [[ ! -s $original ]]; then
+      # A program that died while saving leaves an empty file. That is damage,
+      # not a choice: rebuild it, with the user's settings from the receipt.
+      # Refusing it would leave the program without its managed settings.
+      current_valid=0
+    elif ! _dev_profile_state_json "$format" "$original" "$current" "$policy"; then
       current_valid=0
     fi
   else
     _dev_profile_state_empty_document "$policy" >"$current"
   fi
 
-  if ((current_valid == 0)) && [[ $policy != codex ]]; then
+  if ((current_valid == 0)) && [[ $policy != codex && -s $original ]]; then
     _dev_profile_state_tempdir_remove "$transaction_dir" || true
     return 1
   fi
@@ -778,6 +795,10 @@ dev_profile_state_begin() {
       _DEV_PROFILE_STATE_BEFORE_EXISTS=true
     fi
   fi
+  # The receipt remembers that there was no config at the first update. Once
+  # the user has settings of their own, there is one to keep.
+  _dev_profile_state_document_empty "$policy" "$baseline" ||
+    _DEV_PROFILE_STATE_BEFORE_EXISTS=true
 
   if [[ $_DEV_PROFILE_STATE_ORIGINAL_EXISTS -eq 1 ]]; then
     temporary=$(mktemp "${original_state}.tmp.XXXXXX") || {
@@ -802,7 +823,8 @@ dev_profile_state_begin() {
   if ! _dev_profile_state_pending_write "$pending" "$policy" "$format" \
     "$destination" "$publisher" \
     "$([[ $_DEV_PROFILE_STATE_ORIGINAL_EXISTS -eq 1 ]] && printf true || printf false)" \
-    "$original_mode" "$transaction" "$transaction_dir"; then
+    "$original_mode" "$transaction" "$transaction_dir" \
+    "$([[ $mode == deferred ]] && printf true || printf false)"; then
     rm -f -- "$original_state"
     _dev_profile_state_tempdir_remove "$transaction_dir" || true
     return 1
@@ -842,6 +864,8 @@ dev_profile_state_begin() {
   _DEV_PROFILE_STATE_BASELINE=$baseline
   _DEV_PROFILE_STATE_TRANSACTION_DIR=$transaction_dir
   _DEV_PROFILE_STATE_TRANSACTION=$transaction
+  _DEV_PROFILE_STATE_LIVE_TOUCHED=1
+  [[ $mode == immediate ]] || _DEV_PROFILE_STATE_LIVE_TOUCHED=0
   _DEV_PROFILE_STATE_ACTIVE=1
 }
 
@@ -851,6 +875,15 @@ dev_profile_state_abort() {
   root=${_DEV_PROFILE_STATE_RECEIPT%/*}
   key=${_DEV_PROFILE_STATE_RECEIPT##*/}
   key=${key%.json}
+  if [[ $_DEV_PROFILE_STATE_LIVE_TOUCHED == 0 ]]; then
+    # Nothing was published, so there is nothing to roll back. Restoring the
+    # saved original here would undo a change another program made since.
+    rm -f -- "$_DEV_PROFILE_STATE_PENDING" || return 1
+    rm -f -- "$_DEV_PROFILE_STATE_ORIGINAL_STATE" || return 1
+    _dev_profile_state_tempdir_remove "$_DEV_PROFILE_STATE_TRANSACTION_DIR" || true
+    _DEV_PROFILE_STATE_ACTIVE=0
+    return 0
+  fi
   _dev_profile_state_pending_recover "$root" "$key" \
     "$_DEV_PROFILE_STATE_POLICY" "$_DEV_PROFILE_STATE_FORMAT" \
     "$_DEV_PROFILE_STATE_DESTINATION" "$_DEV_PROFILE_STATE_PUBLISHER" || return 1
@@ -869,6 +902,7 @@ dev_profile_state_commit() {
   local links=${1:-} applied=$_DEV_PROFILE_STATE_TRANSACTION_DIR/applied.json
   local empty_links=$_DEV_PROFILE_STATE_TRANSACTION_DIR/links.json receipt_tmp
   local committed=$_DEV_PROFILE_STATE_DESTINATION committed_sum=
+  local published=$_DEV_PROFILE_STATE_TRANSACTION_DIR/published
   [[ $# -le 1 ]] || return 2
   if [[ -z $links ]]; then
     printf '[]\n' >"$empty_links"
@@ -877,7 +911,14 @@ dev_profile_state_commit() {
   _dev_profile_state_links_valid \
     "$_DEV_PROFILE_STATE_POLICY" "$_DEV_PROFILE_STATE_DESTINATION" "$links" ||
     return 1
-  if [[ ${DEV_PROFILE_STATE_RECORD_COMMITTED_SUM:-0} == 1 ]]; then
+  if [[ -f $published ]]; then
+    # Record what this transaction published, not what is live by now: a
+    # setting the program saved since would otherwise count as managed, and
+    # the next update would remove it.
+    committed=$published
+    [[ ${DEV_PROFILE_STATE_RECORD_COMMITTED_SUM:-0} != 1 ]] ||
+      committed_sum=$(git hash-object --no-filters -- "$committed") || return 1
+  elif [[ ${DEV_PROFILE_STATE_RECORD_COMMITTED_SUM:-0} == 1 ]]; then
     # Snapshot once so the receipt and the reported id describe the same
     # bytes even if another writer replaces the destination meanwhile.
     committed=$_DEV_PROFILE_STATE_TRANSACTION_DIR/committed
@@ -927,36 +968,134 @@ dev_profile_state_commit() {
 # callers stage their merged result off-live (seeded from the begin REPLY
 # baseline) and call this before commit, so observers see at most one
 # atomic update instead of the managed-stripped intermediate state. The
-# staged source must be JSON; atomic installs consume it.
+# staged source must be in the destination's own format; it may be consumed.
+# Returns 3, with the live file untouched, when another program changed the
+# destination after begin read it: publishing would drop that change.
 dev_profile_state_publish_final() {
   [[ $# -eq 1 ]] || return 2
   [[ ${_DEV_PROFILE_STATE_ACTIVE:-0} == 1 ]] || return 1
-  # The staged source installs verbatim, so only JSON policies can adopt
-  # deferred mode today; yaml/toml staging would need native rendering.
+  local source=$1 destination=$_DEV_PROFILE_STATE_DESTINATION equal_rc
+  local original=$_DEV_PROFILE_STATE_ORIGINAL_STATE staged
+  local document=$_DEV_PROFILE_STATE_TRANSACTION_DIR/final.json
+  local published=$_DEV_PROFILE_STATE_TRANSACTION_DIR/published
+  [[ -f $source && ! -L $source ]] || return 1
+  [[ $source -ef $destination ]] && return 1
   case $_DEV_PROFILE_STATE_FORMAT in
-    json | jsonc) ;;
+    json | jsonc)
+      _dev_profile_state_document_valid "$_DEV_PROFILE_STATE_POLICY" "$source" ||
+        return 1
+      ;;
+    toml)
+      _dev_profile_state_json toml "$source" "$document" \
+        "$_DEV_PROFILE_STATE_POLICY" || return 1
+      ;;
     *) return 2 ;;
   esac
-  local source=$1 equal_rc
-  [[ -f $source && ! -L $source ]] || return 1
-  [[ $source -ef $_DEV_PROFILE_STATE_DESTINATION ]] && return 1
-  _dev_profile_state_document_valid "$_DEV_PROFILE_STATE_POLICY" "$source" || return 1
-  chmod 0600 "$source" || return 1
-  if [[ -e $_DEV_PROFILE_STATE_DESTINATION || -L $_DEV_PROFILE_STATE_DESTINATION ]]; then
+  cp "$source" "$published" || return 1
+  if [[ -e $destination || -L $destination ]]; then
     # Re-check the destination shape: it may have changed since begin, and
     # installing over a symlink or directory would follow or nest instead
     # of replacing the live file.
-    [[ -f $_DEV_PROFILE_STATE_DESTINATION && ! -L $_DEV_PROFILE_STATE_DESTINATION ]] || return 1
+    [[ -f $destination && ! -L $destination ]] || return 1
     # Refuse to publish blindly when the comparison itself errors: a failed
     # comparison fails the transaction (rollback on next begin) rather than
     # clobbering the live file.
     equal_rc=0
-    _dev_profile_state_files_equal "$source" "$_DEV_PROFILE_STATE_DESTINATION" || equal_rc=$?
+    _dev_profile_state_files_equal "$source" "$destination" || equal_rc=$?
     ((equal_rc == 0)) && return 0
     ((equal_rc == 1)) || return 1
   fi
-  mkdir -p "${_DEV_PROFILE_STATE_DESTINATION%/*}" || return 1
-  _dev_profile_state_install "$_DEV_PROFILE_STATE_PUBLISHER" "$source" "$_DEV_PROFILE_STATE_DESTINATION"
+  mkdir -p "${destination%/*}" || return 1
+  chmod 0600 "$source" || return 1
+  staged=$source
+  if [[ $_DEV_PROFILE_STATE_PUBLISHER == atomic ]]; then
+    # Copy next to the destination first. The source is often on another
+    # filesystem, where `mv` writes in place and a reader can see a partial
+    # file.
+    staged=$(mktemp "${destination}.tmp.XXXXXX") || return 1
+    if ! cp "$source" "$staged" || ! chmod 0600 "$staged"; then
+      rm -f "$staged"
+      return 1
+    fi
+  fi
+  if [[ $_DEV_PROFILE_STATE_LIVE_TOUCHED == 0 ]]; then
+    # From here on, recovery after a kill must roll the live file back.
+    if ! jq '.live_untouched = false' "$_DEV_PROFILE_STATE_PENDING" \
+      >"$published.pending" || ! chmod 0600 "$published.pending" ||
+      ! cp "$published.pending" "$_DEV_PROFILE_STATE_PENDING.tmp.live" ||
+      ! chmod 0600 "$_DEV_PROFILE_STATE_PENDING.tmp.live" ||
+      ! mv -f "$_DEV_PROFILE_STATE_PENDING.tmp.live" \
+        "$_DEV_PROFILE_STATE_PENDING"; then
+      rm -f "$_DEV_PROFILE_STATE_PENDING.tmp.live"
+      [[ $staged == "$source" ]] || rm -f "$staged"
+      return 1
+    fi
+    # Last look before the rename. Only a write in the instant between the two
+    # can still be lost; closing that would take a lock the program honors.
+    equal_rc=0
+    if [[ $_DEV_PROFILE_STATE_ORIGINAL_EXISTS -eq 1 ]]; then
+      [[ -f $destination ]] &&
+        _dev_profile_state_files_equal "$original" "$destination" || equal_rc=$?
+    elif [[ -e $destination || -L $destination ]]; then
+      equal_rc=1
+    fi
+    if ((equal_rc != 0)); then
+      rm -f "$staged"
+      ((equal_rc == 1)) || return 1
+      [[ ${_dev_profile_state_retries:-0} == 1 ]] ||
+        dot_hook_warn "    warning: $destination changed during the update — left for the next one"
+      return 3
+    fi
+  fi
+  _DEV_PROFILE_STATE_LIVE_TOUCHED=1
+  _dev_profile_state_install \
+    "$_DEV_PROFILE_STATE_PUBLISHER" "$staged" "$destination" || {
+      rm -f "$staged"
+      return 1
+    }
+}
+
+# Converge one live config in a single visible step.
+#
+# A running program reloads its config at any moment, and an agent that reads
+# one without its guard hooks runs unguarded. So the live file must never hold
+# a partial result: this stages the user's own settings beside it, lets the
+# caller rebuild the managed part there, and publishes the finished document
+# with one rename. If the program writes its config meanwhile, start over from
+# the new content.
+#
+# Args: $1 = policy, $2 = format, $3 = destination, $4 = managed document,
+#   rest = builder command, called with the staged path as its last argument.
+#   That path does not exist when the user has no settings of their own.
+# Returns: 0 when the destination is current; 1 with the destination
+#   unchanged when the builder or the transaction fails.
+dev_profile_state_converge() {
+  local policy=$1 format=$2 destination=$3 managed=$4
+  local work publish_rc baseline _dev_profile_state_retries=1
+  [[ $# -ge 5 ]] || return 2
+  shift 4
+  for _ in 1 2 3; do
+    dev_profile_state_begin \
+      "$policy" "$format" "$destination" "$managed" atomic deferred || return 1
+    baseline=$REPLY
+    work=$_DEV_PROFILE_STATE_TRANSACTION_DIR/work
+    publish_rc=0
+    if ! _dev_profile_state_document_empty "$policy" "$baseline" &&
+      ! _dev_profile_state_publish "$format" "$baseline" "$work"; then
+      publish_rc=1
+    elif ! "$@" "$work"; then
+      publish_rc=1
+    else
+      dev_profile_state_publish_final "$work" || publish_rc=$?
+    fi
+    if ((publish_rc == 0)) && dev_profile_state_commit ""; then
+      return 0
+    fi
+    dev_profile_state_abort || return 1
+    ((publish_rc == 3)) || return 1
+  done
+  dot_hook_warn "    warning: $destination keeps changing — left as it is"
+  return 1
 }
 
 _dev_profile_state_recover_all_pending() {

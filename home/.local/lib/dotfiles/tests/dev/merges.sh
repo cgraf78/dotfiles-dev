@@ -461,6 +461,55 @@ JSON
       "provider-$json_agent-v1" \
       "$(jq -r '.hooks.ProviderEvent[0].hooks[0].command' "$json_legacy")"
   done
+
+  # An agent can read its config at any moment. It must find the old settings
+  # or the new ones, never a file without the provider's guard hooks.
+  for json_agent in claude gemini muse; do
+    case "$json_agent" in
+      claude) json_target="$json_agent_home/.claude/settings.json" ;;
+      gemini) json_target="$json_agent_home/.gemini/settings.json" ;;
+      muse) json_target="$json_agent_home/.config/muse/settings.json" ;;
+    esac
+    printf '{"hooks":{"ProviderEvent":[{"hooks":[{"type":"command","command":"provider-%s-v3"}]}]}}\n' \
+      "$json_agent" >"$agentguard_fixture/$json_agent/hooks.json"
+    live_log="$TEST_HOME/$json_agent-live.log"
+    live_before=$(cksum <"$json_target")
+    live_bin=$(_live_config_probe_bin "$json_target" "$live_log")
+    PATH="$live_bin:$PATH" \
+      _run_agentguard_json_merge_for_test "$json_agent" "$json_agent_home" >/dev/null 2>&1
+    _assert_eq "$json_agent consumer: the probed update installs the new hooks" \
+      "provider-$json_agent-v3" \
+      "$(jq -r '.hooks.ProviderEvent[0].hooks[0].command' "$json_target")"
+    _assert_live_config_two_states \
+      "$json_agent consumer: an update never shows a partial config" \
+      "$live_log" "$live_before" "$json_target"
+
+    # A setting the agent saves while the update runs survives it.
+    live_outside="$TEST_HOME/$json_agent-outside.json"
+    jq '.savedMeanwhile = true' "$json_target" >"$live_outside"
+    live_bin=$(_live_config_probe_bin "$json_target" "$live_log" "$live_outside")
+    PATH="$live_bin:$PATH" \
+      _run_agentguard_json_merge_for_test "$json_agent" "$json_agent_home" >/dev/null 2>&1
+    _assert_eq "$json_agent consumer: a setting saved during the update is kept" \
+      "consumed|true|provider-$json_agent-v3" \
+      "$([[ -e $live_outside ]] && echo pending || echo consumed)|$(jq -r '[.savedMeanwhile, .hooks.ProviderEvent[0].hooks[0].command] | join("|")' "$json_target")"
+
+    # A failed rebuild leaves the last good config, byte for byte.
+    live_before=$(cksum <"$json_target")
+    cp "$agentguard_fixture/_shared/reconcile-hooks.jq" "$TEST_HOME/reconcile.good"
+    # shellcheck disable=SC2016 # jq variables, not shell expansions.
+    printf 'if ($d[0] | has("savedMeanwhile")) then error("broken") else $d[0] * $s[0] end\n' \
+      >"$agentguard_fixture/_shared/reconcile-hooks.jq"
+    _run_agentguard_json_merge_for_test "$json_agent" "$json_agent_home" >/dev/null 2>&1
+    live_status=$?
+    cp "$TEST_HOME/reconcile.good" "$agentguard_fixture/_shared/reconcile-hooks.jq"
+    _assert_eq "$json_agent consumer: a failed rebuild leaves the live config alone" \
+      "1|$live_before" "$live_status|$(cksum <"$json_target")"
+    printf '{"hooks":{"ProviderEvent":[{"hooks":[{"type":"command","command":"provider-%s-v2"}]}]}}\n' \
+      "$json_agent" >"$agentguard_fixture/$json_agent/hooks.json"
+    cp "$json_agent_home/$json_agent-legacy-settings.json" "$json_target"
+    _run_agentguard_json_merge_for_test "$json_agent" "$json_agent_home" >/dev/null 2>&1
+  done
   _assert_eq "claude consumer: layers local policy after provider config" \
     "LocalClaudePolicy" \
     "$(jq -r '.permissions.allow[0]' "$json_agent_home/.claude/settings.json")"
