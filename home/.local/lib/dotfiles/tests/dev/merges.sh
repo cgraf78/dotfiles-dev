@@ -95,7 +95,7 @@ dot_dev_merges_test() {
   _vscode_present_for_test() (
     # Distinct names: the probe's own `local platform` would shadow a
     # fixture variable of that name inside the stubs.
-    local fixture_platform=$1 fixture_commands=$2 fixture_paths=$3
+    local fixture_platform=$1 fixture_commands=$2 fixture_paths=$3 fixture_variants=${4-}
 
     unset -f merge 2>/dev/null
     # shellcheck source=/dev/null
@@ -106,6 +106,8 @@ dot_dev_merges_test() {
     _dot_tool_command_present() { [[ ":$fixture_commands:" == *":$1:"* ]]; }
     # shellcheck disable=SC2329 # Invoked by the probe under test.
     _dot_tool_path_exists() { [[ ":$fixture_paths:" == *":$1:"* ]]; }
+    # shellcheck disable=SC2329 # Invoked by the probe under test.
+    _vscode_variant_file_records() { printf '%s' "$fixture_variants"; }
     _vscode_present
   )
 
@@ -114,16 +116,13 @@ dot_dev_merges_test() {
       _vscode_present_for_test Darwin '' '/Applications/Visual Studio Code - Insiders.app'
       printf '%s' "$?"
     )"
-  _assert_exit "vscode presence: VS Code @ FB command enables VS Code" 0 \
-    "$(
-      _vscode_present_for_test Linux code-fb ''
-      printf '%s' "$?"
-    )"
-  _assert_exit "vscode presence: VS Code @ FB app enables VS Code" 0 \
-    "$(
-      _vscode_present_for_test Darwin '' '/Applications/VS Code @ FB.app'
-      printf '%s' "$?"
-    )"
+  for vscode_presence_platform in Darwin Linux; do
+    _assert_exit "vscode presence: an overlay's variant enables VS Code on $vscode_presence_platform" 0 \
+      "$(
+        _vscode_present_for_test "$vscode_presence_platform" '' '' $'/editor/extensions\t/editor/User\n'
+        printf '%s' "$?"
+      )"
+  done
   _assert_exit "vscode presence: WSL accepts VSCodium Insiders executable" 0 \
     "$(
       _vscode_present_for_test WSL codium-insiders.exe ''
