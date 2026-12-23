@@ -161,19 +161,6 @@
       "note": "Validate Claude Code marketplace catalogs and their plugin source declarations."
     },
     {
-      "name": "Gemini CLI settings layers",
-      "format": "json",
-      "schema": "gemini-cli-settings.schema.json",
-      "source": "https://raw.githubusercontent.com/google-gemini/gemini-cli/refs/heads/main/schemas/settings.schema.json",
-      "matches": [
-        ".config/dot/merge-hooks.d/gemini/settings.d/*.json",
-        ".config/dot/merge-hooks.d/gemini/settings.d/*.replace/*.json",
-        ".gemini/settings.json"
-      ],
-      "enforce": true,
-      "note": "Merge-hook source layers are valid Gemini settings documents before they are merged into the generated destination config. The generated settings.json is listed too so checkrun lint and agent post-edit validation check it, not only SchemaStore-aware editors."
-    },
-    {
       "name": "OpenCode config layers",
       "format": "json",
       "schema": "opencode.schema.json",

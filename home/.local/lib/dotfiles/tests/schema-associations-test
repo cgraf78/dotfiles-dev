@@ -125,16 +125,6 @@ expected = {
         ],
         "enforce": True,
     },
-    "Gemini CLI settings layers": {
-        "format": "json",
-        "schema": "gemini-cli-settings.schema.json",
-        "matches": [
-            ".config/dot/merge-hooks.d/gemini/settings.d/*.json",
-            ".config/dot/merge-hooks.d/gemini/settings.d/*.replace/*.json",
-            ".gemini/settings.json",
-        ],
-        "enforce": True,
-    },
     "OpenCode CLI config": {
         "format": "json",
         "schema": "opencode-cli.schema.json",
@@ -198,7 +188,6 @@ for filename in (
     "opencode.schema.json",
     "claude-code-settings.schema.json",
     "codex-config.schema.json",
-    "gemini-cli-settings.schema.json",
     "opencode-cli.schema.json",
 ):
     assert (schema_dir / filename).is_file(), f"missing pinned payload: {filename}"
