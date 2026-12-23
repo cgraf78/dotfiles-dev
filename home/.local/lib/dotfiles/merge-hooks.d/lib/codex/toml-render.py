@@ -12,10 +12,20 @@ BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
 USAGE = "usage: toml-render.py render-json JSON"
 
 
+def toml_string(text: str) -> str:
+    """Quote ``text`` for TOML, which differs from JSON in two characters.
+
+    JSON writes an emoji as two halves (``\\ud83d\\ude80``), which TOML rejects,
+    so keep such text as it is. TOML does not allow a bare delete character.
+    Every script here that writes TOML has this function; keep them the same.
+    """
+    return json.dumps(text, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
 def toml_key(name: str) -> str:
     if BARE_KEY.match(name):
         return name
-    return json.dumps(name)
+    return toml_string(name)
 
 
 def scalar(value: Any) -> str:
@@ -28,7 +38,7 @@ def scalar(value: Any) -> str:
     if value is None:
         raise TypeError("null is not supported in TOML")
     if isinstance(value, str):
-        return json.dumps(value)
+        return toml_string(value)
     if isinstance(value, list) and not any(isinstance(v, dict) for v in value):
         return "[" + ", ".join(scalar(v) for v in value) + "]"
     raise TypeError(f"unsupported TOML value: {value!r}")
@@ -82,7 +92,8 @@ def render_table(table: dict[str, Any], prefix: tuple[str, ...] = ()) -> str:
 def render_json(path: str) -> None:
     with open(path, encoding="utf-8") as handle:
         merged = json.load(handle)
-    print(render_table(merged), end="")
+    # TOML is UTF-8 whatever the locale says; an update from cron may have none.
+    sys.stdout.buffer.write(render_table(merged).encode("utf-8"))
 
 
 def main(argv: list[str]) -> int:

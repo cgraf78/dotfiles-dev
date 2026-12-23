@@ -149,6 +149,52 @@ expected_pruned=$(printf '%s\n' \
 _assert_eq 'helper: reports exactly the pruned entries' \
   "$expected_pruned" "$(LC_ALL=C sort <"$prune_out")"
 
+# The three writers of these files must give back every string they read. TOML
+# has no escape for half a character, which is how JSON writes an emoji, and it
+# does not take a bare delete character.
+renderer=$source_home/.local/lib/dotfiles/merge-hooks.d/lib/codex/toml-render.py
+cat >"$work/text.py" <<'PY'
+import json, pathlib, sys, tomllib
+
+config, rendered = map(pathlib.Path, sys.argv[2:4])
+TEXT = {
+    "emoji": "ship it \U0001f680",
+    "accent": "\u00fcber \u65e5\u672c",
+    "delete": "a\x7fb",
+    "control": "tab\there\nline \x1b[0m",
+    "quotes": 'say "hi" \\ there',
+    "list \U0001f680": ["\U0001f680", "\x7f"],
+}
+if sys.argv[1] == "write":
+    # JSON strings with these two escapes are valid TOML for all but the emoji.
+    def quote(v):
+        if isinstance(v, list):
+            return "[" + ", ".join(map(quote, v)) + "]"
+        return json.dumps(v, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+    body = "".join(f"{quote(k)} = {quote(v)}\n" for k, v in TEXT.items())
+    config.write_text(body + '[projects."/tmp"]\ntrust_level = "trusted"\n', encoding="utf-8")
+    assert tomllib.loads(config.read_text(encoding="utf-8"))["emoji"] == TEXT["emoji"]
+    rendered.write_text(json.dumps(TEXT), encoding="utf-8")
+else:
+    for path in map(pathlib.Path, sys.argv[2:]):
+        try:
+            data = tomllib.loads(path.read_text(encoding="utf-8"))
+        except tomllib.TOMLDecodeError as exc:
+            print(f"{path.name}: unreadable: {exc}")
+            continue
+        data.pop("projects", None)
+        print(f"{path.name}: " + ("same" if data == TEXT else f"changed: {data!r}"))
+PY
+python3 "$work/text.py" write "$work/pruned" "$work/merged.json"
+PYTHONIOENCODING=ascii python3 "$source_home/.local/lib/dotfiles/merge-hooks.d/lib/codex/refresh-trust.py" \
+  "$work/pruned" >"$work/trusted"
+HOME=$fix_home USER=fixtureuser python3 "$helper" "$work/pruned" >/dev/null
+PYTHONIOENCODING=ascii python3 "$renderer" render-json "$work/merged.json" >"$work/merged"
+_assert_eq 'writers: every string survives the merge, the hook trust and the prune' \
+  $'merged: same\ntrusted: same\npruned: same' \
+  "$(python3 "$work/text.py" read "$work/merged" "$work/trusted" "$work/pruned")"
+
 preserved=$(python3 -c \
   'import sys, tomllib
 config = tomllib.load(open(sys.argv[1], "rb"))
