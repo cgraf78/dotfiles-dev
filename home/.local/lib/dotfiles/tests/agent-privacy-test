@@ -12,12 +12,18 @@ export NO_COLOR=1
 source_home=${DOT_TEST_SOURCE_HOME:-$HOME}
 HOME=$(_tmpdir)
 export HOME
-unset XDG_DATA_HOME
+unset XDG_DATA_HOME XDG_STATE_HOME
 umask 022
 
 dot_hook_source() { return 0; }
 dot_hook_log() { printf 'log:%s\n' "$*"; }
 dot_hook_warn() { printf 'warn:%s\n' "$*"; }
+path_lists=()
+dot_hook_family_files_matching() {
+  [[ $1 == agent-privacy/paths.d ]] || return 1
+  ((! ${#path_lists[@]})) || printf '%s\n' "${path_lists[@]}"
+}
+dot_expand_home() { printf '%s\n' "${1/#\$HOME/$HOME}"; }
 # shellcheck source=/dev/null
 . "$source_home/.local/lib/dotfiles/merge-hooks.d/agent-privacy.sh"
 
@@ -25,7 +31,7 @@ mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
 
 _assert_eq 'a home without agents: nothing to do' '' "$(merge 2>&1)"
 
-folders=(.claude .codex .grok .pi .local/share/muse .local/share/opencode)
+folders=(.claude .codex .grok .pi .local/share/muse .local/share/opencode .local/state/agentguard)
 for folder in "${folders[@]}"; do
   mkdir -p "$HOME/$folder/sessions"
   printf 'transcript\n' >"$HOME/$folder/sessions/one.jsonl"
@@ -57,6 +63,39 @@ mkdir -p "$XDG_DATA_HOME/opencode"
 merge >/dev/null
 _assert_eq 'a moved data folder is followed' 700 "$(mode "$XDG_DATA_HOME/opencode")"
 unset XDG_DATA_HOME
+
+# Paths that another overlay adds.
+mkdir "$HOME/tool logs" "$HOME/other-logs" "$HOME/last"
+cat >"$HOME/one.txt" <<'LIST'
+# a comment, then an empty line
+
+$HOME/tool logs
+$HOME/not-there
+LIST
+# shellcheck disable=SC2016 # The hook expands it.
+printf '$HOME/last' >"$HOME/two.txt"
+path_lists=("$HOME/one.txt" "$HOME/two.txt")
+_assert_eq 'an added path is closed, a missing one is no problem' \
+  "log:  Made private: $HOME/tool logs"$'\n'"log:  Made private: $HOME/last" "$(merge 2>&1)"
+_assert_eq 'an added path has mode 700' 700 "$(mode "$HOME/tool logs")"
+_assert_eq 'a path nobody named keeps its mode' 755 "$(mode "$HOME/other-logs")"
+
+# Lines that must change nothing, in a list that a root account may read too.
+chmod 755 "$HOME" "$HOME/other-logs"
+ln -s "$HOME/other-logs" "$HOME/log-link"
+path_lists=("$HOME/one.txt")
+for bad in / "$HOME" "$HOME/" "$HOME//" "$HOME/other-logs/.." "$HOME/./other-logs" other-logs "$HOME-2/logs"; do
+  printf '%s\n' "$bad" >"$HOME/one.txt"
+  _assert_contains "a listed $bad is refused" 'not a path below the home folder' "$(merge 2>&1)"
+done
+printf '%s\n' "$HOME/log-link/" >"$HOME/one.txt"
+_assert_eq 'a listed link is left alone' '' "$(merge 2>&1)"
+_assert_eq 'the home keeps its mode' 755 "$(mode "$HOME")"
+_assert_eq 'no refused line closed a folder' 755 "$(mode "$HOME/other-logs")"
+printf '%s/\r\n' "$HOME/other-logs" >"$HOME/one.txt"
+merge >/dev/null
+_assert_eq 'a carriage return and a slash at the end do not matter' 700 "$(mode "$HOME/other-logs")"
+path_lists=()
 
 rm -rf "$HOME/.pi"
 mkdir "$HOME/shared"
