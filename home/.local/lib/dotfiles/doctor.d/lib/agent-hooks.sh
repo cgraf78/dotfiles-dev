@@ -108,7 +108,7 @@ _dr_probe_ok() {
 
 # Every agent runtime the dev merge hooks register AgentGuard for, as
 # command|display name|config format|config path relative to HOME. Keep this
-# aligned with merge-hooks.d/{claude,codex,muse,gemini,grok,opencode,pi}.sh: the
+# aligned with merge-hooks.d/{claude,codex,muse,grok,opencode,pi}.sh: the
 # command is the presence probe those hooks use, and the path is the file they
 # write. A merge that fails only warns and leaves the agent's last config in
 # place, so this table is what notices an agent running without its guards.
@@ -116,14 +116,14 @@ _DR_AGENTGUARD_REGISTRATIONS=(
   'claude|Claude Code|json|.claude/settings.json'
   'codex|Codex|toml|.codex/config.toml'
   'muse|Muse|json|.config/muse/settings.json'
-  'gemini|Gemini CLI|json|.gemini/settings.json'
   'grok|Grok|json|.grok/hooks/agentguard.json'
   'opencode|OpenCode|plugin|.config/opencode/plugins/dotfiles-agentguard.js'
   'pi|Pi|plugin|.pi/agent/extensions/dotfiles-agentguard.js'
 )
 # Agent config folders the dev merge hooks also write, beyond the folder of
-# each registration above: grok-config.sh writes ~/.grok/config.toml.
-_DR_AGENT_CONFIG_EXTRA_DIRS=(.grok)
+# each registration above: grok-config.sh writes ~/.grok/config.toml, and
+# gemini.sh removes its retired hooks from ~/.gemini/settings.json.
+_DR_AGENT_CONFIG_EXTRA_DIRS=(.grok .gemini)
 
 # Merge hooks rewrite agent configs through sibling temporaries, and an
 # update killed mid-write leaves one behind. Base owns the check and its

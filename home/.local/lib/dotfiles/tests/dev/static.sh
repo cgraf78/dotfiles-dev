@@ -454,8 +454,8 @@ if managed_model_policy:
         + ", ".join(managed_model_policy)
     )
 
-if list((config_root / "gemini/settings.d").glob("*.json")):
-    errors.append("gemini/settings.d: local JSON integration fragment remains")
+if (config_root / "gemini/settings.d").exists():
+    errors.append("gemini/settings.d: the retired Gemini hook reads no layers")
 
 for adapter in (config_root / "opencode/agentguard.js", config_root / "pi/agentguard.js"):
     if adapter.exists():

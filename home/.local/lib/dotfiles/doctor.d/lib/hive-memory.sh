@@ -77,7 +77,7 @@ _dr_hive_memory_error() {
 # agents that ~/.config/hive-memory/config.toml grants access to.
 _dr_hive_memory_wanted() {
   local agent
-  for agent in claude codex gemini grok; do
+  for agent in claude codex grok; do
     ! command -v "$agent" >/dev/null 2>&1 || return 0
   done
   return 1

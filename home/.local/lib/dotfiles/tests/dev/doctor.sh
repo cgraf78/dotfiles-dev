@@ -352,7 +352,6 @@ JSON
   # Every other runtime the merge hooks register, at the path its hook writes.
   _reg_agent codex
   _reg_agent muse
-  _reg_agent gemini
   _reg_agent grok
   mkdir -p "$reg_home/.codex"
   cat >"$reg_home/.codex/config.toml" <<'TOML'
@@ -364,14 +363,11 @@ type = "command"
 command = "env AGENTGUARD_NAME=codex agent-hook-pre-bash"
 TOML
   _reg_hooks_json "$reg_home/.config/muse/settings.json"
-  _reg_hooks_json "$reg_home/.gemini/settings.json"
   result=$(_reg_records)
   _assert_contains 'Registration table checks Codex TOML hooks' \
     $'ok\tCodex AgentGuard hooks\t1 command(s) in ~/.codex/config.toml' "$result"
   _assert_contains 'Registration table checks Muse settings' \
     $'ok\tMuse AgentGuard hooks\t2 command(s) in ~/.config/muse/settings.json' "$result"
-  _assert_contains 'Registration table checks Gemini settings' \
-    $'ok\tGemini CLI AgentGuard hooks\t2 command(s) in ~/.gemini/settings.json' "$result"
   _assert_contains 'Registration table warns when the Grok hooks fragment is absent' \
     $'warn\tGrok AgentGuard hooks missing\t~/.grok/hooks/agentguard.json' "$result"
   _reg_hooks_json "$reg_home/.grok/hooks/agentguard.json"
@@ -394,7 +390,7 @@ TOML
     _assert_contains 'Registration table fails Codex TOML that does not parse' \
       $'fail\tCodex AgentGuard config invalid\t~/.codex/config.toml: ' "$result"
     _assert_contains 'One invalid config does not hide the other agents' \
-      $'ok\tGemini CLI AgentGuard hooks' "$result"
+      $'ok\tMuse AgentGuard hooks' "$result"
   else
     _pass 'Registration table TOML syntax check needs Python 3.11 tomllib (skipped)'
   fi
@@ -443,7 +439,7 @@ TOML
   result=$(_reg_no_tomllib)
   _assert_contains 'Registration table ignores enabled or unrelated hooks keys without tomllib' \
     $'ok\tCodex AgentGuard hooks\t1 command(s)' "$result"
-  rm -f "$reg_bin/codex" "$reg_bin/muse" "$reg_bin/gemini" "$reg_bin/grok"
+  rm -f "$reg_bin/codex" "$reg_bin/muse" "$reg_bin/grok"
 
   _reg_agent opencode
   result=$(_reg_records)
@@ -1254,7 +1250,7 @@ SH
     _hm_records)
   _assert_contains 'Hive Memory warns about a broken store even without an agent' \
     $'warn\tHive Memory store unreachable' "$result"
-  for agent in claude codex gemini grok; do
+  for agent in claude codex grok; do
     printf '#!/bin/sh\n' >"$hm_no_agents/$agent"
     chmod +x "$hm_no_agents/$agent"
     result=$(PATH="$hm_no_agents:$DOT_TEST_SYSTEM_PATH" DOCTOR_HM_JSON=$hm_absent _hm_records)
@@ -1936,7 +1932,7 @@ SH
   result=$(HOME="$tooling_home" PATH="$hm_bin:$doctor_bin:$PATH" DOCTOR_HM_JSON=$hm_healthy \
     _doctor_records _dr_check_agent_tooling)
   _assert_eq 'Agent tooling passes every agent config folder its merge hooks write' \
-    $'.claude\n.codex\n.config/muse\n.gemini\n.grok/hooks\n.config/opencode/plugins\n.pi/agent/extensions\n.grok' \
+    $'.claude\n.codex\n.config/muse\n.grok/hooks\n.config/opencode/plugins\n.pi/agent/extensions\n.grok\n.gemini' \
     "$(<"$temps_log")"
   _assert_contains 'Agent tooling files the temporaries row in its own section' \
     $'warn\tleftover config temporaries stub' "$result"

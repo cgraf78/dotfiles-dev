@@ -205,8 +205,7 @@ host-specific layers. If each layer is valid by itself, associate the layer
 directly with the target's public schema.
 
 Also list each agent's main generated or self-written config, such as
-`.claude/settings.json`, `.codex/config.toml`, `.gemini/settings.json`, and
-OpenCode's `cli.json`, even when SchemaStore or an in-file `$schema` already
+`.claude/settings.json`, `.codex/config.toml`, and OpenCode's `cli.json`, even when SchemaStore or an in-file `$schema` already
 covers it in editors. Editors are the only consumers of those sources:
 `checkrun lint` and agent post-edit validation read only this policy, so an
 unlisted file is checked in an editor and nowhere else. These generated files
