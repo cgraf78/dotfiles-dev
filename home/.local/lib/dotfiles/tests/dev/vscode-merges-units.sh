@@ -599,13 +599,9 @@ JSON
     mkdir -p \
       "$vscode_variants_macos_home/Applications/Visual Studio Code.app" \
       "$vscode_variants_macos_home/Applications/Visual Studio Code - Insiders.app" \
-      "$vscode_variants_macos_home/Applications/VS Code @ FB.app" \
-      "$vscode_variants_macos_home/Applications/VS Code @ FB - Insiders.app" \
       "$vscode_variants_macos_home/Applications/Cursor.app" \
       "$vscode_variants_macos_home/Library/Application Support/Code/User" \
       "$vscode_variants_macos_home/Library/Application Support/Code - Insiders/User" \
-      "$vscode_variants_macos_home/Library/Application Support/VS Code @ FB/User" \
-      "$vscode_variants_macos_home/Library/Application Support/VS Code @ FB - Insiders/User" \
       "$vscode_variants_macos_home/Library/Application Support/Cursor/User" \
       "$vscode_variants_macos_home/.config/dot/merge-hooks.d"
     cp -R "$REAL_HOME/.config/dot/merge-hooks.d/vscode" \
@@ -627,11 +623,9 @@ JSON
     vscode_expected_macos_variants=$(printf '%s\n' \
       "$vscode_variants_macos_home/.cursor/extensions	$vscode_variants_macos_home/Library/Application Support/Cursor/User" \
       "$vscode_variants_macos_home/.vscode/extensions	$vscode_variants_macos_home/Library/Application Support/Code/User" \
-      "$vscode_variants_macos_home/.vscode-fb-insiders-mkt/extensions	$vscode_variants_macos_home/Library/Application Support/VS Code @ FB - Insiders/User" \
-      "$vscode_variants_macos_home/.vscode-fb-mkt/extensions	$vscode_variants_macos_home/Library/Application Support/VS Code @ FB/User" \
       "$vscode_variants_macos_home/.vscode-insiders/extensions	$vscode_variants_macos_home/Library/Application Support/Code - Insiders/User" |
       sort)
-    _assert_eq "vscode variants: default macOS variants include Code, FB Code, and Cursor" \
+    _assert_eq "vscode variants: default macOS variants include Code, Insiders, and Cursor" \
       "$vscode_expected_macos_variants" \
       "$vscode_default_macos_variants"
 
@@ -675,12 +669,16 @@ EOF
       while IFS= read -r variant; do
         printf "config\t%s\n" "$variant"
       done < <(_vscode_config_variants "${variants[@]}")
+      while IFS= read -r variant; do
+        printf "overlay\t%s\n" "$variant"
+      done < <(_vscode_variant_file_records 10-defaults.tsv)
     ')
     vscode_expected_variant_override_output=$(printf '%s\n' \
       "variant	$vscode_variant_override_home/editor-b/extensions	$vscode_variant_override_home/shared/User	middle-policy" \
       "variant	$vscode_variant_override_home/editor-a/extensions	$vscode_variant_override_home/shared/User	final-policy" \
-      "config	$vscode_variant_override_home/editor-a/extensions	$vscode_variant_override_home/shared/User	final-policy")
-    _assert_eq "vscode variants: later duplicate keeps final ordering and config policy" \
+      "config	$vscode_variant_override_home/editor-a/extensions	$vscode_variant_override_home/shared/User	final-policy" \
+      "overlay	$vscode_variant_override_home/editor-a/extensions	$vscode_variant_override_home/shared/User	final-policy")
+    _assert_eq "vscode variants: later duplicate keeps final ordering and config policy, and overlay rows can be told apart" \
       "$vscode_expected_variant_override_output" \
       "$vscode_variant_override_output"
 

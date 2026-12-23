@@ -199,7 +199,7 @@ the Meta encoding tmux reads as `M-Space`, its command-palette key.
 Karabiner transports physical `Ctrl-Shift-V` through otherwise-unused `F20`;
 focused Neovim receives the distinct CSI-u chord, while terminal and editor
 fallbacks retain normal paste behavior without consuming native
-`Shift-Cmd-V`. Ctrl+Arrow stays raw in stable, Insiders, Cursor, FB, and
+`Shift-Cmd-V`. Ctrl+Arrow stays raw in stable, Insiders, Cursor, and
 VSCodium builds under the shared Karabiner exemptions and uses the common
 bindings. Shift+PageUp/Down similarly override terminal viewport scrolling only
 while focused Neovim owns the pane.
