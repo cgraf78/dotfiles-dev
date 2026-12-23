@@ -93,7 +93,6 @@ _dev_profile_state_path_allowed() {
   case $policy in
     test-object) [[ ${DOT_TEST:-0} == 1 && $destination == "$HOME/"* ]] ;;
     claude) [[ $destination == "$HOME/.claude/settings.json" ]] ;;
-    gemini) [[ $destination == "$HOME/.gemini/settings.json" ]] ;;
     muse) [[ $destination == "$HOME/.config/muse/settings.json" ]] ;;
     gh) [[ $destination == "$HOME/.config/gh/config.yml" ]] ;;
     codex) [[ $destination == "$HOME/.codex/config.toml" ||
@@ -122,7 +121,7 @@ _dev_profile_state_path_allowed() {
 _dev_profile_state_policy_format_valid() {
   local policy=$1 format=$2
   case $policy:$format in
-    test-object:json | claude:json | gemini:json | muse:json | \
+    test-object:json | claude:json | muse:json | \
       vscode-settings:jsonc | vscode-keybindings:jsonc | \
       vscode-extensions:json | gh:yaml | codex:toml)
       return 0
@@ -1124,28 +1123,6 @@ dev_profile_state_converge() {
   done
   dot_hook_warn "    warning: $destination keeps changing — left as it is"
   return 1
-}
-
-# Forget a destination that no hook manages any more, without changing it. The
-# caller then removes what is left of ours in the file itself; a receipt that
-# stayed could only put that back, or fail a later retirement of the profile.
-dev_profile_state_forget() {
-  local policy=$1 destination=$2 root key
-  [[ $# -eq 2 ]] || return 2
-  _dev_profile_state_single_writer || return 1
-  _dev_profile_state_path_allowed "$policy" "$destination" || return 1
-  root=$(_dev_profile_state_root) || return 1
-  [[ -e $root || -L $root ]] || return 0
-  _dev_profile_state_private_directory "$root" || return 1
-  # An interrupted retirement compares the live file with its own record, so
-  # finish it before the caller edits that file.
-  _dev_profile_state_retirement_recover "$root" || return 1
-  key=$(_dev_profile_state_key "$policy" "$destination") || return 1
-  # An interrupted update is dropped, not rolled back: that would restore the
-  # hooks and lose what the user saved since. The pending record goes last, so
-  # that a run killed here starts over.
-  rm -f -- "$root/$key.json" "$root/$key.original" &&
-    rm -f -- "$root/$key.pending.json"
 }
 
 _dev_profile_state_recover_all_pending() {

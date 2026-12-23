@@ -47,7 +47,6 @@ program	home/.local/lib/dotfiles/merge-hooks.d/cargo.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/checkrun-nvim.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/claude.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/codex.sh
-program	home/.local/lib/dotfiles/merge-hooks.d/gemini.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/gh.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/git.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/grok-config.sh
