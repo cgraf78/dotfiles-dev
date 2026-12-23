@@ -1465,10 +1465,21 @@ _fetch_scheduled || _die "could not create a temporary directory"
 _summarize
 if ((_watch == 1)); then
   _deadline=$((SECONDS + 10#$_timeout))
+  _asked_again=0
   # Failures do not end the watch: a pending re-run may still turn them
   # green, and the final summary reports whatever remains. A failed poll is
   # retried until the deadline instead of discarding a long watch.
-  while ((_pending > 0 && SECONDS < _deadline)); do
+  while :; do
+    if ((_pending == 0 && _asked_again == 0)) && [[ -n $_unread_repos ]]; then
+      # Repositories that gave no answer are not asked on every poll. Ask once
+      # more at the end, so one failed request early on does not decide the
+      # result, and go on watching if one of them turns out to be pending.
+      _asked_again=1
+      # shellcheck disable=SC2086 # Repository names contain no spaces.
+      _fetch_scheduled $_unread_repos || _die "could not create a temporary directory"
+      _summarize
+    fi
+    ((_pending > 0 && SECONDS < _deadline)) || break
     printf '%s: %s pending, %s failing; checking again in %ss\n' \
       "$_prog" "$_pending" "$_fail" "$((10#$_interval))" >&2
     sleep "$((10#$_interval))"
@@ -1487,13 +1498,6 @@ if ((_watch == 1)); then
       printf '%s: query failed; retrying\n' "$_prog" >&2
     fi
   done
-  # Repositories that gave no answer are not asked on every poll. Ask once more
-  # at the end, so one failed request early on does not decide the result.
-  if ((_pending == 0)) && [[ -n $_unread_repos ]]; then
-    # shellcheck disable=SC2086 # Repository names contain no spaces.
-    _fetch_scheduled $_unread_repos || _die "could not create a temporary directory"
-    _summarize
-  fi
   ((_pending == 0)) ||
     printf '%s: stopped watching after %ss with checks still pending\n' \
       "$_prog" "$((10#$_timeout))" >&2

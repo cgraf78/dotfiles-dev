@@ -649,6 +649,16 @@ _rec meta false >"$late_unread/unread.required"
 : >"$late_unread/unread.workflows.1.fail"
 RECORDS=$unread_watch SCHED_DIR=$late_unread run --watch --interval=1 --timeout=5 >/dev/null 2>&1
 _assert_exit "no answer: --watch asks once more at the end" 0 "$?"
+late_pending=$(_tmpdir)
+_rec meta false >"$late_pending/unread.required"
+printf '1\n' >"$late_pending/unread.workflows"
+: >"$late_pending/unread.workflows.1.fail"
+_sched "$late_pending" unread 1 Nightly success "$recent"
+_rec 1 Nightly in_progress 2026-01-02T03:04:05Z "$recent" https://github.test/o/unread/actions/runs/1 \
+  >"$late_pending/unread.1.1"
+out=$(RECORDS=$unread_watch SCHED_DIR=$late_pending run --watch --interval=1 --timeout=30 2>&1)
+_assert_exit "no answer: --watch goes on when the late answer is pending" 0 "$?"
+_assert_not_contains "no answer: and does not claim a timeout" "stopped watching" "$out"
 
 echo "=== missing rollup visibility ==="
 
