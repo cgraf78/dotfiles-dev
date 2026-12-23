@@ -4,7 +4,9 @@
 # decision to reconcile immediately after shdeps changes gstack.
 
 post() {
-  gstack-register sync
+  # Whether this host needs ~/.claude/skills is decided by the gstack merge
+  # hook, which knows the agents. Until it has run, only refresh what is there.
+  GSTACK_REGISTER_CLAUDE=keep gstack-register sync
 }
 
 uninstall() {

@@ -63,9 +63,9 @@ corrupt or symlinked one is preserved and fails the refresh.
 keys such as `permission_mode`.
 
 Grok keeps the registered `gstack-*` skills. `gstack-register` rewrites those
-bodies for Grok; this overlay does not disable them. Overlay-owned
-`~/.grok/skills/hive-memory-attach/` is unmanaged by gstack-register and
-points Grok at `hm context` / `hm search` instead of native `[memory]`.
+bodies for Grok; this overlay does not disable them. The
+`hive-memory-attach` skill from the `grok-skill` merge hook is unmanaged by
+gstack-register and points Grok at `hm context` / `hm search` instead of native `[memory]`.
 
 The merge is recursive and source-wins for keys the layer names. Other tables
 in `~/.grok/config.toml` (`[ui]`, marketplace sources, auth-adjacent CLI state)

@@ -1,0 +1,2 @@
+# Agents that read ~/.claude/skills, one id per line. See ../README.md.
+claude
