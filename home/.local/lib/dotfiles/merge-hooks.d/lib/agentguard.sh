@@ -26,6 +26,12 @@ dot_agentguard_integration_file() {
     "share/agentguard/integrations/$agent/$asset"
 }
 
+# Resolve AgentGuard's publisher of the copy that its guards run from. Fails
+# when AgentGuard is not installed or predates that copy.
+dot_agentguard_live_copy() {
+  dot_shdeps_dep_file cgraf78/agentguard support/live-copy
+}
+
 # Print the provider-owned first-line marker for AgentGuard's OpenCode adapter.
 # The installer, doctor, and deactivation hook share this cross-repository
 # identity rather than duplicating its literal at each consumer boundary.

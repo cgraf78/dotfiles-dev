@@ -407,6 +407,42 @@ _dr_check_agentguard_registrations() {
       "$_DR_AGENTGUARD_INSPECTOR_HINT"
 }
 
+# Report whether the copy that AgentGuard's guards run from matches the
+# installed version (shdeps hook and merge hook cgraf78/agentguard). A guard
+# that runs an old copy works, so nothing else shows it. AgentGuard's publisher
+# owns the comparison and answers `<state> <commit of the copy> <HEAD>`.
+_dr_check_agentguard_live_copy() {
+  local link="$HOME/.local/bin/agent-hook-pre-bash" root state='' copy='' head=''
+  # shdeps links the command from its checkout. Anything else, and an
+  # AgentGuard that predates the copy, has nothing to compare.
+  root=$(readlink "$link" 2>/dev/null) || return 0
+  root=${root%/bin/*}
+  [[ $root == /* && -f $root/support/live-copy ]] || return 0
+  read -r state copy head < <(
+    _dr_dev_bounded "$_DR_AGENT_HOOK_DEADLINE" bash "$root/support/live-copy" status 2>/dev/null
+  ) || true
+  case $state in
+    current) _dr_ok 'AgentGuard guards run the installed version' "${head:0:10}" ;;
+    unused) ;;
+    stale)
+      _dr_dev_row warn 'AgentGuard guards run another version' \
+        "copy of ${copy:0:10}, installed ${head:0:10}" "run 'dot update'"
+      ;;
+    missing)
+      _dr_dev_row warn 'AgentGuard guards have no copy of their own' \
+        'an update of AgentGuard can refuse a tool call that starts at that moment' "run 'dot update'"
+      ;;
+    damaged)
+      _dr_dev_row fail 'AgentGuard guards run a damaged copy' \
+        "$(_dr_tilde "$root")/.git/agentguard-live" "run 'dot update'"
+      ;;
+    *)
+      _dr_dev_row warn 'AgentGuard guard copy unchecked' 'no usable answer' \
+        "run 'bash $(_dr_tilde "$root")/support/live-copy status'"
+      ;;
+  esac
+}
+
 _dr_check_grok_compat() {
   # The same presence gate as the registration table and the grok merge
   # hooks (`_dot_tool_any_command grok`).
@@ -613,6 +649,7 @@ _dr_check_agent_tooling() {
   # hm may wait on a network mount, so it runs alongside everything else.
   _dr_hive_memory_start "$results"
   _dr_check_agentguard_registrations
+  _dr_check_agentguard_live_copy
   _dr_check_grok_compat
   _dr_check_agent_hook_probes "$results"
   _dr_hive_memory_finish "$results"
