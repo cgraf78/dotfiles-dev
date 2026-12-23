@@ -577,6 +577,33 @@ _assert_contains "scheduled: runs are read from the default branch" \
 _assert_contains "scheduled: each workflow is asked for a few recent runs" \
   "-F per_page=5" "$(grep 'alpha/actions/workflows/11/runs' "$gh_log")"
 
+echo "=== GitHub gives no answer ==="
+
+# A green summary would claim what nobody read.
+unread_records=$(_tmpdir)/records
+{
+  _rec repo readable main 1111111111111111111111111111111111111111 SUCCESS
+  _rec repo unread main 2222222222222222222222222222222222222222 ''
+} >"$unread_records"
+unread_sched=$(_tmpdir)
+: >"$unread_sched/unread.required.fail"
+out=$(RECORDS=$unread_records SCHED_DIR=$unread_sched run 2>&1)
+_assert_exit "no answer: a failed check lookup fails the run" 1 "$?"
+_assert_contains "no answer: the summary says so" \
+  "! summary: 1 pass, 0 fail, 0 pending, 1 without CI result (0 scheduled runs checked); GitHub did not answer for 1" "$out"
+out=$(RECORDS=$unread_records SCHED_DIR=$unread_sched run --failing 2>&1)
+_assert_contains "no answer: --failing keeps the repository" \
+  "unread    main@2222222 (check lookup unavailable)" "$out"
+_assert_not_contains "no answer: --failing still hides the readable one" "readable main" "$out"
+out=$(RECORDS=$unread_records SCHED_DIR=$unread_sched run --porcelain 2>&1)
+_assert_contains "no answer: porcelain state" $'state=unknown\n' "$out"
+_assert_contains "no answer: porcelain count" $'\nhead_errors=1\n' "$out"
+rm "$unread_sched/unread.required.fail"
+_rec meta true >"$unread_sched/unread.required"
+out=$(RECORDS=$unread_records SCHED_DIR=$unread_sched run --porcelain 2>&1)
+_assert_exit "no answer: an answer that leaves the result open is no failure" 0 "$?"
+_assert_contains "no answer: and does not change the state" $'state=pass\n' "$out"
+
 echo "=== missing rollup visibility ==="
 
 head_records="$fixtures/head-records"
