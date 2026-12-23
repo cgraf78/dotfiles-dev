@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# pi-guarded — start the Pi coding agent with AgentGuard, or not at all.
+#
+# The `pi` shell function runs this. Pi loads AgentGuard's extension by itself,
+# but starts without a word when the file is missing, when another file hides it,
+# or with `--no-extensions`. So name the file with `-e`, which always loads and
+# never loads it twice, and refuse the two cases in which there is no guard.
+#
+# Not covered: whatever starts `pi` without the function, such as a script or an
+# editor. Pi then still loads the installed file by itself.
+
+set -u
+
+guard=$HOME/.pi/agent/extensions/dotfiles-agentguard.js
+
+refuse() {
+  printf 'pi-guarded: %s\n' "$@" >&2
+  exit 1
+}
+
+# The first `pi` on PATH that is neither this file nor a script that runs it.
+# Starting one of those would never reach Pi.
+find_pi() {
+  local dir
+  local -a dirs=()
+  IFS=: read -r -a dirs <<<"$PATH"
+  for dir in "${dirs[@]}"; do
+    [[ -f ${dir:-.}/pi && -x ${dir:-.}/pi ]] || continue
+    [[ ${dir:-.}/pi -ef ${BASH_SOURCE[0]} ]] && continue
+    grep -qI 'pi-guarded' "${dir:-.}/pi" 2>/dev/null && continue
+    REPLY=${dir:-.}/pi
+    return 0
+  done
+  return 1
+}
+
+# A `pi` can also lead back through a second script. With `exec` all of them are
+# one process, so a second visit in the same process is a loop.
+[[ ${PI_GUARDED_PID-} != "$$" ]] ||
+  refuse 'The pi command on PATH runs pi-guarded again, so Pi was not started.'
+export PI_GUARDED_PID=$$
+
+find_pi || {
+  printf 'pi-guarded: pi: command not found\n' >&2
+  exit 127
+}
+pi=$REPLY
+
+# Pi takes `--agent-dir DIR` out before it looks for a command, so look behind it.
+agent_dir=()
+rest=("$@")
+while [[ ${rest[0]-} == --agent-dir && ${#rest[@]} -gt 2 ]]; do
+  agent_dir+=("${rest[@]:0:2}")
+  rest=("${rest[@]:2}")
+done
+
+# These start no agent. Pi takes a command only as its first argument, and
+# answers these options and leaves. They have to work without a guard, because
+# they can be part of repairing one. The command goes first: that is the same to
+# Pi, and a Pi too old for `--agent-dir` then reports it and starts no agent.
+case "${rest[0]-}" in
+  install | remove | uninstall | update | list | config | auth | mcp | \
+    -h | --help | -v | --version)
+    exec "$pi" "${rest[0]}" ${agent_dir[@]+"${agent_dir[@]}"} "${rest[@]:1}"
+    ;;
+esac
+
+for argument in "$@"; do
+  case "$argument" in
+    --) break ;;
+    -ne | --no-extensions)
+      refuse "$argument would start Pi without AgentGuard, so Pi was not started." \
+        'Leave the option out.'
+      ;;
+  esac
+done
+
+# From HOME and not from beside this file, which can be run by its real path.
+# shellcheck source=../lib/dotfiles/merge-hooks.d/lib/agentguard.sh
+if ! . "$HOME/.local/lib/dotfiles/merge-hooks.d/lib/agentguard.sh" 2>/dev/null || ! dot_agentguard_adapter_managed pi "$guard"; then
+  refuse "AgentGuard's extension is missing, so Pi was not started: $guard" \
+    "Run 'dot update' to install it, and 'dot doctor' to see what is wrong."
+fi
+
+exec "$pi" -e "$guard" "$@"

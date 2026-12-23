@@ -22,6 +22,7 @@ program	home/.config/shell/interactive.d/72-dev-grok.sh
 program	home/.config/shell/interactive.d/80-dev-integrations.bash
 program	home/.local/bin/gh-ci-status
 program	home/.local/bin/hm
+program	home/.local/bin/pi-guarded
 program	home/.local/lib/dotfiles/doctor.d/31-dev-shell-integrations.sh
 program	home/.local/lib/dotfiles/doctor.d/32-git-hooks.sh
 program	home/.local/lib/dotfiles/doctor.d/40-agent-hooks.sh
@@ -112,6 +113,7 @@ program	home/.local/lib/dotfiles/tests/hive-memory-config-test
 program	home/.local/lib/dotfiles/tests/lua-dev-test
 program	home/.local/lib/dotfiles/tests/mise-refresh-workflow-test
 program	home/.local/lib/dotfiles/tests/nvim-dev-test
+program	home/.local/lib/dotfiles/tests/pi-guarded-test
 program	home/.local/lib/dotfiles/tests/profile-deactivate-test
 program	home/.local/lib/dotfiles/tests/profile-state-test
 program	home/.local/lib/dotfiles/tests/schema-associations-test

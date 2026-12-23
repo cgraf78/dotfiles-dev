@@ -27,6 +27,7 @@ home/.local/lib/dotfiles/tests/hive-memory-config-test
 home/.local/lib/dotfiles/tests/lua-dev-test
 home/.local/lib/dotfiles/tests/mise-refresh-workflow-test
 home/.local/lib/dotfiles/tests/nvim-dev-test
+home/.local/lib/dotfiles/tests/pi-guarded-test
 home/.local/lib/dotfiles/tests/profile-deactivate-test
 home/.local/lib/dotfiles/tests/profile-state-test
 home/.local/lib/dotfiles/tests/schema-associations-test

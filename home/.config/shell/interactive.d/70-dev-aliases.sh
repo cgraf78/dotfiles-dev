@@ -92,3 +92,6 @@ opencode() {
     command opencode "$@"
   fi
 }
+
+# Pi asks for no approvals, so its guard has to be there.
+pi() { command pi-guarded "$@"; }
