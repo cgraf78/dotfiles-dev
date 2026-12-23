@@ -17,7 +17,30 @@ _test_load_dot_merge_api || {
   _test_summary
 }
 dot_hook_source() {
-  [[ $1 == merge-hooks.d/lib/compat.sh ]]
+  # shellcheck source=/dev/null
+  case $1 in
+    merge-hooks.d/lib/compat.sh | merge-hooks.d/lib/agent-presence.sh) ;;
+    merge-hooks.d/lib/*) . "$source_home/.local/lib/dotfiles/$1" ;;
+    *) return 1 ;;
+  esac
+}
+# The base repository owns and tests the agent table. Here every agent is one of
+# the words in agent_state: <id>=present, missing, or gone; others are unsure.
+agent_state=''
+_dot_agent_load() {
+  REPLY=clobbered
+  [[ $agent_state != unreadable ]]
+}
+_dot_agent_presence() {
+  case " $agent_state " in
+    *" $1=present "*) return 0 ;;
+    *" $1=missing "* | *" $1=gone "*) return 1 ;;
+    *) return 2 ;;
+  esac
+}
+_dot_agent_gone() {
+  REPLY=clobbered
+  [[ " $agent_state " == *" $1=gone "* ]]
 }
 _dot_tool_any_command() {
   [[ $* == gstack-register ]] && command -v gstack-register >/dev/null 2>&1
@@ -52,7 +75,8 @@ mkdir -p "$fixture_home/.local/share/garrytan/gstack" "$mock_bin"
 cat >"$mock_bin/gstack-register" <<'SH'
 #!/usr/bin/env bash
 : "${DOT_TEST_GSTACK_REGISTER_LOG:?}"
-printf '%s\n' "$*" >>"$DOT_TEST_GSTACK_REGISTER_LOG"
+printf '%s\n' "$*${GSTACK_REGISTER_CLAUDE:+ claude=$GSTACK_REGISTER_CLAUDE}" \
+  >>"$DOT_TEST_GSTACK_REGISTER_LOG"
 exit "${DOT_TEST_GSTACK_REGISTER_STATUS:-0}"
 SH
 chmod +x "$mock_bin/gstack-register"
@@ -70,7 +94,7 @@ export DOT_TEST_GSTACK_REGISTER_LOG=$call_log
 post "garrytan/gstack"
 uninstall "garrytan/gstack"
 _assert_file_content "gstack shdeps adapter: dispatches sync and uninstall" \
-  $'sync\nuninstall' "$call_log"
+  $'sync claude=keep\nuninstall' "$call_log"
 
 DOT_TEST_GSTACK_REGISTER_STATUS=17
 export DOT_TEST_GSTACK_REGISTER_STATUS
@@ -87,7 +111,7 @@ unset DOT_TEST_GSTACK_REGISTER_STATUS
 merge
 merge
 _assert_file_content "gstack merge adapter: reconciles on every dot update" \
-  $'sync\nsync' "$call_log"
+  $'sync claude=keep\nsync claude=keep' "$call_log"
 
 DOT_TEST_GSTACK_REGISTER_STATUS=19
 export DOT_TEST_GSTACK_REGISTER_STATUS
@@ -97,6 +121,37 @@ merge_status=$?
 set -e
 _assert_exit "gstack merge adapter: preserves provider failure" 19 "$merge_status"
 unset DOT_TEST_GSTACK_REGISTER_STATUS
+
+# ~/.claude/skills follows the agents that read it.
+readers=$HOME/.config/dot/merge-hooks.d/gstack/claude-readers.d
+_claude_case() {
+  local description=$1 expected=$3
+  agent_state=$2
+  : >"$call_log"
+  merge
+  _assert_file_content "gstack Claude target: $description" \
+    "sync claude=$expected" "$call_log"
+}
+mkdir -p "$readers"
+_claude_case 'an empty reader list decides nothing' 'claude=gone' keep
+cp "$source_home/.config/dot/merge-hooks.d/gstack/claude-readers.d/50-native.txt" \
+  "$readers/"
+_claude_case 'a present reader needs it' 'claude=present' yes
+_claude_case 'one missed update keeps it' 'claude=missing' keep
+_claude_case 'an agent that is gone does not need it' 'claude=gone' no
+_claude_case 'an unsure answer keeps it' '' keep
+_claude_case 'an unreadable agent table keeps it' unreadable keep
+_claude_case 'other agents do not count' 'claude=gone codex=present' no
+printf '# another overlay\n\nother\n' >"$readers/80-other.txt"
+_claude_case 'a second reader is enough' 'claude=gone other=present' yes
+_claude_case 'every reader must be gone' 'claude=gone other=missing' keep
+_claude_case 'a reader without a table row keeps it' 'claude=gone' keep
+_claude_case 'all readers are gone' 'claude=gone other=gone' no
+rm -f "$readers/80-other.txt"
+ln -s "$readers/nowhere" "$readers/80-other.txt"
+_claude_case 'an unreadable list keeps it' 'claude=gone' keep
+_claude_case 'a present reader wins over an unreadable list' 'claude=present' yes
+rm -f "$readers/80-other.txt"
 
 # Partial installs and isolated merge-hook runs may not have exposed the
 # provider command. The upstream post hook remains the authoritative first
@@ -111,6 +166,62 @@ else
 fi
 _assert_file_content "gstack merge adapter: missing provider launches nothing" \
   "" "$call_log"
+
+echo "=== Grok skill ==="
+PATH=$saved_path
+# shellcheck source=/dev/null
+. "$source_home/.local/lib/dotfiles/merge-hooks.d/grok-skill.sh"
+skill_source=$HOME/.config/dot/merge-hooks.d/grok-skill/hive-memory-attach/SKILL.md
+skill=$HOME/.grok/skills/hive-memory-attach/SKILL.md
+mkdir -p "${skill_source%/*}"
+cp "$source_home/.config/dot/merge-hooks.d/grok-skill/hive-memory-attach/SKILL.md" \
+  "$skill_source"
+_grok_skill_case() {
+  agent_state=$1
+  merge
+  _assert_exit "Grok skill: $2" 0 "$?"
+}
+set +e
+for state in '' grok=missing grok=gone unreadable; do
+  _grok_skill_case "$state" "succeeds with '$state' and nothing installed"
+  _assert_file_missing "Grok skill: '$state' creates no ~/.grok" "$HOME/.grok"
+done
+_grok_skill_case grok=present 'installs for a present Grok'
+_assert_eq 'Grok skill: the link names our file' "$skill_source" "$(readlink "$skill")"
+_grok_skill_case grok=present 'is current on the next update'
+for state in '' grok=missing unreadable; do
+  _grok_skill_case "$state" "succeeds with '$state' and the skill installed"
+  _assert_file_exists "Grok skill: '$state' keeps the skill" "$skill"
+done
+_grok_skill_case grok=gone 'removes the skill of a gone Grok'
+_assert_file_missing 'Grok skill: its empty directories go too' "$HOME/.grok"
+
+# Dot removed the overlay's former link and left its directories behind.
+mkdir -p "${skill%/*}"
+_grok_skill_case grok=gone 'accepts directories without a link'
+_assert_file_missing 'Grok skill: directories of the former link go' "$HOME/.grok"
+
+_grok_skill_case grok=present 'installs again'
+printf 'mine\n' >"$HOME/.grok/config.toml"
+_grok_skill_case grok=gone "removes only the skill beside the user's files"
+_assert_file_missing 'Grok skill: the empty skills directory goes' "$HOME/.grok/skills"
+_assert_file_exists "Grok skill: the user's Grok config stays" "$HOME/.grok/config.toml"
+
+mkdir -p "${skill%/*}"
+printf 'mine\n' >"$skill"
+_grok_skill_case grok=present "accepts the user's own skill"
+_grok_skill_case grok=gone "keeps the user's own skill"
+_assert_file_content "Grok skill: the user's own skill is untouched" mine "$skill"
+rm -rf "$HOME/.grok"
+mkdir -p "$HOME/.grok"
+_grok_skill_case grok=gone 'accepts an empty directory it did not make'
+_assert_eq 'Grok skill: an empty ~/.grok without our directory stays' \
+  yes "$([[ ! -d $HOME/.grok ]] || printf yes)"
+rm -f "$skill_source"
+agent_state=grok=present
+merge
+_assert_exit 'Grok skill: a missing source fails' 1 "$?"
+_assert_file_missing 'Grok skill: a missing source leaves no dangling link' "$skill"
 
 HOME=$saved_home
 PATH=$saved_path

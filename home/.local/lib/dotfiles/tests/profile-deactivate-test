@@ -413,6 +413,20 @@ _assert_eq "Cargo config retirement keeps the user's config" \
 _assert_contains 'Dev deactivation retires the generated Cargo config' \
   '_dev_deactivate_cargo_jobs || status=1' "$(declare -f deactivate)"
 
+# The link to dev's Grok skill retires, and only that.
+grok_skill=$HOME/.grok/skills/hive-memory-attach/SKILL.md
+mkdir -p "${grok_skill%/*}" "$HOME/.grok/skills/own"
+_grok_skill_source
+ln -s "$REPLY" "$grok_skill"
+grok_skill_remove
+_assert_exit 'Grok skill retirement succeeds' 0 "$?"
+_assert_file_missing 'The Grok skill link retires with the dev profile' \
+  "${grok_skill%/*}"
+_assert_eq "Grok skill retirement keeps the user's skills" \
+  yes "$([[ ! -d $HOME/.grok/skills/own ]] || printf yes)"
+_assert_contains 'Dev deactivation retires the Grok skill link' \
+  'grok_skill_remove || status=1' "$(declare -f deactivate)"
+
 receipt_root=$XDG_STATE_HOME/dot/overlays/dev/merge-receipts-v1
 mkdir -p "$receipt_root"
 chmod 0700 "$receipt_root"

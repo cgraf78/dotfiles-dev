@@ -21,6 +21,9 @@ _DEV_DEACTIVATE_CHECKRUN_NVIM_LIBRARY=$REPLY
 dot_retiring_overlay_file \
   home/.local/lib/dotfiles/merge-hooks.d/lib/cargo-jobs.sh || return
 _DEV_DEACTIVATE_CARGO_JOBS_LIBRARY=$REPLY
+dot_retiring_overlay_file \
+  home/.local/lib/dotfiles/merge-hooks.d/lib/grok-skill.sh || return
+_DEV_DEACTIVATE_GROK_SKILL_LIBRARY=$REPLY
 # shellcheck source=/dev/null
 . "$_DEV_DEACTIVATE_PROFILE_STATE_LIBRARY" ||
   return
@@ -36,6 +39,10 @@ _DEV_DEACTIVATE_CARGO_JOBS_LIBRARY=$REPLY
 # So does the generated Cargo config, to dev's cargo merge hook.
 # shellcheck source=/dev/null
 . "$_DEV_DEACTIVATE_CARGO_JOBS_LIBRARY" ||
+  return
+# And the link to dev's Grok skill, to the grok-skill merge hook.
+# shellcheck source=/dev/null
+. "$_DEV_DEACTIVATE_GROK_SKILL_LIBRARY" ||
   return
 
 # Resolve provider assets against the retiring overlay's declaration set. By
@@ -248,6 +255,7 @@ deactivate() {
   _dev_deactivate_gstack || status=1
   _dev_deactivate_checkrun_nvim || status=1
   _dev_deactivate_cargo_jobs || status=1
+  grok_skill_remove || status=1
   _dev_deactivate_agent_json claude "$HOME/.claude/settings.json" || status=1
   _dev_deactivate_agent_json gemini "$HOME/.gemini/settings.json" || status=1
   _dev_deactivate_agent_json grok "$HOME/.grok/hooks/agentguard.json" || status=1

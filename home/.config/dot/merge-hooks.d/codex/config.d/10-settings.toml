@@ -39,7 +39,3 @@ status_line = [
   "thread-title",
 ]
 status_line_use_colors = true
-
-[mcp_servers.github]
-url = "https://api.githubcopilot.com/mcp/"
-bearer_token_env_var = "CODEX_GITHUB_PERSONAL_ACCESS_TOKEN"
