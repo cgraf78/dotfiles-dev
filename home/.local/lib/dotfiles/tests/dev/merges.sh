@@ -156,6 +156,7 @@ dot_dev_merges_test() {
   local expected_guard
   guard_table=$(
     cat <<'DEV_HOOK_GUARDS'
+cargo|_dot_tool_any_command cargo || return 0
 checkrun-nvim|_dot_tool_any_command checkrun || return 0
 claude|_dot_tool_any_command claude || return 0
 codex|_dot_tool_any_command codex || return 0
