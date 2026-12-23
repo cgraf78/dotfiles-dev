@@ -72,11 +72,21 @@ CONTEXT_LIMIT_EVENTS = {
 DEFAULT_CONTEXT_LIMIT = 2500
 
 
+def toml_string(text: str) -> str:
+    """Quote ``text`` for TOML, which differs from JSON in two characters.
+
+    JSON writes an emoji as two halves (``\\ud83d\\ude80``), which TOML rejects,
+    so keep such text as it is. TOML does not allow a bare delete character.
+    Every script here that writes TOML has this function; keep them the same.
+    """
+    return json.dumps(text, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
 def toml_key(name: str) -> str:
     """Return ``name`` as a TOML bare key or quoted key."""
     if BARE_KEY.match(name):
         return name
-    return json.dumps(name)
+    return toml_string(name)
 
 
 def scalar(value: Any) -> str:
@@ -88,7 +98,7 @@ def scalar(value: Any) -> str:
     if isinstance(value, float):
         return repr(value)
     if isinstance(value, str):
-        return json.dumps(value)
+        return toml_string(value)
     if isinstance(value, list) and not any(isinstance(v, dict) for v in value):
         return "[" + ", ".join(scalar(v) for v in value) + "]"
     raise TypeError(f"unsupported TOML value: {value!r}")
@@ -245,12 +255,13 @@ def main() -> int:
         return 2
 
     # Trust keys name the file Codex loads, not the staged copy being edited.
-    config = tomllib.loads(pathlib.Path(sys.argv[1]).read_text())
+    config = tomllib.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
     refresh_hook_state(config, pathlib.Path(sys.argv[-1]))
 
     lines: list[str] = []
     emit_body(config, (), lines)
-    print("\n".join(lines).rstrip() + "\n", end="")
+    # TOML is UTF-8 whatever the locale says; an update from cron may have none.
+    sys.stdout.buffer.write(("\n".join(lines).rstrip() + "\n").encode("utf-8"))
     return 0
 
 

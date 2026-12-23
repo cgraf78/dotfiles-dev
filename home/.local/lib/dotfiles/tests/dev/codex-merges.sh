@@ -779,6 +779,24 @@ assert data['hooks']['state'][key]['trusted_hash'].startswith('sha256:')
       _fail "codex hook: bootstrap from scratch (no existing config) with trusted hooks"
     fi
 
+    # The merge passes the user's text through three programs that write TOML.
+    # A locale that is not UTF-8 must not change it either.
+    _codex_text_probe() {
+      python3 - "$CODEX_CONFIG" <<'PY'
+import pathlib, sys, tomllib
+data = tomllib.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+print(ascii([data.get("my_note"), data.get("my \u00fcber"), data.get("model")]))
+PY
+    }
+    for _codex_locale in C.UTF-8 en_US.ISO-8859-1; do
+      rm -f "$CODEX_CONFIG"
+      printf 'my_note = "keep \360\237\232\200"\n"my \303\274ber" = "a\\u007fb"\n' >"$CODEX_CONFIG"
+      LC_ALL=$_codex_locale _run_codex_merge >/dev/null 2>&1
+      _assert_exit "codex hook: a config with an emoji converges ($_codex_locale)" 0 $?
+      _assert_eq "codex hook: an emoji and other text survive ($_codex_locale)" \
+        "['keep \\U0001f680', 'a\\x7fb', 'common-model']" "$(_codex_text_probe 2>&1 | tail -n 1)"
+    done
+
     # Corrupt config recovery
     printf 'this is [[[not valid toml' >"$CODEX_CONFIG"
     _run_codex_merge 2>/dev/null
