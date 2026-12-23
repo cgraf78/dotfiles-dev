@@ -1,0 +1,261 @@
+#!/usr/bin/env bash
+# cargo-job-cap-test - Cargo's compile-job cap on hosts with many CPUs.
+
+# shellcheck disable=SC2034,SC2329 # The sourced hook reads and calls these.
+
+set -o pipefail
+export NO_COLOR=1
+
+# shellcheck source=helpers.sh
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh"
+
+source_home=${DOT_TEST_SOURCE_HOME:-$HOME}
+hooks=$source_home/.local/lib/dotfiles/merge-hooks.d
+_test_load_dot_merge_api || {
+  _fail 'cargo job cap: standalone dot checkout is available'
+  _test_summary
+}
+HOME=$(_tmpdir)
+export HOME
+unset CARGO_HOME CARGO_BUILD_JOBS CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR
+
+dot_hook_source() {
+  case $1 in
+    merge-hooks.d/lib/compat.sh) return 0 ;;
+    *)
+      # shellcheck source=/dev/null
+      . "${hooks%/merge-hooks.d}/$1"
+      ;;
+  esac
+}
+# The host the hook sees: its CPU count, or nothing when it cannot be read, how
+# many of them the process may use, and whether Cargo is installed.
+cpus=128 allowed_cpus='' has_cargo=1
+nproc() { [[ -n $allowed_cpus ]] && printf '%s\n' "$allowed_cpus"; }
+getconf() { [[ -n $cpus ]] && printf '%s\n' "$cpus"; }
+sysctl() { return 1; }
+_dot_tool_any_command() { [[ $* == cargo && $has_cargo == 1 ]]; }
+
+# shellcheck source=/dev/null
+. "$hooks/cargo.sh"
+
+config=$HOME/.cargo/config.toml
+cap=$CARGO_JOBS_CAP
+jobs_line() { sed -n 's/^jobs = //p' "$config" 2>/dev/null; }
+reset() {
+  rm -rf "$HOME/.cargo"
+  mkdir -p "$HOME/.cargo"
+}
+
+_assert_exit 'many CPUs: the hook succeeds without an existing Cargo home' 0 "$(
+  merge >/dev/null
+  printf '%s' "$?"
+)"
+_assert_eq 'many CPUs: the config caps the jobs' "$cap" "$(jobs_line)"
+_assert_eq 'many CPUs: the config is one [build] table' "[build]
+jobs = $cap" "$(grep -v '^#' "$config")"
+before=$(cat "$config")
+touch -t 200001010000 "$config"
+merge >/dev/null
+_assert_eq 'a second run keeps the text' "$before" "$(cat "$config")"
+_assert_eq 'a second run does not rewrite the file' '' \
+  "$(find "$config" -newermt 2001-01-01)"
+
+for cpus in 1 8 $((2 * cap)) '' many 0; do
+  reset
+  merge >/dev/null
+  _assert_file_missing "[$cpus] CPUs: no config is written" "$config"
+done
+cpus=$((2 * cap + 1))
+merge >/dev/null
+_assert_eq 'one CPU past the threshold: capped' "$cap" "$(jobs_line)"
+
+cpus=8
+merge >/dev/null
+_assert_file_missing 'a generated config goes away when the host has few CPUs' "$config"
+cpus=128
+
+reset
+allowed_cpus=4
+merge >/dev/null
+_assert_file_missing 'a process confined to 4 of 128 CPUs: no config is written' "$config"
+allowed_cpus=128
+merge >/dev/null
+_assert_eq 'a process that may use every CPU: capped' "$cap" "$(jobs_line)"
+if [[ $(OMP_NUM_THREADS=1 command nproc 2>/dev/null) == 1 && $(command nproc) -gt $((2 * cap)) ]]; then
+  reset
+  (
+    nproc() { command nproc; }
+    OMP_NUM_THREADS=1 merge >/dev/null
+  )
+  _assert_eq 'an OpenMP thread limit does not hide CPUs' "$cap" "$(jobs_line)"
+fi
+allowed_cpus=''
+
+reset
+has_cargo=0
+merge >/dev/null
+_assert_file_missing 'no Cargo: no config is written' "$config"
+has_cargo=1
+
+# A generated file with a value that Dot once shipped is still Dot's.
+CARGO_JOBS_EARLIER_CAPS=(77)
+cargo_jobs_config_text 77
+printf '%s\n' "$REPLY" >"$config"
+merge >/dev/null
+_assert_eq 'an earlier cap is updated' "$cap" "$(jobs_line)"
+cargo_jobs_config_text "$cap"
+printf '%s\n' "${REPLY/jobs = $cap/jobs = 77}" >"$config"
+merge >/dev/null
+_assert_eq 'a setting edited back to an earlier cap stays' 77 "$(jobs_line)"
+CARGO_JOBS_EARLIER_CAPS=()
+
+# Whatever the user wrote or edited stays, on every kind of host.
+cargo_jobs_config_text "$cap"
+generated=$REPLY
+user_configs=(
+  $'[build]\njobs = 64'
+  $'[net]\nretry = 5'
+  ''
+  "${generated/jobs = $cap/jobs = 64}"
+  "$generated"$'\n[net]\nretry = 5'
+  "# mine"$'\n'"$generated"
+  "${generated//$cap/64}"
+  "${generated//$'\n'/$'\r\n'}"
+)
+for cpus in 128 8; do
+  for text in "${user_configs[@]}"; do
+    printf '%s\n' "$text" >"$config"
+    merge >/dev/null
+    cargo_jobs_config_remove "$config"
+    _assert_eq "$cpus CPUs: a user's config stays: ${text//$'\n'/ | }" \
+      "$text" "$(cat "$config" 2>/dev/null)"
+  done
+done
+cpus=128
+
+reset
+printf '%s\n' "$generated" >"$HOME/shared.toml"
+ln -s "$HOME/shared.toml" "$config"
+merge >/dev/null
+cargo_jobs_config_remove "$config"
+if [[ -L $config && $(cat "$HOME/shared.toml") == "$generated" ]]; then
+  _pass 'a symlinked config is left alone'
+else
+  _fail 'a symlinked config is left alone'
+fi
+
+# A config saved while the hook runs stays, whether or not one existed.
+for start in absent generated; do
+  reset
+  [[ $start == absent ]] || {
+    CARGO_JOBS_EARLIER_CAPS=(77)
+    cargo_jobs_config_text 77
+    printf '%s\n' "$REPLY" >"$config"
+  }
+  (
+    eval "real_$(declare -f dot_sibling_tmp_for)"
+    dot_sibling_tmp_for() {
+      printf '[net]\nretry = 5\n' >"$config.new"
+      mv "$config.new" "$config"
+      real_dot_sibling_tmp_for "$@"
+    }
+    merge >/dev/null 2>&1
+  )
+  _assert_eq "$start config: one saved during the hook stays" \
+    $'[net]\nretry = 5' "$(cat "$config")"
+  _assert_eq "$start config: no temporary file is left" config.toml \
+    "$(find "$HOME/.cargo" -mindepth 1 | sed 's|.*/||')"
+  CARGO_JOBS_EARLIER_CAPS=()
+done
+
+# These need a user that file modes apply to.
+if [[ $(id -u) -ne 0 ]]; then
+  reset
+  printf '%s\n' "$generated" >"$config"
+  chmod 000 "$config"
+  _assert_exit 'an unreadable config: retirement succeeds' 0 "$(
+    cargo_jobs_config_remove "$config" 2>/dev/null
+    printf '%s' "$?"
+  )"
+  chmod 600 "$config"
+  _assert_eq 'an unreadable config stays' "$cap" "$(jobs_line)"
+
+  mkdir "$HOME/locked"
+  chmod 500 "$HOME/locked"
+  _assert_exit 'an unwritable Cargo home does not fail the update' 0 "$(
+    CARGO_HOME=$HOME/locked/cargo merge >/dev/null 2>&1
+    printf '%s' "$?"
+  )"
+  chmod 700 "$HOME/locked"
+
+  reset
+  printf '%s\n' "$generated" >"$config"
+  chmod 500 "$HOME/.cargo"
+  _assert_exit 'a config that cannot be removed does not fail the update' 0 "$(
+    cpus=8
+    merge >/dev/null 2>&1
+    printf '%s' "$?"
+  )"
+  chmod 700 "$HOME/.cargo"
+fi
+
+reset
+printf '[net]\nretry = 5\n' >"$HOME/.cargo/config"
+merge >/dev/null
+_assert_file_missing 'the older config name: nothing is written beside it' "$config"
+printf '%s\n' "$generated" >"$config"
+merge >/dev/null
+_assert_file_missing 'the older config name: a generated config goes away' "$config"
+_assert_eq 'the older config name: its text stays' $'[net]\nretry = 5' \
+  "$(cat "$HOME/.cargo/config")"
+
+reset
+CARGO_HOME=$HOME/elsewhere
+merge >/dev/null
+_assert_file_missing 'CARGO_HOME: the default home is not used' "$config"
+_assert_eq 'CARGO_HOME: its config caps the jobs' "$cap" \
+  "$(config=$HOME/elsewhere/config.toml jobs_line)"
+CARGO_HOME=relative
+_assert_exit 'a relative CARGO_HOME is skipped' 0 "$(
+  cd "$HOME" && merge >/dev/null
+  printf '%s' "$?"
+)"
+_assert_file_missing 'a relative CARGO_HOME: nothing is written' "$HOME/relative"
+unset CARGO_HOME
+
+# Cargo itself decides what overrides the config, so ask it when it is here.
+# A rustup shim must not download a toolchain for that.
+unset RUSTUP_TOOLCHAIN
+export RUSTUP_AUTO_INSTALL=0
+cargo_ran=0
+if command -v cargo >/dev/null 2>&1; then
+  merge >/dev/null
+  mkdir -p "$HOME/crate/src"
+  printf '[package]\nname = "crate"\nversion = "0.1.0"\nedition = "2021"\n' \
+    >"$HOME/crate/Cargo.toml"
+  printf 'fn main() {}\n' >"$HOME/crate/src/main.rs"
+  printf 'fn main() { println!("cargo:warning=jobs={}", std::env::var("NUM_JOBS").unwrap()); }\n' \
+    >"$HOME/crate/build.rs"
+  # Print the job count Cargo gives a build script, run with the given words.
+  cargo_jobs() {
+    rm -rf "$HOME/crate/target"
+    (cd "$HOME/crate" && env "$@" --offline 2>&1) |
+      sed -n 's/.*jobs=\([0-9][0-9]*\).*/\1/p' | head -n 1
+  }
+  if [[ -n $(cargo_jobs cargo build -j 1) ]]; then
+    cargo_ran=1
+    _assert_eq 'cargo: the config sets the jobs' "$cap" "$(cargo_jobs cargo build)"
+    _assert_eq 'cargo: CARGO_BUILD_JOBS overrides the config' 3 \
+      "$(cargo_jobs CARGO_BUILD_JOBS=3 cargo build)"
+    _assert_eq 'cargo: -j overrides both' 2 \
+      "$(cargo_jobs CARGO_BUILD_JOBS=3 cargo build -j 2)"
+    mkdir "$HOME/crate/.cargo"
+    printf '[build]\njobs = 5\n' >"$HOME/crate/.cargo/config.toml"
+    _assert_eq "cargo: a project's own config overrides it" 5 \
+      "$(cargo_jobs cargo build)"
+  fi
+fi
+((cargo_ran)) || echo '  SKIP: no working Cargo here, so its precedence was not checked'
+
+_test_summary
