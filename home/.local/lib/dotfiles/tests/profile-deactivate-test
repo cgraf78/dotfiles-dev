@@ -382,6 +382,22 @@ _assert_exit 'Checkrun Neovim retirement is idempotent' 0 "$?"
 _assert_contains 'Dev deactivation retires the Checkrun Neovim metadata' \
   '_dev_deactivate_checkrun_nvim || status=1' "$(declare -f deactivate)"
 
+# The cargo hook's generated config retires too, unless the user took it over.
+cargo_config=$HOME/.cargo/config.toml
+mkdir -p "${cargo_config%/*}"
+cargo_jobs_config_text "$CARGO_JOBS_CAP"
+printf '%s\n' "$REPLY" >"$cargo_config"
+_dev_deactivate_cargo_jobs
+_assert_file_missing 'Generated Cargo config retires with the dev profile' \
+  "$cargo_config"
+printf '[build]\njobs = 64\n' >"$cargo_config"
+_dev_deactivate_cargo_jobs
+_assert_exit 'Cargo config retirement is idempotent' 0 "$?"
+_assert_eq "Cargo config retirement keeps the user's config" \
+  $'[build]\njobs = 64' "$(cat "$cargo_config")"
+_assert_contains 'Dev deactivation retires the generated Cargo config' \
+  '_dev_deactivate_cargo_jobs || status=1' "$(declare -f deactivate)"
+
 receipt_root=$XDG_STATE_HOME/dot/overlays/dev/merge-receipts-v1
 mkdir -p "$receipt_root"
 chmod 0700 "$receipt_root"
