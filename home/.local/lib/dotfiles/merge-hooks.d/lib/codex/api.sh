@@ -202,10 +202,10 @@ _merge_codex_config() {
     return 1
   }
 
-  # If destination is missing, empty, or corrupt TOML, skip the merge and
-  # just copy the source layer directly. This handles first-run bootstrap,
-  # dangling-symlink migration, and recovery from a corrupted config.
-  if [[ ! -s "$dst" ]] || ! "$yq_bin" eval --input-format toml '.' "$dst" >/dev/null 2>&1; then
+  # A missing or empty destination is where a build starts: copy the source
+  # layer. One that cannot be read fails in the merge below, because a copy
+  # would drop every setting in it.
+  if [[ ! -s "$dst" ]]; then
     dot_sibling_tmp_for "$dst" || return 1
     out="$REPLY"
     cp "$src" "$out" || {
@@ -301,20 +301,17 @@ _merge_codex_agentguard_config() {
   }
   out="$REPLY"
 
-  if [[ -s "$dst" ]] &&
-    "$yq_bin" eval --input-format toml '.' "$dst" >/dev/null 2>&1; then
-    if ! "$yq_bin" eval --input-format toml --output-format json '.' \
-      "$dst" >"$dst_json"; then
-      dot_hook_warn "    warning: Codex config conversion failed; preserving target"
-      rm -f "$dst_json" "$src_json" "$merged_json" "$out"
-      return 1
-    fi
-  else
-    # Preserve an unreadable target until every later conversion succeeds. The
-    # final sibling rename recovers it atomically instead of deleting first.
-    [[ ! -e "$dst" && ! -L "$dst" ]] ||
-      dot_hook_warn "    warning: corrupt $dst — rebuilding"
+  # An empty target is normal: it is where a build starts. Text that cannot be
+  # read must stop here. A damaged live config was replaced by its last good
+  # settings before this, so it means that one of our own writers is broken,
+  # and going on would drop every setting without a word.
+  if [[ ! -s "$dst" ]]; then
     printf '{}\n' >"$dst_json"
+  elif ! "$yq_bin" eval --input-format toml --output-format json '.' \
+    "$dst" >"$dst_json" 2>/dev/null; then
+    dot_hook_warn "    warning: cannot read the staged Codex config; preserving the live one"
+    rm -f "$dst_json" "$src_json" "$merged_json" "$out"
+    return 1
   fi
 
   if ! "$yq_bin" eval --input-format toml --output-format json '.' \

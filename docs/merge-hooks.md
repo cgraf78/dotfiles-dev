@@ -10,6 +10,11 @@ The `zz-codex-trust-prune` serial barrier prunes stale Codex project-trust
 entries from `~/.codex/config.toml` after the `codex` hook has merged that
 file; its `zz-` name and barrier scheduling keep it from racing that merge.
 
+A `~/.codex/config.toml` that is not valid TOML, such as a half-finished save, is
+rebuilt from the managed settings and the last recorded user settings. Its text is
+kept first in `config.toml.damaged.*` beside it, and a warning names that file.
+Every other program's damaged config is left as it is, and its hook fails.
+
 ## Private agent folders
 
 The `agent-privacy` hook closes coding agents' own folders to other accounts:
