@@ -363,6 +363,38 @@ PY
       _fail "codex hook: merges common/work, preserves local state, and trusts managed hooks"
     fi
 
+    # Codex skips a hook whose trust hash does not match, without a word. A
+    # session that starts during an update must therefore see the old commands
+    # with the old hashes or the new ones with the new hashes, nothing between.
+    codex_live_log="$TEST_HOME/codex-live.log"
+    codex_provider="$CODEX_AGENTGUARD_ASSETS/codex/hooks.toml"
+    cp "$codex_provider" "$TEST_HOME/codex-provider.toml"
+    cp "$CODEX_CONFIG" "$TEST_HOME/codex-before-change.toml"
+    codex_live_before=$(cksum <"$CODEX_CONFIG")
+    sed 's/provider-pre-shell/provider-pre-shell-next/' \
+      "$TEST_HOME/codex-provider.toml" >"$codex_provider"
+    codex_live_bin=$(_live_config_probe_bin "$CODEX_CONFIG" "$codex_live_log")
+    PATH="$codex_live_bin:$PATH" _run_codex_merge >/dev/null 2>&1
+    _assert_contains "codex hook: the probed update installs the new command" \
+      "provider-pre-shell-next" "$(cat "$CODEX_CONFIG")"
+    _assert_live_config_two_states \
+      "codex hook: an update never shows a partial or untrusted config" \
+      "$codex_live_log" "$codex_live_before" "$CODEX_CONFIG"
+
+    # When the hashes cannot be refreshed, the old trusted hooks stay.
+    codex_live_before=$(cksum <"$CODEX_CONFIG")
+    cp "$TEST_HOME/codex-provider.toml" "$codex_provider"
+    printf 'raise SystemExit(1)\n' >"$TEST_HOME/broken-trust.py"
+    DOT_CODEX_TRUST_HELPER="$TEST_HOME/broken-trust.py" \
+      _run_codex_merge >/dev/null 2>&1
+    codex_untrusted_status=$?
+    _assert_eq "codex hook: a failed trust refresh keeps the trusted hooks" \
+      "1|$codex_live_before" \
+      "$codex_untrusted_status|$(cksum <"$CODEX_CONFIG")"
+    _run_codex_merge >/dev/null 2>&1
+    _assert_eq "codex hook: the next update converges again" \
+      "$(cat "$TEST_HOME/codex-before-change.toml")" "$(cat "$CODEX_CONFIG")"
+
     mv \
       "$CODEX_AGENTGUARD_ASSETS/codex/hooks.toml" \
       "$CODEX_AGENTGUARD_ASSETS/codex/hooks.toml.unavailable"

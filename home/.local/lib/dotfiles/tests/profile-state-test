@@ -1118,6 +1118,41 @@ else
   _fail 'deferred begin accepts the deferred mode'
 fi
 
+# Another program can save its config while the final document is being built.
+# Publishing would drop that change, and rolling back would too.
+printf '%s\n' '{"fresh":"dev","owned":"dev"}' >"$deferred_managed"
+dev_profile_state_begin test-object json "$deferred_destination" "$deferred_managed" atomic deferred
+printf '%s\n' '{"local":2,"owned":"before"}' >"$deferred_destination"
+printf '%s\n' '{"fresh":"dev","local":1,"owned":"dev"}' >"$fixture/deferred-late.json"
+deferred_status=0
+dev_profile_state_publish_final "$fixture/deferred-late.json" || deferred_status=$?
+_assert_eq 'deferred publish refuses a destination that changed since begin' 3 "$deferred_status"
+dev_profile_state_abort
+_assert_eq 'aborting an unpublished transaction keeps the outside change' \
+  '{"local":2,"owned":"before"}' "$(cat "$deferred_destination")"
+
+# shellcheck disable=SC2329 # Called through dev_profile_state_converge.
+_converge_builder() {
+  converge_runs=$((converge_runs + 1))
+  [[ $converge_runs -gt $converge_disturb ]] ||
+    printf '{"local":%s,"owned":"before"}\n' "$((converge_runs + 10))" >"$deferred_destination"
+  jq -s '.[0] * .[1]' "$1" "$deferred_managed" >"$1.new" && mv "$1.new" "$1"
+}
+converge_runs=0 converge_disturb=1
+dev_profile_state_converge test-object json "$deferred_destination" "$deferred_managed" _converge_builder
+_assert_eq 'converge starts over from a setting saved meanwhile' \
+  '2|{"fresh":"dev","local":11,"owned":"dev"}' \
+  "$converge_runs|$(jq -cS . "$deferred_destination")"
+converge_runs=0 converge_disturb=9 converge_status=0
+dev_profile_state_converge test-object json "$deferred_destination" \
+  "$deferred_managed" _converge_builder 2>/dev/null || converge_status=$?
+_assert_eq 'converge gives up on a config that keeps changing and leaves it' \
+  '1|3|{"local":13,"owned":"before"}' \
+  "$converge_status|$converge_runs|$(jq -cS . "$deferred_destination")"
+_assert_eq 'converge leaves no transaction or temporary file behind' '' \
+  "$(find "$XDG_STATE_HOME" "${deferred_destination%/*}" \
+    \( -name '*.pending.json' -o -name '*.original' -o -name '*.tmp.*' \) -print)"
+
 _assert_eq 'profile state lifecycle leaves no transaction temporaries' '0' \
   "$(find "$fixture" \
     \( -name 'dev-profile-*' -o -name '*.rollback.*' \

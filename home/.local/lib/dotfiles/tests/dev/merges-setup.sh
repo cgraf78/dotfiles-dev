@@ -65,3 +65,39 @@ CMP
     return 1
   }
 }
+
+# Print a mock bin directory whose tools first record the live config, so a
+# test can prove which states a reader could have seen while a merge ran.
+#
+# Every state between two commands is recorded as a checksum line in $2. When
+# file $3 is given and exists, the first command consumes it and applies its
+# content to the live config, as another program saving its settings would.
+# Args: $1 = live config, $2 = log file, $3 = optional pending outside write
+_live_config_probe_bin() {
+  local live=$1 log=$2 outside=${3:-} bin tool real
+  bin=$(_mock_bin)
+  : >"$log"
+  for tool in jq python3 yq mv cp mktemp chmod; do
+    real=$(type -P "$tool") || continue
+    cat >"$bin/$tool" <<PROBE
+#!/bin/sh
+cksum <"$live" >>"$log" 2>/dev/null || echo missing >>"$log"
+if [ -n "$outside" ] && [ -f "$outside" ] && [ "$tool" = jq ] &&
+  ls "\${XDG_STATE_HOME:-\$HOME/.local/state}"/dot/overlays/dev/merge-receipts-v1/*.pending.json >/dev/null 2>&1; then
+  cat "$outside" >"$live" && rm -f "$outside"
+fi
+exec "$real" "\$@"
+PROBE
+    chmod +x "$bin/$tool"
+  done
+  printf '%s\n' "$bin"
+}
+
+# Assert that a probed merge showed only the content before and after it.
+# Args: $1 = label, $2 = log, $3 = checksum before, $4 = live config
+_assert_live_config_two_states() {
+  local after between
+  after=$(cksum <"$4")
+  between=$(sort -u "$2" | grep -vxF -e "$3" -e "$after")
+  _assert_eq "$1" "" "$between"
+}
