@@ -546,6 +546,53 @@ PY
     fi
     _assert_file_missing "codex hook: repeat merge does not probe installed Codex version" "$_CODEX_VERSION_PROBE"
 
+    # _codex_github_server URL VARIABLE: what a merge leaves of that server, and
+    # whether every other setting survives.
+    _codex_github_server() {
+      python3 - "$CODEX_CONFIG" "$1" "$2" <<'PY'
+import sys
+import tomllib
+
+path, url, variable = sys.argv[1:]
+with open(path, "rb") as f:
+    data = tomllib.load(f)
+assert "github" not in data["mcp_servers"], "the fixture has a server of its own"
+with open(path, "a") as f:
+    f.write(f'\n[mcp_servers.github]\nurl = "{url}"\nbearer_token_env_var = "{variable}"\n')
+PY
+      cp "$CODEX_CONFIG" "$CODEX_DIR/before.toml"
+      _run_codex_merge >/dev/null 2>&1
+      python3 - "$CODEX_DIR/before.toml" "$CODEX_CONFIG" <<'PY'
+import sys
+import tomllib
+
+before, after = (tomllib.load(open(p, "rb")) for p in sys.argv[1:])
+server = after["mcp_servers"].pop("github", None)
+before["mcp_servers"].pop("github")
+print("kept" if server else "removed", "others same" if before == after else "others changed")
+PY
+      rm -f "$CODEX_DIR/before.toml"
+    }
+    codex_config_without_server=$(cat "$CODEX_CONFIG")
+    _assert_eq "codex hook: removes the retired GitHub server and nothing else" \
+      "removed others same" \
+      "$(_codex_github_server https://api.githubcopilot.com/mcp/ CODEX_GITHUB_PERSONAL_ACCESS_TOKEN)"
+    _assert_eq "codex hook: keeps a GitHub server at another address" \
+      "kept others same" \
+      "$(_codex_github_server https://github.example.com/mcp/ CODEX_GITHUB_PERSONAL_ACCESS_TOKEN)"
+    # An update that finds nothing to remove must not replace the live file:
+    # Codex may be saving it.
+    codex_file_id=$(python3 -c 'import os, sys; print(os.stat(sys.argv[1]).st_ino)' "$CODEX_CONFIG")
+    _run_codex_merge >/dev/null 2>&1
+    _assert_eq "codex hook: a server that stays does not cause rewrites" "$codex_file_id" \
+      "$(python3 -c 'import os, sys; print(os.stat(sys.argv[1]).st_ino)' "$CODEX_CONFIG")"
+    printf '%s\n' "$codex_config_without_server" >"$CODEX_CONFIG"
+    _assert_eq "codex hook: keeps a GitHub server with a token of the user's" \
+      "kept others same" \
+      "$(_codex_github_server https://api.githubcopilot.com/mcp/ MY_TOKEN)"
+    printf '%s\n' "$codex_config_without_server" >"$CODEX_CONFIG"
+    _run_codex_merge 2>/dev/null
+
     codex_content_before_cache_probe=$(cat "$CODEX_CONFIG")
     saved_path=$PATH
     codex_cache_output=""

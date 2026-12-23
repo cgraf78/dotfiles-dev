@@ -413,17 +413,27 @@ _inject_codex_home_trust() {
   rm -f "$toml" "$tmp"
 }
 
-_codex_prune_legacy_inline_profiles() {
+# Remove settings that earlier versions of these layers wrote to the live file:
+# merging keeps whatever a layer no longer mentions.
+#   - inline profiles, which became files of their own
+#   - the hosted GitHub MCP server, which needed a token in Codex's environment,
+#     with any options the user added to it. One that the user pointed
+#     elsewhere, or gave another token, stays.
+_codex_prune_retired_settings() {
   local dst=$1 yq_bin json out read_bytes
   # Rewriting the live file can drop a setting Codex saves meanwhile, so do it
-  # only for a file that may have a legacy key, in any spelling.
-  [[ -s $dst ]] && grep -q 'profile' "$dst" || return 0
+  # only for a file that may have a retired key, in any spelling.
+  [[ -s $dst ]] && grep -qE 'profile|CODEX_GITHUB_PERSONAL_ACCESS_TOKEN' "$dst" || return 0
   read_bytes=$(cksum <"$dst") || return 1
   yq_bin=$(_codex_yq) || return 1
   "$yq_bin" eval --input-format toml '.' "$dst" >/dev/null 2>&1 || return 0
   json=$(mktemp) || return 1
   if ! "$yq_bin" eval --input-format toml --output-format json \
-    'del(.profiles) | del(.profile)' "$dst" >"$json"; then
+    'del(.profiles) | del(.profile) |
+      del(.mcp_servers.github | select(
+        .url == "https://api.githubcopilot.com/mcp/" and
+        .bearer_token_env_var == "CODEX_GITHUB_PERSONAL_ACCESS_TOKEN"))' \
+    "$dst" >"$json"; then
     rm -f "$json"
     return 1
   fi
@@ -437,8 +447,9 @@ _codex_prune_legacy_inline_profiles() {
     return 1
   fi
   rm -f "$json"
-  if [[ $(cksum <"$dst") != "$read_bytes" ]]; then
-    # Codex saved its config meanwhile; the next update prunes it.
+  # Nothing to remove (the name also occurs in a server that stays), or Codex
+  # saved its config meanwhile; the next update prunes it then.
+  if cmp -s "$out" "$dst" || [[ $(cksum <"$dst") != "$read_bytes" ]]; then
     rm -f "$out"
     return 0
   fi
@@ -504,7 +515,7 @@ dot_codex_config_merge() {
   # Run it before both provider preflight and the cache fast path so stale
   # policy cannot survive an otherwise skipped or partially unavailable update.
   _codex_prune_retired_profiles || return 1
-  _codex_prune_legacy_inline_profiles "$dst" || return 1
+  _codex_prune_retired_settings "$dst" || return 1
 
   trust_helper="$(dot_hook_family codex/refresh-trust.py)"
 
