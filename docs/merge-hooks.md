@@ -10,6 +10,29 @@ The `zz-codex-trust-prune` serial barrier prunes stale Codex project-trust
 entries from `~/.codex/config.toml` after the `codex` hook has merged that
 file; its `zz-` name and barrier scheduling keep it from racing that merge.
 
+## AgentGuard
+
+AgentGuard's guards refuse a tool call when they cannot start, and the refusal
+shows the line in `~/.config/agentguard/repair-hint`: run `dot update`. So that
+an update itself never causes one, guards run from a complete copy of AgentGuard
+that is switched atomically (`support/live-copy` in that repository). The Shdeps
+hook `cgraf78/agentguard.sh` publishes a new copy right after each update of the
+checkout. The `agentguard` merge hook publishes one when the copy is missing,
+damaged, or stale for another reason, for example after a manual `git pull` in a
+development clone, whose guards keep running the previous version until then.
+Guards run what is committed there, not local edits. `dot doctor` compares the
+two.
+
+Guards use the copy whatever its version. To roll this integration back, roll
+back AgentGuard first, or delete `.git/agentguard-live` in its checkout: without
+these hooks nothing would refresh the copy. When AgentGuard goes back to a
+version whose guards do not confirm an allowed call, every guarded call is
+refused until that `dot update` has registered the older commands, and in open
+sessions until they are restarted. For the same reason, look at old AgentGuard
+commits in a linked worktree, not in the clone that is installed. To stop installing AgentGuard while
+keeping this overlay, remove its hook commands from the runtimes first, because
+they refuse every guarded call once the program is gone.
+
 ## GitHub transport
 
 `github-transport/policy.d/default.replace/60-dev.conf` sets `transport=ssh`

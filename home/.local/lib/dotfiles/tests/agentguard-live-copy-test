@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# agentguard-live-copy-test - who publishes the copy AgentGuard's guards run
+# from, and the repair text that a refused tool call shows.
+
+set -o pipefail
+export NO_COLOR=1
+
+# shellcheck source=dev/helpers.sh
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh"
+source_home=$(_dev_repo_root)/home
+
+work=$(_tmpdir)
+calls=$work/calls
+stub_root=$work/agentguard
+stub_publisher=$stub_root/support/live-copy
+mkdir -p "$stub_root/support"
+cat >"$stub_publisher" <<'SH'
+printf '%s\n' "$1" >>"$DOT_TEST_LIVE_COPY_CALLS"
+case $1 in
+  status) [[ $DOT_TEST_LIVE_COPY_STATE == current ]] ;;
+  publish) exit "$DOT_TEST_LIVE_COPY_PUBLISH_STATUS" ;;
+esac
+SH
+export DOT_TEST_LIVE_COPY_CALLS=$calls DOT_TEST_LIVE_COPY_STATE=current
+export DOT_TEST_LIVE_COPY_PUBLISH_STATUS=0
+
+echo '=== shdeps hook ==='
+installed=1
+# shellcheck disable=SC2329 # The hook calls it.
+shdeps_dep_root() {
+  [[ $installed == 1 && $* == cgraf78/agentguard ]] || return 1
+  printf '%s\n' "$stub_root"
+}
+# shellcheck disable=SC2329 # The hook calls it.
+shdeps_warn() { printf '%s\n' "$*" >>"$work/shdeps-warnings"; }
+_assert_eq 'the hook file carries the name of the AgentGuard dependency' cgraf78/agentguard \
+  "$(awk '$1 == "cgraf78/agentguard" { print $1 }' "$source_home/.config/shdeps/30-dev.conf")"
+# shellcheck source=/dev/null
+. "$source_home/.config/shdeps/hooks.d/cgraf78/agentguard.sh"
+: >"$calls"
+post cgraf78/agentguard
+_assert_file_content 'an update always publishes, without asking first' publish "$calls"
+DOT_TEST_LIVE_COPY_PUBLISH_STATUS=1
+post cgraf78/agentguard
+_assert_exit 'a failed publish fails the hook, so that shdeps retries it' 1 "$?"
+_assert_contains 'a failed publish says so' AgentGuard "$(cat "$work/shdeps-warnings" 2>/dev/null)"
+mv "$stub_publisher" "$work/saved"
+post cgraf78/agentguard
+_assert_exit 'an AgentGuard without a publisher is no failure' 0 "$?"
+mv "$work/saved" "$stub_publisher"
+installed=0
+post cgraf78/agentguard
+_assert_exit 'a checkout that cannot be found fails the hook' 1 "$?"
+unset -f post shdeps_dep_root
+installed=1
+
+echo '=== merge hook ==='
+warnings=$work/warnings
+# shellcheck disable=SC1090 # The library of this checkout.
+dot_hook_source() { [[ $1 != merge-hooks.d/lib/agentguard.sh ]] || . "$source_home/.local/lib/dotfiles/$1"; }
+_dot_tool_any_command() { [[ $installed == 1 && $* == agent-hook-pre-bash ]]; }
+dot_hook_log() { :; }
+dot_hook_warn() { printf '%s\n' "$*" >>"$warnings"; }
+has_publisher=1
+dot_shdeps_dep_file() {
+  [[ $has_publisher == 1 && $* == 'cgraf78/agentguard support/live-copy' ]] || return 1
+  printf '%s\n' "$stub_publisher"
+}
+# shellcheck source=/dev/null
+. "$source_home/.local/lib/dotfiles/merge-hooks.d/agentguard.sh"
+: >"$calls"
+merge
+_assert_exit 'a current copy: success' 0 "$?"
+_assert_file_content 'a current copy: nothing is published' status "$calls"
+DOT_TEST_LIVE_COPY_STATE=damaged
+DOT_TEST_LIVE_COPY_PUBLISH_STATUS=0
+: >"$calls"
+merge
+_assert_exit 'a damaged copy: success' 0 "$?"
+_assert_file_content 'a damaged copy: published again' $'status\npublish' "$calls"
+_assert_file_missing 'a repaired copy: no warning' "$warnings"
+DOT_TEST_LIVE_COPY_PUBLISH_STATUS=1
+merge
+_assert_exit 'a failed publish: the hook fails' 1 "$?"
+_assert_contains 'a failed publish: a warning says so' 'cannot copy AgentGuard' "$(cat "$warnings")"
+has_publisher=0
+: >"$calls"
+merge
+_assert_exit 'an AgentGuard without a publisher: success' 0 "$?"
+installed=0
+merge
+_assert_exit 'no AgentGuard: success' 0 "$?"
+_assert_file_content 'neither runs anything' '' "$calls"
+
+echo '=== repair text ==='
+_assert_eq 'a refused tool call names the repair, in one line' \
+  'Ask the user to run "dot update" in their own terminal.' \
+  "$(cat "$source_home/.config/agentguard/repair-hint")"
+
+_test_summary

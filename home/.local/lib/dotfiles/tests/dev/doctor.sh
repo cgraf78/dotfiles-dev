@@ -474,6 +474,36 @@ PLUGIN
   mv "$reg_home/plugin.js" "$reg_home/.config/opencode/plugins/dotfiles-agentguard.js"
   rm -f "$reg_bin/opencode"
 
+  # The copy that AgentGuard's guards run from. AgentGuard's own publisher
+  # answers; the stub gives each answer it can give.
+  copy_home=$(_tmpdir)
+  copy_root="$copy_home/share/agentguard"
+  mkdir -p "$copy_home/.local/bin" "$copy_root/bin" "$copy_root/support"
+  _copy_records() {
+    printf '%s\n' "$1" >"$copy_root/support/live-copy"
+    HOME="$copy_home" _doctor_records _dr_check_agentguard_live_copy
+  }
+  result=$(_copy_records "echo 'stale 1 2'")
+  _assert_eq 'Guard copy: no row without an installed AgentGuard' '' "$result"
+  ln -s "$copy_root/bin/agent-hook-pre-bash" "$copy_home/.local/bin/agent-hook-pre-bash"
+  old=1111111111111111111111111111111111111111
+  new=2222222222222222222222222222222222222222
+  _assert_contains 'Guard copy: current' $'ok\tAgentGuard guards run the installed version\t2222222222' \
+    "$(_copy_records "echo 'current $new $new'")"
+  _assert_contains 'Guard copy: another version than the checkout' \
+    $'warn\tAgentGuard guards run another version\tcopy of 1111111111, installed 2222222222; run \'dot update\'' \
+    "$(_copy_records "echo 'stale $old $new'; exit 1")"
+  _assert_contains 'Guard copy: missing' $'warn\tAgentGuard guards have no copy of their own' \
+    "$(_copy_records "echo 'missing - $new'; exit 1")"
+  _assert_contains 'Guard copy: damaged' $'fail\tAgentGuard guards run a damaged copy\t' \
+    "$(_copy_records "echo 'damaged $new $new'; exit 1")"
+  _assert_eq 'Guard copy: a linked worktree has none' '' "$(_copy_records "echo 'unused - $new'")"
+  _assert_contains 'Guard copy: no answer' $'warn\tAgentGuard guard copy unchecked' \
+    "$(_copy_records 'exit 3')"
+  rm "$copy_root/support/live-copy"
+  _assert_eq 'Guard copy: an AgentGuard without a publisher has no row' '' \
+    "$(HOME="$copy_home" _doctor_records _dr_check_agentguard_live_copy)"
+
   printf '#!/usr/bin/env bash\nexit 0\n' >"$doctor_bin/grok"
   chmod +x "$doctor_bin/grok"
   grok_compat_path="$doctor_bin:$DOT_TEST_SYSTEM_PATH"

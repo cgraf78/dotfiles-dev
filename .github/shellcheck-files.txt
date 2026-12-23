@@ -1,6 +1,7 @@
 # type<TAB>path
 program	dot/profile-deactivate
 program	home/.config/shdeps/hooks.d/cargo.sh
+program	home/.config/shdeps/hooks.d/cgraf78/agentguard.sh
 program	home/.config/shdeps/hooks.d/clangd.sh
 program	home/.config/shdeps/hooks.d/cmake-language-server.sh
 program	home/.config/shdeps/hooks.d/cmakelang.sh
@@ -39,6 +40,7 @@ program	home/.local/lib/dotfiles/git-hooks/pre-push
 program	home/.local/lib/dotfiles/git-hooks/prepare-commit-msg
 program	home/.local/lib/dotfiles/git-hooks/sley-commit-gate
 program	home/.local/lib/dotfiles/git-hooks/sley-provider-hook
+program	home/.local/lib/dotfiles/merge-hooks.d/agentguard.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/cargo.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/checkrun-nvim.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/claude.sh
@@ -65,6 +67,7 @@ program	home/.local/lib/dotfiles/merge-hooks.d/vscode.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/zz-codex-trust-prune.serial.sh
 program	home/.local/lib/dotfiles/sley-hooks/validate-commit-msg
 program	home/.local/lib/dotfiles/tests/agent-yolo-wrappers-test
+program	home/.local/lib/dotfiles/tests/agentguard-live-copy-test
 program	home/.local/lib/dotfiles/tests/android-dev-ci-smoke
 program	home/.local/lib/dotfiles/tests/cargo-job-cap-test
 program	home/.local/lib/dotfiles/tests/dev-codex-merges-test
