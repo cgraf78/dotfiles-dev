@@ -255,6 +255,21 @@ SH
   check_equal 'Explicit dev environment overrides survive Bash loading' \
     'explicit-gh|explicit-github|explicit-codex|0|0|0' "$override_output"
 
+  # Agents that start without this environment read the same settings from a
+  # file. If the two drift, those agents guard something else, or nothing.
+  mkdir -p "$shell_fixture/.dotfiles"
+  # shellcheck disable=SC2016 # Expansion belongs to the isolated child shell.
+  protected_env=$("${DOT_TEST_ENV_CLEAN[@]}" HOME="$shell_fixture" PATH="$shell_bin:$DOT_TEST_SYSTEM_PATH" \
+    bash -c '. "$1"; for name in ${!AGENTGUARD_PROTECTED_BARE_GIT_@}; do printf "%s=%s\n" "$name" "${!name}"; done' \
+    _ "$root/.config/shell/env.d/70-dev.sh" | sort)
+  protected_file=$(sed -e '/^#/d' -e '/^$/d' -e "s#=~#=$shell_fixture#" \
+    "$root/.config/agentguard/protected-git.conf" | sort)
+  rmdir "$shell_fixture/.dotfiles"
+  check_contains_value 'Shell environment protects the base dotfiles repository' \
+    "AGENTGUARD_PROTECTED_BARE_GIT_DIR=$shell_fixture/.dotfiles" "$protected_env"
+  check_equal 'Agents without the shell environment get the same protection' \
+    "$protected_env" "$protected_file"
+
   # Converted exports go through base's _shell_env_set. Without it (a base
   # checkout that predates the helper) they stay plain exports; with a stub
   # of its fill-only contract (keep any set value) a caller's values survive.
