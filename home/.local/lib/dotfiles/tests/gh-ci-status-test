@@ -139,7 +139,8 @@ if [[ $1 == api && $2 == -X && $3 == GET ]]; then
       ;;
     */commits/*/check-runs)
       jq_program "$@" >"$GH_STUB_CHECKS_JQ_CAPTURE"
-      [[ ! -f $dir/$repo.checks.fail ]] || exit 1
+      # gh prints the reply of a failed request.
+      [[ ! -f $dir/$repo.checks.fail ]] || { cat "$dir/$repo.checks.fail"; exit 1; }
       counter=$dir/$repo.checks.count
       count=$(($(cat "$counter" 2>/dev/null || echo 0) + 1))
       printf '%s\n' "$count" >"$counter"
@@ -603,6 +604,16 @@ _rec meta true >"$unread_sched/unread.required"
 out=$(RECORDS=$unread_records SCHED_DIR=$unread_sched run --porcelain 2>&1)
 _assert_exit "no answer: an answer that leaves the result open is no failure" 0 "$?"
 _assert_contains "no answer: and does not change the state" $'state=pass\n' "$out"
+{
+  _rec meta true
+  _rec required Required 15368
+} >"$unread_sched/unread.required"
+printf '%s\n' '{"message":"Resource not accessible by personal access token","status":"403"}' >"$unread_sched/unread.checks.fail"
+RECORDS=$unread_records SCHED_DIR=$unread_sched run >/dev/null 2>&1
+_assert_exit "no answer: a token without access is no failure" 0 "$?"
+printf '%s\n' '{"message":"API rate limit exceeded","status":"403"}' >"$unread_sched/unread.checks.fail"
+RECORDS=$unread_records SCHED_DIR=$unread_sched run >/dev/null 2>&1
+_assert_exit "no answer: a rate limit is one" 1 "$?"
 
 echo "=== missing rollup visibility ==="
 

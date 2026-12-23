@@ -606,6 +606,17 @@ _head_worst() {
   fi
 }
 
+# Set the head's result after a query failed; $1 is what it printed, which for
+# an HTTP error is GitHub's reply. A refusal that lasts until the token or the
+# repository changes is an answer (lookup-error). Anything else, such as a
+# rate limit or no connection, is none (read-error).
+_head_unread() {
+  _head_state=none _head_reason=read-error
+  case $1 in
+    *'"Resource not accessible by '* | *'"status":"404"'*) _head_reason=lookup-error ;;
+  esac
+}
+
 # Set _head_state and _head_reason to the best supported state of the head's
 # own checks for a commit whose GraphQL rollup is null. Lookup failures stay
 # visible as unknown; missing required contexts never become a pass merely
@@ -618,7 +629,7 @@ _head_own() {
   local protected='' count=0 found overall=pass
   if ! required=$(_gh api -X GET "repos/$_owner/$repo/branches/$branch" \
     --jq "$_required_jq" 2>/dev/null); then
-    _head_state=none _head_reason=read-error
+    _head_unread "$required"
     return
   fi
   while IFS= read -r requirement; do
@@ -653,12 +664,12 @@ _head_own() {
   fi
   if ! checks=$(_gh api -X GET --paginate "repos/$_owner/$repo/commits/$oid/check-runs" \
     -f filter=latest -F per_page=100 --jq "$_head_checks_jq" 2>/dev/null); then
-    _head_state=none _head_reason=read-error
+    _head_unread "$checks"
     return
   fi
   if ! statuses=$(_gh api -X GET --paginate "repos/$_owner/$repo/commits/$oid/statuses" \
     -F per_page=100 --jq "$_head_statuses_jq" 2>/dev/null); then
-    _head_state=none _head_reason=read-error
+    _head_unread "$statuses"
     return
   fi
   while IFS= read -r requirement; do
