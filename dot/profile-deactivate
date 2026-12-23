@@ -24,8 +24,8 @@ _DEV_DEACTIVATE_CARGO_JOBS_LIBRARY=$REPLY
 # shellcheck source=/dev/null
 . "$_DEV_DEACTIVATE_PROFILE_STATE_LIBRARY" ||
   return
-# The OpenCode ownership marker lives with the rest of the dev-owned
-# AgentGuard adapter, which is no longer linked once the profile retires.
+# The adapters' ownership markers live with the rest of the dev-owned
+# AgentGuard helpers, which are no longer linked once the profile retires.
 # shellcheck source=/dev/null
 . "$_DEV_DEACTIVATE_AGENTGUARD_LIBRARY" ||
   return
@@ -93,18 +93,16 @@ _dev_deactivate_sapling() {
   fi
 }
 
-_dev_deactivate_opencode() {
-  local plugin=$HOME/.config/opencode/plugins/dotfiles-agentguard.js first=''
-  local generation
-  [[ -e $plugin || -L $plugin ]] || return 0
-  [[ -f $plugin && ! -L $plugin ]] || return 0
-  generation=$(dot_file_generation "$plugin") || return 1
-  IFS= read -r first <"$plugin" || true
-  if [[ $first != "$(dot_agentguard_opencode_marker)" ]]; then
-    [[ $(dot_file_generation "$plugin") == "$generation" ]]
+# Remove AgentGuard's JavaScript adapter for one agent, if it is ours.
+_dev_deactivate_adapter() {
+  local agent=$1 file=$2 generation
+  [[ -f $file && ! -L $file ]] || return 0
+  generation=$(dot_file_generation "$file") || return 1
+  if ! dot_agentguard_adapter_managed "$agent" "$file"; then
+    [[ $(dot_file_generation "$file") == "$generation" ]]
     return
   fi
-  dot_remove_if_generation "$plugin" "$generation"
+  dot_remove_if_generation "$file" "$generation"
 }
 
 _dev_deactivate_agent_json() {
@@ -243,7 +241,10 @@ deactivate() {
   dev_profile_state_retire_all || return 1
   _dev_deactivate_git_include || status=1
   _dev_deactivate_sapling || status=1
-  _dev_deactivate_opencode || status=1
+  _dev_deactivate_adapter opencode \
+    "$HOME/.config/opencode/plugins/dotfiles-agentguard.js" || status=1
+  _dev_deactivate_adapter pi \
+    "$HOME/.pi/agent/extensions/dotfiles-agentguard.js" || status=1
   _dev_deactivate_gstack || status=1
   _dev_deactivate_checkrun_nvim || status=1
   _dev_deactivate_cargo_jobs || status=1

@@ -108,7 +108,7 @@ _dr_probe_ok() {
 
 # Every agent runtime the dev merge hooks register AgentGuard for, as
 # command|display name|config format|config path relative to HOME. Keep this
-# aligned with merge-hooks.d/{claude,codex,muse,gemini,grok,opencode}.sh: the
+# aligned with merge-hooks.d/{claude,codex,muse,gemini,grok,opencode,pi}.sh: the
 # command is the presence probe those hooks use, and the path is the file they
 # write. A merge that fails only warns and leaves the agent's last config in
 # place, so this table is what notices an agent running without its guards.
@@ -119,6 +119,7 @@ _DR_AGENTGUARD_REGISTRATIONS=(
   'gemini|Gemini CLI|json|.gemini/settings.json'
   'grok|Grok|json|.grok/hooks/agentguard.json'
   'opencode|OpenCode|plugin|.config/opencode/plugins/dotfiles-agentguard.js'
+  'pi|Pi|plugin|.pi/agent/extensions/dotfiles-agentguard.js'
 )
 # Agent config folders the dev merge hooks also write, beyond the folder of
 # each registration above: grok-config.sh writes ~/.grok/config.toml.
@@ -153,7 +154,7 @@ _dr_check_agent_config_temporaries() {
 # tomllib parse exactly what the agents parse; tomllib needs Python 3.11, so an
 # older interpreter still lists Codex's commands (and line-matches the
 # features.hooks switch) but reports the TOML syntax as unverified instead of
-# guessing. Args: plugin marker, then agent/kind/path triples.
+# guessing. Args: agent/kind/path/marker groups; only a plugin has a marker.
 _dr_agentguard_inspect() {
   # -I: ignore PYTHONPATH and the cwd (the worker runs in HOME), so a stray
   # ~/json.py cannot shadow the standard library.
@@ -233,9 +234,9 @@ def disabled_reason(document):
     return ""
 
 
-marker, triples = sys.argv[1], sys.argv[2:]
-for index in range(0, len(triples), 3):
-    agent, kind, path = triples[index : index + 3]
+groups = sys.argv[1:]
+for index in range(0, len(groups), 4):
+    agent, kind, path, marker = groups[index : index + 4]
     status, detail, sources, document = "ok", "", [], None
     try:
         with open(path, encoding="utf-8") as handle:
@@ -297,7 +298,7 @@ _DR_AGENTGUARD_INSPECTOR_HINT="rerun 'dot doctor'; if it persists, check that ea
 # command performs. Agents that are not installed get no row, matching the
 # merge hooks, which skip them too.
 _dr_check_agentguard_registrations() {
-  local entry agent label kind relative config marker='' output status=0
+  local entry agent label kind relative config marker output status=0
   local result_agent result detail names name display index=0
   local -a queued=() queued_labels=() queued_configs=() missing=() name_list=()
 
@@ -306,6 +307,7 @@ _dr_check_agentguard_registrations() {
     command -v "$agent" >/dev/null 2>&1 || continue
     config=$HOME/$relative
     display=$(_dr_tilde "$config")
+    marker=''
     if [[ ! -e $config ]]; then
       # The merge hooks rebuild a dangling config link like a missing file.
       [[ ! -L $config ]] || display+=' is a broken link'
@@ -320,9 +322,9 @@ _dr_check_agentguard_registrations() {
           "$_DR_AGENTGUARD_UNMANAGED_HINT"
         continue
       fi
-      marker=$(dot_agentguard_opencode_marker)
+      marker=$(dot_agentguard_adapter_marker "$agent")
     fi
-    queued+=("$agent" "$kind" "$config")
+    queued+=("$agent" "$kind" "$config" "$marker")
     queued_labels+=("$label")
     queued_configs+=("$display")
   done
@@ -337,7 +339,7 @@ _dr_check_agentguard_registrations() {
   fi
   # Keep stderr out of the protocol stream: an interpreter warning there would
   # otherwise misalign every result line.
-  output=$(_dr_agentguard_inspect "$marker" "${queued[@]}" 2>/dev/null) || status=$?
+  output=$(_dr_agentguard_inspect "${queued[@]}" 2>/dev/null) || status=$?
   if ((status != 0)); then
     _dr_dev_row warn 'AgentGuard hook registration unchecked' "python3 exited $status" \
       "$_DR_AGENTGUARD_INSPECTOR_HINT"
@@ -347,7 +349,7 @@ _dr_check_agentguard_registrations() {
   while IFS=$'\x1f' read -r result_agent result detail names; do
     label=${queued_labels[index]:-}
     display=${queued_configs[index]:-}
-    agent=${queued[index * 3]:-}
+    agent=${queued[index * 4]:-}
     index=$((index + 1))
     # The inspector answers in queue order; a mismatch means its output was
     # not the protocol above, so say so rather than misattribute a result.
@@ -405,6 +407,107 @@ _dr_check_agentguard_registrations() {
   ((index == ${#queued_labels[@]})) ||
     _dr_dev_row warn 'AgentGuard hook registration unchecked' 'inspector output was truncated' \
       "$_DR_AGENTGUARD_INSPECTOR_HINT"
+}
+
+# The first Pi with the events that AgentGuard's extension needs. An older one
+# ignores event names it does not know, without a word.
+_DR_PI_MINIMUM=1.2.0
+
+# Print why Pi would not load the guard from its extension directory, or nothing.
+# These are the rules of Pi's own loader; the guard's file itself can be fine.
+_dr_pi_extension_hidden() {
+  local agent_dir=$HOME/.pi/agent name line entry listed=''
+  local directory=$agent_dir/extensions
+  local guard=$directory/dotfiles-agentguard.js
+  if [[ -n ${PI_CODING_AGENT_DIR:-} && ! $PI_CODING_AGENT_DIR -ef $agent_dir ]]; then
+    printf 'PI_CODING_AGENT_DIR points to %s' "$(_dr_tilde "$PI_CODING_AGENT_DIR")"
+    return
+  fi
+  # shellcheck disable=SC2094 # The loop only prints the name of what it reads.
+  for name in .gitignore .ignore .fdignore; do
+    [[ -f $directory/$name ]] || continue
+    while IFS= read -r line || [[ -n $line ]]; do
+      line=${line%$'\r'}
+      case $line in
+        '' | '#'* | node_modules | node_modules/) ;;
+        *)
+          printf '%s ignores %s' "$(_dr_tilde "$directory/$name")" "$line"
+          return
+          ;;
+      esac
+    done <"$directory/$name"
+  done
+  if command -v jq >/dev/null 2>&1; then
+    # Pi loads what package.json names, as far as it exists, and nothing else.
+    while IFS= read -r entry; do
+      [[ $entry == /* ]] || entry=$directory/$entry
+      [[ -e $entry ]] || continue
+      listed=other
+      [[ $entry -ef $guard ]] || continue
+      listed=guard
+      break
+    done < <(jq -r '.pi.extensions[]? | strings' "$directory/package.json" 2>/dev/null)
+    if [[ $listed == other ]]; then
+      printf '%s names other extensions' "$(_dr_tilde "$directory/package.json")"
+      return
+    fi
+    # `-` and `+` name one file, `!` is a pattern, and the later kind wins: `!`,
+    # then `+`, then `-`. A pattern with wildcards counts as a match.
+    # shellcheck disable=SC2016 # jq expands $guard.
+    if jq -e --arg guard "$guard" --arg home "$HOME/" '
+      def names: sub("^~/"; $home) | ltrimstr("./") | . == "extensions/dotfiles-agentguard.js" or . == $guard;
+      def matches: names or . == "dotfiles-agentguard.js" or test("^!|[*?{\\[(]");
+      [.extensions[]? | strings] as $all
+      | any($all[]; startswith("-") and (.[1:] | names))
+        or (any($all[]; startswith("!") and (.[1:] | matches))
+          and (any($all[]; startswith("+") and (.[1:] | names)) | not))
+      ' "$agent_dir/settings.json" >/dev/null 2>&1; then
+      printf 'an "extensions" entry in %s excludes it' "$(_dr_tilde "$agent_dir/settings.json")"
+      return
+    fi
+  fi
+  [[ -z $listed ]] || return 0
+  for name in index.ts index.js; do
+    [[ -e $directory/$name ]] || continue
+    printf '%s hides every other file' "$(_dr_tilde "$directory/$name")"
+    return
+  done
+}
+
+# Succeed when dotted version $1 is at least $2.
+_dr_version_at_least() {
+  local -a have want
+  local index
+  IFS=. read -r -a have <<<"$1"
+  IFS=. read -r -a want <<<"$2"
+  for index in 0 1 2; do
+    ((10#${have[index]:-0} == 10#${want[index]:-0})) && continue
+    ((10#${have[index]:-0} > 10#${want[index]:-0}))
+    return
+  done
+}
+
+# An installed guard file does not mean that Pi runs it. Report what keeps Pi
+# from loading it; the registration table reports a file that is not there.
+_dr_check_pi_extension() {
+  local file=$HOME/.pi/agent/extensions/dotfiles-agentguard.js reason output version=''
+  command -v pi >/dev/null 2>&1 || return 0
+  dot_agentguard_adapter_managed pi "$file" || return 0
+  reason=$(_dr_pi_extension_hidden)
+  if [[ -n $reason ]]; then
+    _dr_dev_row warn 'Pi may run without AgentGuard' "$reason" \
+      "change that, then run 'dot doctor' again: because of it Pi skips the guard's file"
+  fi
+  output=$(PI_OFFLINE=1 _dr_dev_bounded 10 pi --version </dev/null 2>/dev/null) || output=''
+  # A launcher can print lines of its own first.
+  [[ ${output##*$'\n'} =~ ([0-9]+\.[0-9]+\.[0-9]+) ]] && version=${BASH_REMATCH[1]}
+  if [[ -z $version ]]; then
+    _dr_dev_row warn 'Pi version unknown' "'pi --version' gave no version" \
+      "AgentGuard needs Pi $_DR_PI_MINIMUM or later: check it by hand"
+  elif ! _dr_version_at_least "$version" "$_DR_PI_MINIMUM"; then
+    _dr_dev_row fail 'Pi is too old for AgentGuard' "$version, needs $_DR_PI_MINIMUM" \
+      'update Pi: this version ignores the guard without a word'
+  fi
 }
 
 # Report whether the copy that AgentGuard's guards run from matches the
@@ -649,6 +752,7 @@ _dr_check_agent_tooling() {
   # hm may wait on a network mount, so it runs alongside everything else.
   _dr_hive_memory_start "$results"
   _dr_check_agentguard_registrations
+  _dr_check_pi_extension
   _dr_check_agentguard_live_copy
   _dr_check_grok_compat
   _dr_check_agent_hook_probes "$results"
