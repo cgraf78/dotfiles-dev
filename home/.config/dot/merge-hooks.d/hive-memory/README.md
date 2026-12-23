@@ -11,5 +11,9 @@ an absolute `XDG_CONFIG_HOME`, then `~/.config/hive-memory/config.toml`. The
 hook asks Hive for the effective store so a sibling `config.local.toml`
 override is honored without duplicating Hive's layering rules in shell.
 
+The hook never creates a store under `~/gdrive`. It only warns when there is
+none, because an unmounted drive looks the same as an empty one. Create the
+first store of a new drive by hand with `hm stores init NAME --root ROOT`.
+
 The executable hook implementation lives at
 `~/.local/lib/dotfiles/merge-hooks.d/hive-memory.sh`.

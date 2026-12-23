@@ -129,13 +129,18 @@ _hive_memory_init_default_store() {
 
   [[ "$available" == true ]] && return 0
 
-  # Do not create a cloud-drive mount itself. Configs under ~/gdrive are personal
-  # overlay policy; if that sync root is absent, warn and leave recovery to the
-  # user. Non-cloud roots can be initialized normally so future base or overlay
-  # configs are not forced into the same storage shape.
+  # Never create a store under ~/gdrive. A mount folder that is not mounted looks
+  # like an empty drive: a store made there takes the writes that hm would keep in
+  # its outbox, and the mount then hides them. The real store arrives with the
+  # drive, so only its very first creation needs a command by hand. Other roots
+  # are initialized normally, so future configs are not forced into this shape.
   local cloud_root
-  if cloud_root=$(_hive_memory_cloud_root_for "$root") && [[ ! -d "$cloud_root" ]]; then
-    _hive_memory_warn "cloud root not available: $cloud_root"
+  if cloud_root=$(_hive_memory_cloud_root_for "$root"); then
+    if [[ -d "$cloud_root" ]]; then
+      _hive_memory_warn "no store at $root: check that the drive is mounted"
+    else
+      _hive_memory_warn "cloud root not available: $cloud_root"
+    fi
     return 0
   fi
 

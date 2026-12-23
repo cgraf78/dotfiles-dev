@@ -1757,32 +1757,32 @@ TOML
     "" "$_hive_empty_explicit_config"
 
   unset HIVE_MEMORY_CONFIG XDG_CONFIG_HOME
-  mkdir -p "$TEST_HOME/.config/hive-memory" "$TEST_HOME/gdrive"
+  mkdir -p "$TEST_HOME/.config/hive-memory"
   _write_hive_personal_config
   export HIVE_MEMORY_STORES_SHOW_JSON
   HIVE_MEMORY_STORES_SHOW_JSON=$(_hive_show_json personal \
-    "$TEST_HOME/gdrive/hive-memory/personal" "Personal memory" private false)
+    "$TEST_HOME/hive-store/personal" "Personal memory" private false)
   : >"$_HIVE_LOG"
   _run_hive_merge 2>/dev/null
   _assert_file_exists "hive hook: initializes configured default store" \
-    "$TEST_HOME/gdrive/hive-memory/personal/manifest.toml"
+    "$TEST_HOME/hive-store/personal/manifest.toml"
   _assert_contains "hive hook: checks managed config cheaply" \
     "--config $TEST_HOME/.config/hive-memory/config.toml stores list --json" \
     "$(cat "$_HIVE_LOG")"
   _assert_not_contains "hive hook: skips update-time doctor" \
     "doctor --quick" "$(cat "$_HIVE_LOG")"
 
-  rm -rf "$TEST_HOME/gdrive/hive-memory/personal"
+  rm -rf "$TEST_HOME/hive-store/personal"
   cat >"$TEST_HOME/.config/hive-memory/config.local.toml" <<'TOML'
 [stores.personal]
-root = "${HOME}/gdrive/hive-memory/personal"
+root = "${HOME}/hive-store/personal"
 TOML
   HIVE_MEMORY_STORES_SHOW_JSON=$(_hive_show_json personal \
-    "$TEST_HOME/gdrive/hive-memory/personal" "Personal memory" private false)
+    "$TEST_HOME/hive-store/personal" "Personal memory" private false)
   : >"$_HIVE_LOG"
   _run_hive_merge 2>/dev/null
   _assert_file_exists "hive hook: initializes effective layered store root" \
-    "$TEST_HOME/gdrive/hive-memory/personal/manifest.toml"
+    "$TEST_HOME/hive-store/personal/manifest.toml"
   _assert_contains "hive hook: asks Hive for effective layered store config" \
     "--config $TEST_HOME/.config/hive-memory/config.toml stores show --json" \
     "$(cat "$_HIVE_LOG")"
@@ -1795,7 +1795,7 @@ TOML
   _assert_contains "hive hook: preserves provider-resolved root bytes" \
     "stores init personal --root $_HIVE_LITERAL_ROOT" "$(cat "$_HIVE_LOG")"
 
-  rm -rf "$TEST_HOME/gdrive/hive-memory/personal"
+  rm -rf "$TEST_HOME/hive-store"
   export HIVE_MEMORY_STORES_SHOW_RC=7
   : >"$_HIVE_LOG"
   _hive_invalid_layer_output=$(_run_hive_merge 2>&1)
@@ -1924,7 +1924,17 @@ TOML
     "--config $TEST_HOME/.config/hive-memory/config.toml stores list --json" \
     "$(cat "$_HIVE_LOG")"
 
+  # The folder of an unmounted drive is there and empty.
   mkdir -p "$TEST_HOME/gdrive"
+  : >"$_HIVE_LOG"
+  _hive_unmounted_output=$(_run_hive_merge 2>&1)
+  _assert_contains "hive hook: unmounted drive folder warns" \
+    "no store at $TEST_HOME/gdrive/hive-memory/personal" "$_hive_unmounted_output"
+  _assert_not_contains "hive hook: unmounted drive folder gets no store" \
+    "stores init" "$(cat "$_HIVE_LOG")"
+  _assert_eq "hive hook: unmounted drive folder stays empty" \
+    "" "$(ls -A "$TEST_HOME/gdrive")"
+
   : >"$_HIVE_LOG"
   export HIVE_MEMORY_STORES_LIST_RC=7
   _hive_config_fail_output=$(_run_hive_merge 2>&1)
