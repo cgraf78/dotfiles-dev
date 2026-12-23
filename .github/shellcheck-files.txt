@@ -40,6 +40,7 @@ program	home/.local/lib/dotfiles/git-hooks/pre-push
 program	home/.local/lib/dotfiles/git-hooks/prepare-commit-msg
 program	home/.local/lib/dotfiles/git-hooks/sley-commit-gate
 program	home/.local/lib/dotfiles/git-hooks/sley-provider-hook
+program	home/.local/lib/dotfiles/merge-hooks.d/agent-privacy.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/agentguard.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/cargo.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/checkrun-nvim.sh
@@ -67,6 +68,7 @@ program	home/.local/lib/dotfiles/merge-hooks.d/superpowers.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/vscode.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/zz-codex-trust-prune.serial.sh
 program	home/.local/lib/dotfiles/sley-hooks/validate-commit-msg
+program	home/.local/lib/dotfiles/tests/agent-privacy-test
 program	home/.local/lib/dotfiles/tests/agent-yolo-wrappers-test
 program	home/.local/lib/dotfiles/tests/agentguard-live-copy-test
 program	home/.local/lib/dotfiles/tests/android-dev-ci-smoke

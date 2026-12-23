@@ -10,6 +10,14 @@ The `zz-codex-trust-prune` serial barrier prunes stale Codex project-trust
 entries from `~/.codex/config.toml` after the `codex` hook has merged that
 file; its `zz-` name and barrier scheduling keep it from racing that merge.
 
+## Private agent folders
+
+The `agent-privacy` hook closes coding agents' own folders to other accounts:
+`~/.claude`, `~/.codex`, `~/.grok`, `~/.pi`, the `muse` and `opencode` data
+folders, and `~/.claude.json`. Session transcripts there hold whatever an agent
+saw, and most runtimes create them with the default umask. Only the top folder's
+mode changes, which covers everything inside it. A linked folder is left alone.
+
 ## AgentGuard
 
 AgentGuard's guards refuse a tool call when they cannot start, and the refusal
