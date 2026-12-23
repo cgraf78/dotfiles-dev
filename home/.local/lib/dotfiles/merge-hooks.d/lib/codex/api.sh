@@ -414,8 +414,11 @@ _inject_codex_home_trust() {
 }
 
 _codex_prune_legacy_inline_profiles() {
-  local dst=$1 yq_bin json out
-  [[ -s $dst ]] || return 0
+  local dst=$1 yq_bin json out read_bytes
+  # Rewriting the live file can drop a setting Codex saves meanwhile, so do it
+  # only for a file that may have a legacy key, in any spelling.
+  [[ -s $dst ]] && grep -q 'profile' "$dst" || return 0
+  read_bytes=$(cksum <"$dst") || return 1
   yq_bin=$(_codex_yq) || return 1
   "$yq_bin" eval --input-format toml '.' "$dst" >/dev/null 2>&1 || return 0
   json=$(mktemp) || return 1
@@ -434,6 +437,11 @@ _codex_prune_legacy_inline_profiles() {
     return 1
   fi
   rm -f "$json"
+  if [[ $(cksum <"$dst") != "$read_bytes" ]]; then
+    # Codex saved its config meanwhile; the next update prunes it.
+    rm -f "$out"
+    return 0
+  fi
   mv -f "$out" "$dst" || {
     rm -f "$out"
     return 1
@@ -536,6 +544,9 @@ dot_codex_config_merge() {
   # The live file is published once, with the commands and their trust hashes
   # together: Codex silently skips a hook whose hash does not match, so a
   # session that read the new commands with the old hashes would run unguarded.
+  local main_sum
+  # shellcheck disable=SC2034 # Read by dev_profile_state_commit via scope.
+  local DEV_PROFILE_STATE_RECORD_COMMITTED_SUM=1
   if ! _codex_build_managed_main "$managed" "$agentguard_src" \
     "$agentguard_reconciler" "${config_sources[@]}" ||
     ! dev_profile_state_converge codex toml "$dst" "$managed" \
@@ -544,6 +555,7 @@ dot_codex_config_merge() {
     _dev_profile_state_tempdir_remove "$managed_dir" || true
     return 1
   fi
+  main_sum=$DEV_PROFILE_STATE_COMMITTED_SUM
   _dev_profile_state_tempdir_remove "$managed_dir" || return 1
 
   # Render each named profile into its own ~/.codex/<name>.config.toml overlay.
@@ -566,5 +578,9 @@ dot_codex_config_merge() {
     _dev_profile_state_tempdir_remove "$managed_dir" || return 1
   done < <(_codex_profiles)
 
+  # Never let the cache vouch for a config this merge did not write: Codex may
+  # have saved an older one since, and later updates would then skip it.
   _codex_write_config_cache "$dst" "$trust_helper" || true
+  [[ $(git hash-object --no-filters -- "$dst") == "$main_sum" ]] ||
+    rm -f -- "$(_codex_config_cache_file)"
 }

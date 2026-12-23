@@ -66,6 +66,10 @@ MOCK
       PATH="$_CODEX_BIN:$PATH" merge
     )
 
+    _codex_config_identity() {
+      stat -c '%i:%Y' "$CODEX_CONFIG" 2>/dev/null || stat -f '%i:%m' "$CODEX_CONFIG"
+    }
+
     # A neutral provider fixture proves the dependency layer participates in
     # merge, cache, and trust handling without copying AgentGuard's real Codex
     # compatibility map into this consumer suite.
@@ -394,6 +398,36 @@ PY
     _run_codex_merge >/dev/null 2>&1
     _assert_eq "codex hook: the next update converges again" \
       "$(cat "$TEST_HOME/codex-before-change.toml")" "$(cat "$CODEX_CONFIG")"
+
+    # An update with nothing to change must not rewrite the live file: that is
+    # another moment to lose a setting Codex is saving.
+    codex_identity=$(_codex_config_identity)
+    _run_codex_merge >/dev/null 2>&1
+    _assert_eq "codex hook: an unchanged config is not rewritten" \
+      "$codex_identity" "$(_codex_config_identity)"
+
+    # Codex can write back an older config right after the update. The cache
+    # must not vouch for it, or the new hooks would never arrive.
+    sed 's/provider-pre-shell/provider-pre-shell-next/' \
+      "$TEST_HOME/codex-provider.toml" >"$codex_provider"
+    codex_revert_bin=$(_mock_bin)
+    codex_cksum=$(type -P cksum)
+    cat >"$codex_revert_bin/cksum" <<REVERT
+#!/bin/sh
+if grep -q provider-pre-shell-next "$CODEX_CONFIG" && [ ! -e "$TEST_HOME/codex-reverted" ]; then
+  : >"$TEST_HOME/codex-reverted"
+  cat "$TEST_HOME/codex-before-change.toml" >"$CODEX_CONFIG"
+fi
+exec "$codex_cksum" "\$@"
+REVERT
+    chmod +x "$codex_revert_bin/cksum"
+    PATH="$codex_revert_bin:$PATH" _run_codex_merge >/dev/null 2>&1
+    _run_codex_merge >/dev/null 2>&1
+    _assert_eq "codex hook: the cache never certifies a config written by Codex" \
+      "reverted|1" \
+      "$([[ -e $TEST_HOME/codex-reverted ]] && echo reverted)|$(grep -c 'command = "provider-pre-shell-next"' "$CODEX_CONFIG")"
+    cp "$TEST_HOME/codex-provider.toml" "$codex_provider"
+    _run_codex_merge >/dev/null 2>&1
 
     mv \
       "$CODEX_AGENTGUARD_ASSETS/codex/hooks.toml" \
