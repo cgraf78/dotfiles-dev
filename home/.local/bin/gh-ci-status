@@ -55,8 +55,9 @@ schedule that suddenly stops cannot keep reporting its last pass as ok.
 
 Exit status:
   0  Nothing failed. Checks still running do not count as failures.
-  1  Something failed, or GitHub did not answer for some repository (state
-     "unknown").
+  1  Something failed, or some result was not read (state "unknown"): GitHub
+     did not answer for a repository, or one has more than 30 open pull
+     requests.
   2  Usage or local environment error.
   8  --watch timed out with checks still pending.
 EOF
@@ -1261,12 +1262,13 @@ _summarize_scheduled() {
 }
 
 # Report the run's overall state via REPLY: fail beats unknown beats pending
-# beats pass. Unknown means that GitHub did not answer for some repository, so
+# beats pass. Unknown means that some result was not read, because GitHub did not
+# answer or a repository has more open pull requests than one query returns, so
 # neither green nor "still running" would be true of the whole.
 _overall() {
   if ((_fail > 0)); then
     REPLY=fail
-  elif ((_head_errors + _sched_errors > 0)); then
+  elif ((_head_errors + _sched_errors + _truncated > 0)); then
     REPLY=unknown
   elif ((_pending > 0)); then
     REPLY=pending
@@ -1449,6 +1451,8 @@ _print_human() {
   ((_scheduled == 0)) || printf ' (%s scheduled runs checked)' "$_sched_count"
   ((_head_errors + _sched_errors == 0)) ||
     printf '; GitHub did not answer for %s' "$((_head_errors + _sched_errors))"
+  ((_truncated == 0)) ||
+    printf '; not all pull requests read for %s' "$_truncated"
   printf '%s\n' "$_reset"
 
 }
