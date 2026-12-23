@@ -33,7 +33,20 @@ A file that exists is not always a file that Pi loads. `dot doctor` warns when
 - `PI_CODING_AGENT_DIR` moves Pi to another directory;
 - Pi is older than 1.2.0, the first version with the events the guard needs.
 
-`pi --no-extensions` always starts without the guard.
+## Starting Pi
+
+In an interactive shell `pi` is a function that runs `pi-guarded`. It loads the
+guard by name, so from Pi 1.2.0 on nothing in the list above can hide it, and does
+not start Pi when the file is missing or with `--no-extensions`. Commands that
+start no agent, such as `pi update`, run without it.
+
+A guard loaded by name comes before every other extension. If an extension
+changes a tool call after the guard has judged it, the guard refuses that call.
+
+It does not cover a Pi that starts without that function: from a script, an
+editor, or a program that embeds Pi, or as `command pi`. Such a Pi loads the
+installed file by itself, under the conditions above, and with `--no-extensions`
+it has no guard.
 
 Pi's rules file, `~/.pi/agent/AGENTS.md`, comes from the shared agent-rule merge
 in the base repository.
