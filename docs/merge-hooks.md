@@ -14,9 +14,15 @@ file; its `zz-` name and barrier scheduling keep it from racing that merge.
 
 The `agent-privacy` hook closes coding agents' own folders to other accounts:
 `~/.claude`, `~/.codex`, `~/.grok`, `~/.pi`, the `muse` and `opencode` data
-folders, and `~/.claude.json`. Session transcripts there hold whatever an agent
-saw, and most runtimes create them with the default umask. Only the top folder's
-mode changes, which covers everything inside it. A linked folder is left alone.
+folders, AgentGuard's telemetry, and `~/.claude.json`. Session transcripts there
+hold whatever an agent saw, and most runtimes create them with the default umask.
+Only the top folder's mode changes, which covers everything inside it. A linked
+folder is left alone.
+
+Another overlay adds paths, one per line, in
+`~/.config/dot/merge-hooks.d/agent-privacy/paths.d/*.txt`. A line that starts
+with `#` or a space is ignored, and `$HOME` is expanded. Only paths below the home
+folder count; any other is reported and skipped.
 
 ## AgentGuard
 

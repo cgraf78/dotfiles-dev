@@ -1360,6 +1360,44 @@ JSON
     fi
     rmdir "$vscode_mcp_foreign_lock" 2>/dev/null
 
+    # A holder that takes longer than others wait: the one that gave up finds
+    # no token when it looks, and the holder publishes before it does. Both
+    # must end with the holder's. Generating stands in for the slow part.
+    # `check` publishes later still, after the last look at the missing file.
+    for vscode_mcp_link in works refused strict-mv check; do
+      rm -rf "$vscode_mcp_edge_home/.local/state/dot"
+      # shellcheck disable=SC2016 # The inner shell expands fixture env variables.
+      vscode_mcp_late=$(env HOME="$vscode_mcp_edge_home" REAL_HOME="$REAL_HOME" LINK="$vscode_mcp_link" bash -c '
+        set -euo pipefail
+        . "$REAL_HOME/.local/lib/dotfiles/tests/dev/load-merge-api.sh"
+        _warn() { :; }
+        # shellcheck source=/dev/null
+        . "$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/vscode.sh"
+        case $LINK in refused | strict-mv) ln() { return 1; } ;; esac
+        [[ $LINK != strict-mv ]] || mv() { return 1; }
+        publish() { printf "%064d\n" 1 >"$HOME/.local/state/dot/vscode-mcp-auth-token"; }
+        _vscode_mcp_auth_generate_token() {
+          [[ $LINK == check ]] || publish
+          printf "%064d\n" 2
+        }
+        if [[ $LINK == check ]]; then
+          rm() {
+            [[ "$*" != *auth-token ]] || publish
+            command rm "$@"
+          }
+          ln() {
+            [[ -e $2 ]] || publish
+            command ln "$@"
+          }
+        fi
+        _vscode_mcp_auth_token
+        cd "$HOME/.local/state/dot"
+        printf "%s %s\n" "$REPLY" "$(echo *)"
+      ' 2>/dev/null) || true
+      _assert_eq "vscode mcp auth: a late racer adopts the published token ($vscode_mcp_link)" \
+        "$(printf '%064d' 1) vscode-mcp-auth-token" "$vscode_mcp_late"
+    done
+
     # A silent {} on generation failure would leave the extension installed
     # and unauthenticated with no trace. The security gap must be _warn'd.
     # shellcheck disable=SC2016 # The inner shell expands fixture env variables.

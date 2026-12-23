@@ -655,9 +655,8 @@ _vscode_mcp_auth_lock_stale() {
 # otherwise accepts unauthenticated requests (it treats a missing Origin
 # header as a trusted non-browser client). Generated once per machine and
 # persisted outside the dotfiles tree so `dot update` keeps re-applying the
-# same value without ever committing a secret. This mirrors the
-# bearer_token_env_var pattern in codex/config.d: dotfiles own the
-# policy of setting a token, not the token itself.
+# same value without ever committing a secret: dotfiles own the policy of
+# setting a token, not the token itself.
 #
 # Both first-run creation and corrupt-file recovery are racy across
 # concurrent `dot update` invocations (e.g. cron + interactive), so the
@@ -666,7 +665,8 @@ _vscode_mcp_auth_lock_stale() {
 # re-checks validity after acquiring (or timing out on) the lock and adopts
 # whatever is actually on disk rather than blindly writing its own value —
 # otherwise different settings.json files could end up with different
-# tokens depending on which process's write landed last.
+# tokens depending on which process's write landed last. A racer that ran out
+# of patience has no lock, so publishing also never replaces a valid token.
 _vscode_mcp_auth_token() {
   local path
   _vscode_mcp_auth_token_path || return 1
@@ -682,8 +682,8 @@ _vscode_mcp_auth_token() {
       fi
       attempt=$((attempt + 1))
       # Give up waiting after ~2s and proceed unlocked rather than hang
-      # forever; the only cost is reopening the same narrow race this lock
-      # exists to close, not a broken merge. Do NOT rmdir below in this
+      # forever; a busy holder may still publish first, which is why the
+      # token is published without replacing one. Do NOT rmdir below in this
       # case — the lock is still held by whoever we're waiting on, and
       # removing it out from under them would break their own mutex.
       if ((attempt >= 20)); then
@@ -699,10 +699,16 @@ _vscode_mcp_auth_token() {
       if [[ -n "$token" ]] && dot_sibling_tmp_for "$path"; then
         tmp="$REPLY"
         if (umask 077 && printf '%s\n' "$token" >"$tmp"); then
-          mv -f "$tmp" "$path"
-        else
-          rm -f "$tmp"
+          # Only a file that is there and corrupt: a missing one can appear
+          # at any moment, and deleting it would undo the other's work.
+          [[ ! -e "$path" ]] || _vscode_mcp_auth_token_is_valid "$path" ||
+            rm -f "$path"
+          # A hard link fails when the name exists, in one step. Android
+          # refuses hard links; `mv -n` leaves only a tiny gap there, and some
+          # versions fail when they skip. What counts is the check below.
+          ln "$tmp" "$path" 2>/dev/null || mv -n "$tmp" "$path" 2>/dev/null || :
         fi
+        rm -f "$tmp"
       fi
     fi
     ((acquired)) && rmdir "$lock" 2>/dev/null
