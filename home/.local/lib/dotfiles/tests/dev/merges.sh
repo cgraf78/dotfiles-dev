@@ -17,7 +17,7 @@ dot_dev_merges_test() {
   _run_agent_cli_gate_for_test() (
     local agent="$1" cli_present="$2"
 
-    unset -f merge codex claude gemini grok opencode muse 2>/dev/null
+    unset -f merge codex claude gemini grok opencode muse pi 2>/dev/null
     # shellcheck source=/dev/null
     . "$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/$agent.sh"
     case "$agent" in
@@ -32,7 +32,7 @@ dot_dev_merges_test() {
           return 1
         }
         ;;
-      opencode)
+      opencode | pi)
         # shellcheck disable=SC2329 # Invoked indirectly by the sourced hook.
         dot_agentguard_integration_file() {
           : >"$agent_gate_marker"
@@ -48,7 +48,7 @@ dot_dev_merges_test() {
     HOME="$agent_gate_home" PATH="$agent_gate_empty_path" merge
   )
 
-  for agent in codex claude gemini grok opencode muse; do
+  for agent in codex claude gemini grok opencode muse pi; do
     case "$agent" in
       codex) agent_gate_target="$agent_gate_home/.codex/config.toml" ;;
       claude) agent_gate_target="$agent_gate_home/.claude/settings.json" ;;
@@ -58,6 +58,9 @@ dot_dev_merges_test() {
         agent_gate_target="$agent_gate_home/.config/opencode/plugins/dotfiles-agentguard.js"
         ;;
       muse) agent_gate_target="$agent_gate_home/.config/muse/settings.json" ;;
+      pi)
+        agent_gate_target="$agent_gate_home/.pi/agent/extensions/dotfiles-agentguard.js"
+        ;;
     esac
     mkdir -p "${agent_gate_target%/*}"
     printf 'preserved-%s\n' "$agent" >"$agent_gate_target"
@@ -78,7 +81,7 @@ dot_dev_merges_test() {
     _run_agent_cli_gate_for_test "$agent" yes >/dev/null 2>&1
     agent_gate_installed_status=$?
     case "$agent" in
-      opencode) agent_gate_expected_status=1 ;;
+      opencode | pi) agent_gate_expected_status=1 ;;
       *) agent_gate_expected_status=0 ;;
     esac
     _assert_exit "$agent merge: installed CLI retains downstream status" \
@@ -171,6 +174,7 @@ hive-memory|_dot_tool_any_command hm || return 0
 mise|_dot_tool_any_command mise || return 0
 muse|_dot_tool_any_command muse || return 0
 opencode|_dot_tool_any_command opencode || return 0
+pi|_dot_tool_any_command pi || return 0
 sapling|_dot_tool_any_command sl || return 0
 superpowers|_dot_tool_any_command muse || return 0
 vscode|_vscode_present || return 0
@@ -209,8 +213,6 @@ DEV_HOOK_GUARDS
   _dot_tool_any_command() { return 0; }
   export -f _dot_tool_any_command
 
-  echo "=== OpenCode AgentGuard merge hook ==="
-
   echo "=== AgentGuard adapter ==="
 
   # Every merge-hook test replaces the resolver after sourcing its hook, so
@@ -231,140 +233,156 @@ DEV_HOOK_GUARDS
     "$(
       # shellcheck source=/dev/null
       . "$agentguard_lib"
-      dot_agentguard_opencode_marker
+      dot_agentguard_adapter_marker opencode
+    )"
+  _assert_eq "AgentGuard marker: Pi has its own" \
+    "// agentguard-managed:pi-extension" \
+    "$(
+      # shellcheck source=/dev/null
+      . "$agentguard_lib"
+      dot_agentguard_adapter_marker pi
     )"
 
-  opencode_hook="$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/opencode.sh"
-  if [[ ! -r "$opencode_hook" ]]; then
-    _fail "OpenCode merge: hook exists"
-  else
-    opencode_home="$TEST_HOME/opencode-merge-home"
-    opencode_source="$opencode_home/source"
-    opencode_plugins="$opencode_home/.config/opencode/plugins"
-    opencode_target="$opencode_plugins/dotfiles-agentguard.js"
-    opencode_other="$opencode_plugins/unrelated.js"
-    opencode_link_target="$opencode_home/unmanaged-target.js"
-    mkdir -p "$opencode_source" "$opencode_plugins"
-    cat >"$opencode_source/agentguard.js" <<'OPENCODE_PLUGIN'
-// agentguard-managed:opencode-plugin
+  while IFS='|' read -r adapter_agent adapter_label adapter_directory adapter_marker; do
+    adapter_hook="$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/$adapter_agent.sh"
+    if [[ ! -r "$adapter_hook" ]]; then
+      _fail "$adapter_label merge: hook exists"
+    else
+      adapter_home="$TEST_HOME/$adapter_agent-merge-home"
+      adapter_source="$adapter_home/source"
+      adapter_plugins="$adapter_home/$adapter_directory"
+      adapter_target="$adapter_plugins/dotfiles-agentguard.js"
+      adapter_other="$adapter_plugins/unrelated.js"
+      adapter_link_target="$adapter_home/unmanaged-target.js"
+      mkdir -p "$adapter_source" "$adapter_plugins"
+      cat >"$adapter_source/agentguard.js" <<ADAPTER
+$adapter_marker
 export const AgentGuardPlugin = async () => ({})
-OPENCODE_PLUGIN
-    printf '%s\n' 'export const unrelated = true' >"$opencode_other"
+ADAPTER
+      printf '%s\n' 'export const unrelated = true' >"$adapter_other"
 
-    _run_opencode_merge_for_test() (
-      unset -f merge 2>/dev/null
-      # shellcheck source=/dev/null
-      . "$opencode_hook"
-      # shellcheck disable=SC2329 # Detected indirectly by command -v.
-      opencode() { :; }
-      # shellcheck disable=SC2329 # Invoked by the sourced merge hook.
-      dot_agentguard_integration_file() {
-        [[ "$1" == "opencode" && "$2" == "agentguard.js" ]] || return 1
-        printf '%s\n' "$opencode_source/agentguard.js"
-      }
-      merge
-    )
+      _run_adapter_merge_for_test() (
+        unset -f merge 2>/dev/null
+        # shellcheck source=/dev/null
+        . "$adapter_hook"
+        eval "$adapter_agent() { :; }"
+        # shellcheck disable=SC2329 # Invoked by the sourced merge hook.
+        dot_agentguard_integration_file() {
+          [[ "$1" == "$adapter_agent" && "$2" == "agentguard.js" ]] || return 1
+          printf '%s\n' "$adapter_source/agentguard.js"
+        }
+        merge
+      )
 
-    HOME="$opencode_home" _run_opencode_merge_for_test
-    _assert_eq "OpenCode merge: installs the managed plugin" "yes" \
-      "$(test -f "$opencode_target" && test ! -L "$opencode_target" && printf yes || printf no)"
-    _assert_exit "OpenCode merge: installed bytes match the source" 0 \
-      "$(
-        cmp -s "$opencode_source/agentguard.js" "$opencode_target"
-        printf '%s' "$?"
-      )"
-    _assert_eq "OpenCode merge: preserves unrelated plugins" \
-      "export const unrelated = true" "$(cat "$opencode_other")"
+      HOME="$adapter_home" _run_adapter_merge_for_test
+      _assert_eq "$adapter_label merge: installs the managed plugin" "yes" \
+        "$(test -f "$adapter_target" && test ! -L "$adapter_target" && printf yes || printf no)"
+      _assert_exit "$adapter_label merge: installed bytes match the source" 0 \
+        "$(
+          cmp -s "$adapter_source/agentguard.js" "$adapter_target"
+          printf '%s' "$?"
+        )"
+      _assert_eq "$adapter_label merge: preserves unrelated plugins" \
+        "export const unrelated = true" "$(cat "$adapter_other")"
 
-    opencode_identity_before=$(
-      stat -c '%i:%Y' "$opencode_target" 2>/dev/null ||
-        stat -f '%i:%m' "$opencode_target"
-    )
-    opencode_listing_before=$(
-      printf '%s\n' "$opencode_plugins"/* | sed 's#.*/##' | LC_ALL=C sort
-    )
-    HOME="$opencode_home" _run_opencode_merge_for_test
-    opencode_identity_after=$(
-      stat -c '%i:%Y' "$opencode_target" 2>/dev/null ||
-        stat -f '%i:%m' "$opencode_target"
-    )
-    _assert_eq "OpenCode merge: unchanged rerun preserves inode and mtime" \
-      "$opencode_identity_before" "$opencode_identity_after"
-    _assert_eq "OpenCode merge: unchanged rerun creates no sibling or duplicate" \
-      "$opencode_listing_before" \
-      "$(printf '%s\n' "$opencode_plugins"/* | sed 's#.*/##' | LC_ALL=C sort)"
+      adapter_identity_before=$(
+        stat -c '%i:%Y' "$adapter_target" 2>/dev/null ||
+          stat -f '%i:%m' "$adapter_target"
+      )
+      adapter_listing_before=$(
+        printf '%s\n' "$adapter_plugins"/* | sed 's#.*/##' | LC_ALL=C sort
+      )
+      HOME="$adapter_home" _run_adapter_merge_for_test
+      adapter_identity_after=$(
+        stat -c '%i:%Y' "$adapter_target" 2>/dev/null ||
+          stat -f '%i:%m' "$adapter_target"
+      )
+      _assert_eq "$adapter_label merge: unchanged rerun preserves inode and mtime" \
+        "$adapter_identity_before" "$adapter_identity_after"
+      _assert_eq "$adapter_label merge: unchanged rerun creates no sibling or duplicate" \
+        "$adapter_listing_before" \
+        "$(printf '%s\n' "$adapter_plugins"/* | sed 's#.*/##' | LC_ALL=C sort)"
 
-    cat >"$opencode_source/agentguard.js" <<'OPENCODE_PLUGIN'
-// agentguard-managed:opencode-plugin
+      cat >"$adapter_source/agentguard.js" <<ADAPTER
+$adapter_marker
 export const AgentGuardPlugin = async () => ({ event: async () => {} })
-OPENCODE_PLUGIN
-    HOME="$opencode_home" _run_opencode_merge_for_test
-    _assert_exit "OpenCode merge: changed managed source updates the target" 0 \
-      "$(
-        cmp -s "$opencode_source/agentguard.js" "$opencode_target"
-        printf '%s' "$?"
-      )"
+ADAPTER
+      # A second name for the old file shows whether it is replaced or rewritten.
+      ln "$adapter_target" "$adapter_home/old-inode"
+      adapter_managed_before=$(cat "$adapter_target")
+      HOME="$adapter_home" _run_adapter_merge_for_test
+      _assert_eq "$adapter_label merge: an update never rewrites the file in place" \
+        "$adapter_managed_before" "$(cat "$adapter_home/old-inode")"
+      _assert_exit "$adapter_label merge: changed managed source updates the target" 0 \
+        "$(
+          cmp -s "$adapter_source/agentguard.js" "$adapter_target"
+          printf '%s' "$?"
+        )"
 
-    opencode_managed_before=$(cat "$opencode_target")
-    printf '%s\n' 'export const malformedSource = true' \
-      >"$opencode_source/agentguard.js"
-    HOME="$opencode_home" _run_opencode_merge_for_test >/dev/null 2>&1
-    _assert_eq "OpenCode merge: invalid source marker preserves the managed target" \
-      "$opencode_managed_before" "$(cat "$opencode_target")"
-    cat >"$opencode_source/agentguard.js" <<'OPENCODE_PLUGIN'
-// agentguard-managed:opencode-plugin
+      adapter_managed_before=$(cat "$adapter_target")
+      printf '%s\n' 'export const malformedSource = true' \
+        >"$adapter_source/agentguard.js"
+      HOME="$adapter_home" _run_adapter_merge_for_test >/dev/null 2>&1
+      _assert_eq "$adapter_label merge: invalid source marker preserves the managed target" \
+        "$adapter_managed_before" "$(cat "$adapter_target")"
+      cat >"$adapter_source/agentguard.js" <<ADAPTER
+$adapter_marker
 export const AgentGuardPlugin = async () => ({ event: async () => {} })
-OPENCODE_PLUGIN
+ADAPTER
 
-    printf '%s\n' 'export const userOwned = true' >"$opencode_target"
-    HOME="$opencode_home" _run_opencode_merge_for_test >/dev/null 2>&1
-    _assert_eq "OpenCode merge: preserves an unmanaged regular target" \
-      "export const userOwned = true" "$(cat "$opencode_target")"
+      printf '%s\n' 'export const userOwned = true' >"$adapter_target"
+      HOME="$adapter_home" _run_adapter_merge_for_test >/dev/null 2>&1
+      _assert_eq "$adapter_label merge: preserves an unmanaged regular target" \
+        "export const userOwned = true" "$(cat "$adapter_target")"
 
-    rm -f "$opencode_target"
-    printf '%s\n' 'export const linkTarget = true' >"$opencode_link_target"
-    ln -s "$opencode_link_target" "$opencode_target"
-    HOME="$opencode_home" _run_opencode_merge_for_test >/dev/null 2>&1
-    _assert_eq "OpenCode merge: preserves an unmanaged target symlink" "yes" \
-      "$(test -L "$opencode_target" && printf yes || printf no)"
-    _assert_eq "OpenCode merge: does not modify a symlink target" \
-      "export const linkTarget = true" "$(cat "$opencode_link_target")"
+      rm -f "$adapter_target"
+      printf '%s\n' 'export const linkTarget = true' >"$adapter_link_target"
+      ln -s "$adapter_link_target" "$adapter_target"
+      HOME="$adapter_home" _run_adapter_merge_for_test >/dev/null 2>&1
+      _assert_eq "$adapter_label merge: preserves an unmanaged target symlink" "yes" \
+        "$(test -L "$adapter_target" && printf yes || printf no)"
+      _assert_eq "$adapter_label merge: does not modify a symlink target" \
+        "export const linkTarget = true" "$(cat "$adapter_link_target")"
 
-    rm -f "$opencode_target" "$opencode_source/agentguard.js"
-    cat >"$opencode_target" <<'OPENCODE_PLUGIN'
-// agentguard-managed:opencode-plugin
+      rm -f "$adapter_target" "$adapter_source/agentguard.js"
+      cat >"$adapter_target" <<ADAPTER
+$adapter_marker
 export const AgentGuardPlugin = async () => ({})
-OPENCODE_PLUGIN
-    opencode_missing_output=$(HOME="$opencode_home" \
-      _run_opencode_merge_for_test 2>&1)
-    opencode_missing_status=$?
-    _assert_exit "OpenCode merge: absent dependency is a failed refresh" \
-      1 "$opencode_missing_status"
-    _assert_contains "OpenCode merge: absent dependency reports the failed refresh" \
-      "AgentGuard opencode integration unavailable" "$opencode_missing_output"
-    _assert_eq "OpenCode merge: absent dependency preserves last known-good plugin" \
-      "yes" "$(test -e "$opencode_target" && printf yes || printf no)"
+ADAPTER
+      adapter_missing_output=$(HOME="$adapter_home" \
+        _run_adapter_merge_for_test 2>&1)
+      adapter_missing_status=$?
+      _assert_exit "$adapter_label merge: absent dependency is a failed refresh" \
+        1 "$adapter_missing_status"
+      _assert_contains "$adapter_label merge: absent dependency reports the failed refresh" \
+        "AgentGuard $adapter_agent integration unavailable" "$adapter_missing_output"
+      _assert_eq "$adapter_label merge: absent dependency preserves last known-good plugin" \
+        "yes" "$(test -e "$adapter_target" && printf yes || printf no)"
 
-    rm -f "$opencode_target"
-    opencode_missing_output=$(HOME="$opencode_home" \
-      _run_opencode_merge_for_test 2>&1)
-    opencode_missing_status=$?
-    _assert_exit "OpenCode merge: cold bootstrap without provider fails visibly" \
-      1 "$opencode_missing_status"
-    _assert_eq "OpenCode merge: cold bootstrap does not install a partial plugin" \
-      "missing" "$(test -e "$opencode_target" && printf present || printf missing)"
+      rm -f "$adapter_target"
+      adapter_missing_output=$(HOME="$adapter_home" \
+        _run_adapter_merge_for_test 2>&1)
+      adapter_missing_status=$?
+      _assert_exit "$adapter_label merge: cold bootstrap without provider fails visibly" \
+        1 "$adapter_missing_status"
+      _assert_eq "$adapter_label merge: cold bootstrap does not install a partial plugin" \
+        "missing" "$(test -e "$adapter_target" && printf present || printf missing)"
 
-    rm -f "$opencode_source/agentguard.js"
-    printf '%s\n' 'export const userOwned = true' >"$opencode_target"
-    opencode_missing_output=$(HOME="$opencode_home" \
-      _run_opencode_merge_for_test 2>&1)
-    opencode_missing_status=$?
-    _assert_exit "OpenCode merge: absent source with unmanaged target still fails refresh" \
-      1 "$opencode_missing_status"
-    _assert_eq "OpenCode merge: absent source preserves an unmanaged target" \
-      "export const userOwned = true" "$(cat "$opencode_target")"
-    unset -f _run_opencode_merge_for_test merge 2>/dev/null
-  fi
+      rm -f "$adapter_source/agentguard.js"
+      printf '%s\n' 'export const userOwned = true' >"$adapter_target"
+      adapter_missing_output=$(HOME="$adapter_home" \
+        _run_adapter_merge_for_test 2>&1)
+      adapter_missing_status=$?
+      _assert_exit "$adapter_label merge: absent source with unmanaged target still fails refresh" \
+        1 "$adapter_missing_status"
+      _assert_eq "$adapter_label merge: absent source preserves an unmanaged target" \
+        "export const userOwned = true" "$(cat "$adapter_target")"
+      unset -f _run_adapter_merge_for_test merge 2>/dev/null
+    fi
+  done <<'ADAPTERS'
+opencode|OpenCode|.config/opencode/plugins|// agentguard-managed:opencode-plugin
+pi|Pi|.pi/agent/extensions|// agentguard-managed:pi-extension
+ADAPTERS
 
   echo "=== Native AgentGuard JSON layers ==="
 

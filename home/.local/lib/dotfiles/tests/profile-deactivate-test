@@ -14,7 +14,7 @@ XDG_STATE_HOME=$HOME/.local/state
 XDG_CACHE_HOME=$HOME/.cache
 export HOME GIT_CONFIG_GLOBAL XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME \
   XDG_CACHE_HOME
-mkdir -p "$HOME/.config/opencode/plugins" "$HOME/.claude" "$HOME/.gemini" \
+mkdir -p "$HOME/.pi/agent/extensions" "$HOME/.config/opencode/plugins" "$HOME/.claude" "$HOME/.gemini" \
   "$HOME/.grok/hooks" "$HOME/.config/muse" "$HOME/.codex" "$HOME/bin" \
   "$HOME/provider"
 
@@ -33,6 +33,9 @@ pretxncommit.sley = sley
 EOF
 printf '%s\n%s\n' '// agentguard-managed:opencode-plugin' 'managed' \
   >"$HOME/.config/opencode/plugins/dotfiles-agentguard.js"
+printf '%s\n%s\n' '// agentguard-managed:pi-extension' 'managed' \
+  >"$HOME/.pi/agent/extensions/dotfiles-agentguard.js"
+printf 'mine\n' >"$HOME/.pi/agent/extensions/other.js"
 cat >"$HOME/bin/gstack-register" <<'EOF'
 #!/usr/bin/env bash
 [[ ${1:-} == uninstall ]]
@@ -169,6 +172,13 @@ if [[ ! -e $HOME/.config/opencode/plugins/dotfiles-agentguard.js ]]; then
 else
   _fail 'profile deactivation retained the marked OpenCode plugin'
 fi
+if [[ ! -e $HOME/.pi/agent/extensions/dotfiles-agentguard.js ]]; then
+  _pass 'profile deactivation removes the marked Pi extension'
+else
+  _fail 'profile deactivation retained the marked Pi extension'
+fi
+_assert_eq 'profile deactivation keeps other Pi extensions' \
+  'mine' "$(cat "$HOME/.pi/agent/extensions/other.js")"
 if [[ -f $HOME/gstack-uninstalled ]]; then
   _pass 'profile deactivation unregisters gstack integrations'
 else
@@ -199,6 +209,7 @@ _assert_eq 'profile deactivation preserves user Codex hooks' user-hook \
   "$(jq -r '.hooks.Event[0].hooks[0].command' <<<"$codex_json")"
 
 printf 'unmanaged\n' >"$HOME/.config/opencode/plugins/dotfiles-agentguard.js"
+printf 'unmanaged\n' >"$HOME/.pi/agent/extensions/dotfiles-agentguard.js"
 before_repeat=$(git hash-object --no-filters -- \
   "$HOME/.gitconfig" "$HOME/.hgrc" "$HOME/.claude/settings.json" \
   "$HOME/.gemini/settings.json" "$HOME/.grok/hooks/agentguard.json" \
@@ -211,6 +222,8 @@ after_repeat=$(git hash-object --no-filters -- \
 _assert_eq 'profile deactivation is idempotent' "$before_repeat" "$after_repeat"
 _assert_eq 'profile deactivation preserves an unmanaged OpenCode file' \
   unmanaged "$(<"$HOME/.config/opencode/plugins/dotfiles-agentguard.js")"
+_assert_eq 'profile deactivation preserves an unmanaged Pi file' \
+  unmanaged "$(<"$HOME/.pi/agent/extensions/dotfiles-agentguard.js")"
 
 commit_definition=$(declare -f dot_commit_tmp_if_generation)
 eval "${commit_definition/dot_commit_tmp_if_generation/dot_commit_tmp_if_generation_original}"
@@ -246,7 +259,8 @@ dot_remove_if_generation() {
 }
 printf '%s\n%s\n' '// agentguard-managed:opencode-plugin' 'managed' \
   >"$HOME/.config/opencode/plugins/dotfiles-agentguard.js"
-if _dev_deactivate_opencode; then
+if _dev_deactivate_adapter opencode \
+  "$HOME/.config/opencode/plugins/dotfiles-agentguard.js"; then
   _fail 'OpenCode retirement accepted a late user replacement'
 else
   _pass 'OpenCode retirement rejects a late user replacement'
@@ -273,7 +287,8 @@ dot_file_generation() {
 }
 printf 'unmanaged before no-op\n' \
   >"$HOME/.config/opencode/plugins/dotfiles-agentguard.js"
-if _dev_deactivate_opencode; then
+if _dev_deactivate_adapter opencode \
+  "$HOME/.config/opencode/plugins/dotfiles-agentguard.js"; then
   _fail 'OpenCode no-op accepted a concurrent replacement'
 else
   _pass 'OpenCode no-op revalidates its captured generation'

@@ -32,11 +32,71 @@ dot_agentguard_live_copy() {
   dot_shdeps_dep_file cgraf78/agentguard support/live-copy
 }
 
-# Print the provider-owned first-line marker for AgentGuard's OpenCode adapter.
-# The installer, doctor, and deactivation hook share this cross-repository
-# identity rather than duplicating its literal at each consumer boundary.
-dot_agentguard_opencode_marker() {
-  printf '%s\n' '// agentguard-managed:opencode-plugin'
+# Print the provider-owned first line of AgentGuard's JavaScript adapter for one
+# agent. The installer, doctor, and deactivation hook share this
+# cross-repository identity rather than duplicating its literal at each consumer
+# boundary.
+#
+# Args: $1 = agent directory name
+dot_agentguard_adapter_marker() {
+  case "$1" in
+    opencode) printf '%s\n' '// agentguard-managed:opencode-plugin' ;;
+    pi) printf '%s\n' '// agentguard-managed:pi-extension' ;;
+    *) return 1 ;;
+  esac
+}
+
+# Succeed when FILE is a regular file that starts with AGENT's marker. A link is
+# never ours: the installer writes files, and a user's link is the user's.
+#
+# Args: $1 = agent directory name, $2 = file
+dot_agentguard_adapter_managed() {
+  local agent="$1" file="$2" first_line="" marker=""
+  marker=$(dot_agentguard_adapter_marker "$agent") || return 1
+  [[ -f "$file" && ! -L "$file" ]] || return 1
+  IFS= read -r first_line <"$file" || true
+  [[ "$first_line" == "$marker" ]]
+}
+
+# Install AgentGuard's JavaScript adapter for one agent as one file.
+#
+# Args: $1 = display label, $2 = agent directory name, $3 = destination file
+# Returns: 0 when the destination is current, or belongs to the user and was
+#   left alone; 1 when the provider's file is unavailable or invalid, or
+#   publication fails.
+_merge_hook_agentguard_adapter() {
+  local label="$1" agent="$2" dst="$3" src="" tmp=""
+
+  # Dependency resolution can be unavailable during bootstrap or an interrupted
+  # update. Preserve a previously installed adapter in either case; absence is
+  # not evidence that the user intentionally disabled AgentGuard.
+  src=$(dot_agentguard_integration_file "$agent" agentguard.js 2>/dev/null) || src=""
+  if [[ ! -f "$src" ]]; then
+    dot_hook_warn "    warning: AgentGuard $agent integration unavailable — preserving $dst"
+    return 1
+  fi
+  # Requiring AgentGuard's marker prevents an old or misresolved consumer file
+  # from being promoted as the canonical adapter.
+  if ! dot_agentguard_adapter_managed "$agent" "$src"; then
+    dot_hook_warn "    warning: invalid $label AgentGuard adapter source — preserving target"
+    return 1
+  fi
+  if [[ -e "$dst" || -L "$dst" ]] && ! dot_agentguard_adapter_managed "$agent" "$dst"; then
+    dot_hook_warn "    warning: unmanaged $dst — preserving"
+    return 0
+  fi
+  if [[ -f "$dst" ]] && cmp -s "$src" "$dst"; then
+    return 0
+  fi
+
+  mkdir -p "${dst%/*}"
+  dot_hook_log "  $label"
+  dot_sibling_tmp_for "$dst" || return 1
+  tmp="$REPLY"
+  if ! cp "$src" "$tmp" || ! dot_commit_tmp "$tmp" "$dst"; then
+    rm -f "$tmp"
+    return 1
+  fi
 }
 
 # Reconcile AgentGuard's provider-owned JSON hooks fragment into one agent

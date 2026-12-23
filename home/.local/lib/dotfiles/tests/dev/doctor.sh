@@ -27,6 +27,7 @@ dot_dev_doctor_test() {
   local agent_home installed_config installed_config_before installed_doctor_output
   local installed_section fixture_health=false owner_root source_doctor host_doctor
   local grok_compat_path reg_home reg_bin reg_path reg_count python_bin hook
+  local pi_extensions pi_file pi_case pi_expected pi_bin
   local hooks_home nvim_dev_home module_path
   local registration_def real_nvim nvim_head
   local nvim_home nvim_calls started real_home real_bin real_tmp git_log
@@ -472,7 +473,123 @@ PLUGIN
     $'warn\tOpenCode AgentGuard plugin unmanaged' "$result"
   rm "$reg_home/.config/opencode/plugins/dotfiles-agentguard.js"
   mv "$reg_home/plugin.js" "$reg_home/.config/opencode/plugins/dotfiles-agentguard.js"
+
+  # Two adapters at once: each is checked against its own marker.
+  pi_extensions="$reg_home/.pi/agent/extensions"
+  pi_file="$pi_extensions/dotfiles-agentguard.js"
+  _reg_agent pi
+  mkdir -p "$pi_extensions"
+  printf '%s\n' '// agentguard-managed:pi-extension' 'run("agent-hook-pre-bash");' >"$pi_file"
+  result=$(_reg_records)
+  _assert_contains 'Registration table checks the Pi extension by its own marker' \
+    $'ok\tPi AgentGuard hooks\t1 command(s) in ~/.pi/agent/extensions/dotfiles-agentguard.js' "$result"
+  _assert_contains 'Registration table checks OpenCode next to Pi' \
+    $'ok\tOpenCode AgentGuard hooks' "$result"
+  printf '%s\n' '// agentguard-managed:opencode-plugin' 'run("agent-hook-pre-bash");' >"$pi_file"
+  _assert_contains "Registration table refuses another agent's adapter for Pi" \
+    $'warn\tPi AgentGuard plugin unmanaged' "$(_reg_records)"
   rm -f "$reg_bin/opencode"
+
+  # The restricted PATH has no timeout(1), so stand in for the bounded runner,
+  # which has cases of its own below.
+  _pi_records() (
+    # shellcheck disable=SC2329 # Invoked by the check under test.
+    _dr_dev_bounded() {
+      shift
+      "$@"
+    }
+    HOME="$reg_home" PATH="$reg_path" _doctor_records _dr_check_pi_extension
+  )
+  ln -sf "$(command -v jq)" "$reg_bin/jq"
+  # Args: version line(s) that the stub prints.
+  _pi_version() {
+    printf '#!/bin/sh\nprintf "%%s\\n" "%s"\n' "$1" >"$reg_bin/pi"
+    chmod +x "$reg_bin/pi"
+  }
+  _pi_version 9.9.9
+  printf '%s\n' 'mine' >"$pi_file"
+  _assert_eq 'Pi check leaves an unmanaged file to the registration table' '' "$(_pi_records)"
+  printf '%s\n' '// agentguard-managed:pi-extension' >"$pi_file"
+  _assert_eq 'Pi check is silent for a current Pi that loads the guard' '' "$(_pi_records)"
+  for pi_case in index.ts index.js; do
+    : >"$pi_extensions/$pi_case"
+    _assert_contains "Pi check warns when $pi_case hides the guard" \
+      $'warn\tPi may run without AgentGuard\t~/.pi/agent/extensions/'"$pi_case hides" "$(_pi_records)"
+    rm -f "$pi_extensions/$pi_case"
+  done
+  for pi_case in .gitignore .ignore .fdignore; do
+    printf '# mine\n\nnode_modules/\n' >"$pi_extensions/$pi_case"
+    _assert_eq "Pi check accepts a $pi_case for node_modules" '' "$(_pi_records)"
+    printf '*.js' >>"$pi_extensions/$pi_case"
+    _assert_contains "Pi check warns when $pi_case can hide the guard" "$pi_case ignores *.js" "$(_pi_records)"
+    rm -f "$pi_extensions/$pi_case"
+  done
+  : >"$pi_extensions/other.js"
+  while IFS='|' read -r pi_expected pi_case; do
+    printf '{"name": "x", "pi": {"extensions": %s}}\n' "$pi_case" >"$pi_extensions/package.json"
+    if [[ $pi_expected == warn ]]; then
+      _assert_contains "Pi check warns when package.json has $pi_case" 'names other extensions' "$(_pi_records)"
+    else
+      _assert_eq "Pi check accepts a package.json with $pi_case" '' "$(_pi_records)"
+    fi
+  done <<'CASES'
+warn|["./other.js"]
+ok|["./other.js", "./dotfiles-agentguard.js"]
+ok|["./gone.js"]
+ok|[]
+CASES
+  # package.json names the guard, but the settings still have the last word, and
+  # an index.js no longer counts.
+  printf '{"pi": {"extensions": ["./dotfiles-agentguard.js"]}}\n' >"$pi_extensions/package.json"
+  : >"$pi_extensions/index.js"
+  _assert_eq 'Pi check accepts an index.js next to a package.json with the guard' '' "$(_pi_records)"
+  printf '{"extensions": ["-extensions/dotfiles-agentguard.js"]}\n' >"$reg_home/.pi/agent/settings.json"
+  _assert_contains 'Pi check reads the settings although package.json names the guard' \
+    'settings.json excludes it' "$(_pi_records)"
+  rm -f "$pi_extensions/package.json" "$pi_extensions/index.js"
+  # `pi config` writes the first two forms.
+  while IFS='|' read -r pi_expected pi_case; do
+    printf '{"theme": "x", "extensions": %s}\n' "${pi_case//GUARD/$pi_file}" >"$reg_home/.pi/agent/settings.json"
+    if [[ $pi_expected == warn ]]; then
+      _assert_contains "Pi check warns when settings have $pi_case" \
+        'entry in ~/.pi/agent/settings.json excludes it' "$(_pi_records)"
+    else
+      _assert_eq "Pi check accepts settings with $pi_case" '' "$(_pi_records)"
+    fi
+  done <<'CASES'
+warn|["-extensions/dotfiles-agentguard.js"]
+ok|["-extensions/other.js"]
+warn|["-./extensions/dotfiles-agentguard.js"]
+warn|["-GUARD"]
+warn|["-~/.pi/agent/extensions/dotfiles-agentguard.js"]
+warn|["!~/.pi/agent/extensions/dotfiles-agentguard.js"]
+warn|["!!other.js"]
+ok|["-dotfiles-agentguard.js"]
+warn|["!**"]
+warn|["!dotfiles-agentguard.js"]
+ok|["!other.js"]
+ok|["!**", "+extensions/dotfiles-agentguard.js"]
+warn|["!**", "+extensions/dotfiles-agentguard.js", "-extensions/dotfiles-agentguard.js"]
+ok|["/my/own.ts"]
+CASES
+  _assert_contains 'Pi check warns when Pi uses another directory' \
+    'PI_CODING_AGENT_DIR points to' "$(PI_CODING_AGENT_DIR=/elsewhere _pi_records)"
+  _assert_eq 'Pi check accepts the default directory by name' '' \
+    "$(PI_CODING_AGENT_DIR=$reg_home/.pi/agent _pi_records)"
+  _pi_version 1.1.99
+  _assert_contains 'Pi check fails a Pi that is too old' \
+    $'fail\tPi is too old for AgentGuard\t1.1.99, needs 1.2.0' "$(_pi_records)"
+  for pi_case in 1.2.0 1.10.0 2.0.0; do
+    _pi_version "$pi_case"
+    _assert_eq "Pi check accepts version $pi_case" '' "$(_pi_records)"
+  done
+  _pi_version $'Launcher 0.0.1 says hello\n1.10.0'
+  _assert_eq 'Pi check reads the version behind lines of a launcher' '' "$(_pi_records)"
+  _pi_version 'no idea'
+  _assert_contains 'Pi check warns when the version is unknown' \
+    $'warn\tPi version unknown' "$(_pi_records)"
+  rm -f "$reg_bin/pi"
+  _assert_eq 'Pi check is silent without Pi' '' "$(_pi_records)"
 
   # The copy that AgentGuard's guards run from. AgentGuard's own publisher
   # answers; the stub gives each answer it can give.
@@ -1795,6 +1912,18 @@ PY
     $'ok\tHive Memory store reachable' "$result"
   _assert_contains 'Agent tooling still smoke-probes the hooks' \
     'agent pre-bash hook unavailable' "$result"
+  mkdir -p "$tooling_home/.pi/agent/extensions"
+  printf '%s\n' '// agentguard-managed:pi-extension' \
+    >"$tooling_home/.pi/agent/extensions/dotfiles-agentguard.js"
+  : >"$tooling_home/.pi/agent/extensions/index.js"
+  pi_bin=$(_tmpdir)
+  printf '#!/bin/sh\necho 1.10.0\n' >"$pi_bin/pi"
+  chmod +x "$pi_bin/pi"
+  result=$(HOME="$tooling_home" PATH="$pi_bin:$hm_bin:$doctor_bin:$PATH" DOCTOR_HM_JSON=$hm_healthy \
+    _doctor_records _dr_check_agent_tooling)
+  _assert_contains 'Agent tooling checks that Pi loads its guard' \
+    'Pi may run without AgentGuard' "$result"
+  rm -rf "$tooling_home/.pi"
   temps_log=$(_tmpdir)/temporaries
   cat >"$temps_lib" <<SH
 # shellcheck shell=bash
@@ -1807,7 +1936,7 @@ SH
   result=$(HOME="$tooling_home" PATH="$hm_bin:$doctor_bin:$PATH" DOCTOR_HM_JSON=$hm_healthy \
     _doctor_records _dr_check_agent_tooling)
   _assert_eq 'Agent tooling passes every agent config folder its merge hooks write' \
-    $'.claude\n.codex\n.config/muse\n.gemini\n.grok/hooks\n.config/opencode/plugins\n.grok' \
+    $'.claude\n.codex\n.config/muse\n.gemini\n.grok/hooks\n.config/opencode/plugins\n.pi/agent/extensions\n.grok' \
     "$(<"$temps_log")"
   _assert_contains 'Agent tooling files the temporaries row in its own section' \
     $'warn\tleftover config temporaries stub' "$result"
