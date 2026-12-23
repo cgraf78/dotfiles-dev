@@ -767,6 +767,43 @@ EOF
       "$vscode_expected_extension_reconcile_output" \
       "$(cat "$vscode_extension_reconcile_log")"
 
+    # A failure in the remote settings must be reported and tried again, but it
+    # must not keep the local editor from its settings.
+    for vscode_remote_failure_variants in 1 0; do
+      vscode_remote_failure_log=$vscode_variant_override_home/remote-failure-log
+      : >"$vscode_remote_failure_log"
+      # shellcheck disable=SC2016 # The inner shell expands fixture env variables.
+      vscode_remote_failure_output=$(env HOME="$vscode_variant_override_home" \
+        REAL_HOME="$REAL_HOME" LOG="$vscode_remote_failure_log" \
+        VARIANTS="$vscode_remote_failure_variants" bash -c '
+        set -euo pipefail
+        . "$REAL_HOME/.local/lib/dotfiles/tests/dev/load-merge-api.sh"
+        # shellcheck source=/dev/null
+        . "$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/vscode.sh"
+        _vscode_present() { return 0; }
+        _vscode_install_declared_extensions() { :; }
+        _vscode_variants() {
+          [[ $VARIANTS == 0 ]] ||
+            printf "%s\t%s\t%s\n" "$HOME/editor/extensions" "$HOME/config" -
+        }
+        _vscode_local_extensions() { :; }
+        _vscode_remote_settings_dirs() { printf "%s\n" "$HOME/remote/Machine"; }
+        _vscode_checkrun_settings() { return 1; }
+        _merge_vscode_config_tracked() { printf "config\n" >>"$LOG"; }
+        _vscode_merge_extensions_tracked() { printf "extensions\n" >>"$LOG"; }
+        _vscode_write_signature() { printf "signature\n" >>"$LOG"; }
+        merge || exit 1
+      ' 2>&1)
+      _assert_exit "vscode remote failure, $vscode_remote_failure_variants local: is reported" 1 $?
+      _assert_contains "vscode remote failure, $vscode_remote_failure_variants local: names the folder" \
+        "$vscode_variant_override_home/remote/Machine" "$vscode_remote_failure_output"
+      vscode_remote_failure_expected=
+      [[ $vscode_remote_failure_variants == 0 ]] ||
+        vscode_remote_failure_expected=$'extensions\nconfig'
+      _assert_eq "vscode remote failure, $vscode_remote_failure_variants local: only local targets are merged" \
+        "$vscode_remote_failure_expected" "$(cat "$vscode_remote_failure_log")"
+    done
+
     partial_mv_bin=$(_tmpdir)/bin
     partial_commit_dir=$(_tmpdir)
     mkdir -p "$partial_mv_bin"
@@ -1056,97 +1093,82 @@ JSON
       "$(cat "$vscode_first_run_dir/keybindings.json")"
 
     # Losing a source layer could discard either an active binding or the exact
-    # retirement that protects a skipped-release migration. Force the
-    # intermediate rename to fail before any artifact is written.
-    vscode_aggregate_failure_home=$(_tmpdir)
-    mkdir -p "$vscode_aggregate_failure_home/.config/dot/merge-hooks.d"
+    # retirement that protects a skipped-release migration. Each failure must
+    # stop the merge that updates run, for that reason, before it writes.
+    vscode_failure_home=$(_tmpdir)
+    vscode_failure_cfg=$vscode_failure_home/.config/Code/User
+    vscode_failure_fragment=$vscode_failure_home/.config/dot/merge-hooks.d/vscode/keybindings/all.d/99-invalid.jsonc
+    mkdir -p "$vscode_failure_cfg" "$vscode_failure_home/.config/dot/merge-hooks.d"
     cp -R "$REAL_HOME/.config/dot/merge-hooks.d/vscode" \
-      "$vscode_aggregate_failure_home/.config/dot/merge-hooks.d/vscode"
-    vscode_aggregate_failure_marker=$vscode_aggregate_failure_home/mv-failed
-    vscode_aggregate_failure_rc=0
-    # shellcheck disable=SC2016 # The inner shell expands fixture env variables.
-    env HOME="$vscode_aggregate_failure_home" REAL_HOME="$REAL_HOME" \
-      PATH="$vscode_bin:$PATH" DOT_TEST_MV_LOG="$vscode_mv_log" \
-      DOT_TEST_MV_FAIL_ONCE_MARKER="$vscode_aggregate_failure_marker" bash -c '
-      set -uo pipefail
-      . "$REAL_HOME/.local/lib/dotfiles/tests/dev/load-merge-api.sh"
-      dot_hook_platform_match() { return 1; }
-      uname() { printf "Linux\n"; }
-      _warn() { printf "%s\n" "$*" >&2; }
-      # shellcheck source=/dev/null
-      . "$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/vscode.sh"
-      _vscode_settings_sources() { :; }
-      _vscode_checkrun_settings() { printf "{}\n" >"$1"; }
-      _remove_vscode_generated_checkrun_settings() { :; }
-      _merge_vscode_settings() { :; }
-      _merge_vscode_window_title() { :; }
-      _merge_vscode_mcp_auth() { :; }
-      _merge_vscode_config "$HOME/User"
-    ' >/dev/null 2>&1 || vscode_aggregate_failure_rc=$?
-    _assert_eq "vscode keybindings: aggregate rename failure propagates" \
-      "1" "$vscode_aggregate_failure_rc"
-    _assert_file_missing "vscode keybindings: aggregate failure writes no artifact" \
-      "$vscode_aggregate_failure_home/User/keybindings.json"
+      "$vscode_failure_home/.config/dot/merge-hooks.d/vscode"
+    # Args: NAME=VALUE for the merge. Prints its warnings, returns its status.
+    _vscode_failure_merge() {
+      # shellcheck disable=SC2016 # The inner shell expands fixture env variables.
+      env HOME="$vscode_failure_home" REAL_HOME="$REAL_HOME" \
+        PATH="$vscode_bin:$PATH" DOT_TEST_MV_LOG="$vscode_mv_log" "$@" bash -c '
+        set -uo pipefail
+        . "$REAL_HOME/.local/lib/dotfiles/tests/dev/load-merge-api.sh"
+        dot_hook_platform_match() { return 1; }
+        uname() { printf "Linux\n"; }
+        # shellcheck source=/dev/null
+        . "$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/vscode.sh"
+        _merge_vscode_config_tracked "$HOME/.config/Code/User"
+      ' 2>&1
+    }
+    _vscode_failure_merge \
+      DOT_TEST_MV_FAIL_ONCE_MARKER="$vscode_failure_home/mv-failed" >/dev/null
+    _assert_exit "vscode keybindings: a failed rename propagates" 1 $?
+    _assert_file_exists "vscode keybindings: the rename was reached" \
+      "$vscode_failure_home/mv-failed"
+    _assert_file_missing "vscode keybindings: a failed rename writes no artifact" \
+      "$vscode_failure_cfg/keybindings.json"
 
     # A fragment is one reconciliation unit. Silently accepting only the first
     # of two JSON documents could drop active or retirement policy.
-    cat >"$vscode_aggregate_failure_home/.config/dot/merge-hooks.d/vscode/keybindings/all.d/99-invalid.jsonc" <<'JSON'
-[]
-[
-  {
-    "key": "ctrl+alt+9",
-    "command": "fixture.hiddenSecondDocument",
-    "when": "fixture.hiddenSecondDocument"
-  }
-]
-JSON
-    vscode_multi_fragment_rc=0
-    # shellcheck disable=SC2016 # The inner shell expands fixture env variables.
-    env HOME="$vscode_aggregate_failure_home" REAL_HOME="$REAL_HOME" \
-      PATH="$vscode_bin:$PATH" DOT_TEST_MV_LOG="$vscode_mv_log" bash -c '
-      set -uo pipefail
-      . "$REAL_HOME/.local/lib/dotfiles/tests/dev/load-merge-api.sh"
-      dot_hook_platform_match() { return 1; }
-      uname() { printf "Linux\n"; }
-      _warn() { printf "%s\n" "$*" >&2; }
-      # shellcheck source=/dev/null
-      . "$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/vscode.sh"
-      _vscode_settings_sources() { :; }
-      _vscode_checkrun_settings() { printf "{}\n" >"$1"; }
-      _remove_vscode_generated_checkrun_settings() { :; }
-      _merge_vscode_settings() { :; }
-      _merge_vscode_window_title() { :; }
-      _merge_vscode_mcp_auth() { :; }
-      _merge_vscode_config "$HOME/User"
-    ' >/dev/null 2>&1 || vscode_multi_fragment_rc=$?
-    _assert_eq "vscode keybindings: multi-document source fragment fails closed" \
-      "1" "$vscode_multi_fragment_rc"
-    _assert_file_missing "vscode keybindings: invalid source fragment writes no artifact" \
-      "$vscode_aggregate_failure_home/User/keybindings.json"
+    vscode_failure_two_documents='[]
+[{ "key": "ctrl+alt+9", "command": "fixture.hiddenSecondDocument" }]'
+    for vscode_failure_case in \
+      "multi-document|$vscode_failure_two_documents" "empty|// comments only"; do
+      printf '%s\n' "${vscode_failure_case#*|}" >"$vscode_failure_fragment"
+      vscode_failure_output=$(_vscode_failure_merge)
+      _assert_exit "vscode keybindings: ${vscode_failure_case%%|*} source fragment fails closed" 1 $?
+      _assert_contains "vscode keybindings: ${vscode_failure_case%%|*} source fragment is the reason" \
+        "keybindings source aggregation failed" "$vscode_failure_output"
+      _assert_file_missing "vscode keybindings: ${vscode_failure_case%%|*} source fragment writes no artifact" \
+        "$vscode_failure_cfg/keybindings.json"
+    done
 
-    printf '// comments only\n' \
-      >"$vscode_aggregate_failure_home/.config/dot/merge-hooks.d/vscode/keybindings/all.d/99-invalid.jsonc"
-    vscode_empty_fragment_rc=0
-    # shellcheck disable=SC2016 # The inner shell expands fixture env variables.
-    env HOME="$vscode_aggregate_failure_home" REAL_HOME="$REAL_HOME" \
-      PATH="$vscode_bin:$PATH" DOT_TEST_MV_LOG="$vscode_mv_log" bash -c '
-      set -uo pipefail
-      . "$REAL_HOME/.local/lib/dotfiles/tests/dev/load-merge-api.sh"
-      dot_hook_platform_match() { return 1; }
-      uname() { printf "Linux\n"; }
-      _warn() { printf "%s\n" "$*" >&2; }
-      # shellcheck source=/dev/null
-      . "$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/vscode.sh"
-      _vscode_settings_sources() { :; }
-      _vscode_checkrun_settings() { printf "{}\n" >"$1"; }
-      _remove_vscode_generated_checkrun_settings() { :; }
-      _merge_vscode_settings() { :; }
-      _merge_vscode_window_title() { :; }
-      _merge_vscode_mcp_auth() { :; }
-      _merge_vscode_config "$HOME/User"
-    ' >/dev/null 2>&1 || vscode_empty_fragment_rc=$?
-    _assert_eq "vscode keybindings: empty source fragment fails closed" \
-      "1" "$vscode_empty_fragment_rc"
+    # The same merge without the bad fragment succeeds, so nothing else in this
+    # fixture stopped the ones above.
+    rm -f "$vscode_failure_fragment"
+    vscode_failure_layers=$vscode_failure_home/.config/dot/merge-hooks.d/vscode/settings.d
+    printf '{ "fixture.laterLayer": true }\n' >"$vscode_failure_layers/99-later.json"
+    printf '{ "fixture.mine": true }\n' >"$vscode_failure_cfg/settings.json"
+    _vscode_failure_merge >/dev/null
+    _assert_exit "vscode keybindings: the fixture merges without the bad fragment" 0 $?
+    _assert_file_exists "vscode keybindings: and writes its keybindings" \
+      "$vscode_failure_cfg/keybindings.json"
+
+    # A settings layer that cannot be read must not count as retired: its
+    # settings would disappear from the live file while the update succeeds.
+    # The first layer starts the document and the others merge into it.
+    vscode_failure_settings=$(<"$vscode_failure_cfg/settings.json")
+    _assert_contains "vscode settings: the good merge keeps the user's setting" \
+      '"fixture.mine": true' "$vscode_failure_settings"
+    _assert_contains "vscode settings: the good merge applies the later layer" \
+      '"fixture.laterLayer": true' "$vscode_failure_settings"
+    for vscode_failure_case in first:10-settings.json later:99-later.json; do
+      vscode_failure_fragment=$vscode_failure_layers/${vscode_failure_case#*:}
+      cp "$vscode_failure_fragment" "$vscode_failure_home/good-layer"
+      printf '{ "fixture.typo": true,, }\n' >"$vscode_failure_fragment"
+      vscode_failure_output=$(_vscode_failure_merge)
+      _assert_exit "vscode settings: a damaged ${vscode_failure_case%%:*} layer fails closed" 1 $?
+      _assert_contains "vscode settings: a damaged ${vscode_failure_case%%:*} layer is named" \
+        "$vscode_failure_fragment" "$vscode_failure_output"
+      _assert_file_content "vscode settings: a damaged ${vscode_failure_case%%:*} layer changes nothing" \
+        "$vscode_failure_settings" "$vscode_failure_cfg/settings.json"
+      cp "$vscode_failure_home/good-layer" "$vscode_failure_fragment"
+    done
 
     # A failed atomic replacement must leave the entire old generation intact;
     # the retry can then install V2 without reasoning about a partial array.

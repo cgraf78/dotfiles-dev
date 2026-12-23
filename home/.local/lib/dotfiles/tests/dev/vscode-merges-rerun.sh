@@ -311,9 +311,9 @@ dot_dev_vscode_merges_rerun_test() {
       _warn() { printf "%s\n" "$*" >&2; }
       # shellcheck source=/dev/null
       . "$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/vscode.sh"
-      _merge_vscode_config "$VSCODE_SHARED_SEQUENCE_DIR" ""
-      _merge_vscode_config "$VSCODE_SHARED_SEQUENCE_DIR" "no-sley"
-      _merge_vscode_config "$VSCODE_SHARED_FINAL_DIR" "no-sley"
+      _merge_vscode_config_tracked "$VSCODE_SHARED_SEQUENCE_DIR" ""
+      _merge_vscode_config_tracked "$VSCODE_SHARED_SEQUENCE_DIR" "no-sley"
+      _merge_vscode_config_tracked "$VSCODE_SHARED_FINAL_DIR" "no-sley"
     '
     _assert_file_content "vscode variants: final-only settings equal replayed shared policy" \
       "$(cat "$vscode_shared_sequence_dir/settings.json")" \

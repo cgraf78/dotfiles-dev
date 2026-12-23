@@ -1341,7 +1341,7 @@ JSON
         _vscode_keybinding_platform() {
           printf "%s\n" "$DOT_TEST_VSCODE_PLATFORM"
         }
-        _merge_vscode_config "$DOT_TEST_VSCODE_CONFIG" no-termnav
+        _merge_vscode_config_tracked "$DOT_TEST_VSCODE_CONFIG" no-termnav
       '
       case "$vscode_no_termnav_platform" in
         macos) vscode_no_termnav_label="macOS" ;;
