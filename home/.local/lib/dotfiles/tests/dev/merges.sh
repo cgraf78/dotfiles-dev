@@ -2070,8 +2070,12 @@ GH
 
   : >"$mise_log"
   # shellcheck disable=SC2031 # PATH assignments below are command-scoped fixtures.
-  HOME="$mise_home" PATH="$mise_bin:$PATH" MISE_TEST_LOG="$mise_log" \
-    MISE_FAIL_INSTALL=1 _run_mise_merge || true
+  if HOME="$mise_home" PATH="$mise_bin:$PATH" MISE_TEST_LOG="$mise_log" \
+    MISE_FAIL_INSTALL=1 _run_mise_merge; then
+    _fail 'Mise merge: failed install fails the hook'
+  else
+    _pass 'Mise merge: failed install fails the hook'
+  fi
   _assert_not_contains 'Mise merge: failed install does not prune tool state' \
     'args=prune' "$(<"$mise_log")"
 

@@ -86,9 +86,9 @@ merge() {
     fi
   fi
 
-  # Prune only after the locked toolset is fully installed, so a failed update
-  # never removes the versions still serving as the working generation.
-  if ((install_ok)); then
-    _mise_prune
-  fi
+  # Report a failed install, so the update does not read as clean. Prune only
+  # after the locked toolset is fully installed, so a failed update never
+  # removes the versions still serving as the working generation.
+  ((install_ok)) || return 1
+  _mise_prune
 }
