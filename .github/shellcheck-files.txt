@@ -49,6 +49,7 @@ program	home/.local/lib/dotfiles/merge-hooks.d/gemini.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/gh.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/git.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/grok-config.sh
+program	home/.local/lib/dotfiles/merge-hooks.d/grok-skill.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/grok.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/gstack.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/hive-memory.sh
@@ -56,6 +57,7 @@ program	home/.local/lib/dotfiles/merge-hooks.d/lib/agentguard.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/lib/cargo-jobs.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/lib/checkrun-nvim.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/lib/codex/api.sh
+program	home/.local/lib/dotfiles/merge-hooks.d/lib/grok-skill.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/lib/profile-state.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/lib/superpowers-muse-sync
 program	home/.local/lib/dotfiles/merge-hooks.d/mise.sh

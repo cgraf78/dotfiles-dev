@@ -165,6 +165,7 @@ gh|_dot_tool_any_command gh || return 0
 git|_dot_tool_any_command git || return 0
 grok|_dot_tool_any_command grok || return 0
 grok-config|_dot_tool_any_command grok || return 0
+grok-skill|_dot_agent_load || return 0
 gstack|_dot_tool_any_command gstack-register || return 0
 hive-memory|_dot_tool_any_command hm || return 0
 mise|_dot_tool_any_command mise || return 0
@@ -1122,13 +1123,6 @@ JSON
   mkdir -p "$grok_sandbox_family"
   cp "$REAL_HOME/.config/dot/merge-hooks.d/grok-config/sandbox.d/"*.toml \
     "$grok_sandbox_family/"
-  grok_hive_skill="$REAL_HOME/.grok/skills/hive-memory-attach/SKILL.md"
-  grok_hive_name=""
-  [[ -f $grok_hive_skill ]] &&
-    grok_hive_name=$(sed -n 's/^name: //p' "$grok_hive_skill" | head -n 1)
-  _assert_eq "Grok Hive Memory skill is tracked in the overlay home" \
-    "hive-memory-attach" "$grok_hive_name"
-
   _grok_config_seed_toml() {
     cat >"$grok_config_dst" <<'TOML'
 [cli]
