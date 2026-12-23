@@ -623,6 +623,27 @@ out=$(RECORDS=$unread_records SCHED_DIR=$unread_sched run 2>&1)
 _assert_exit "no answer: a token without access to workflows is no failure" 0 "$?"
 _assert_contains "no answer: but its warning stays" "scheduled runs could not be read" "$out"
 
+# A pull request beyond the listed ones may be failing.
+long_queue=$(_tmpdir)/records
+{
+  _rec repo busy main 3333333333333333333333333333333333333333 SUCCESS
+  _rec truncated busy 31
+} >"$long_queue"
+long_sched=$(_tmpdir)
+out=$(RECORDS=$long_queue SCHED_DIR=$long_sched run 2>&1)
+_assert_exit "long queue: unread pull requests fail the run" 1 "$?"
+_assert_contains "long queue: the summary says so" \
+  "! summary: 1 pass, 0 fail, 0 pending, 0 without CI result (0 scheduled runs checked); not all pull requests read for 1" "$out"
+out=$(RECORDS=$long_queue SCHED_DIR=$long_sched run --porcelain 2>&1)
+_assert_contains "long queue: porcelain state" $'state=unknown\n' "$out"
+# Watching longer would not read them, so it must not wait for its timeout.
+out=$(RECORDS=$long_queue SCHED_DIR=$long_sched run --watch --interval=1 --timeout=30 2>&1)
+_assert_exit "long queue: --watch reports unread pull requests" 1 "$?"
+_assert_not_contains "long queue: --watch does not wait for them" "checking again" "$out"
+_rec pr busy 7 FAILURE false false https://github.test/o/busy/pull/7 Broken >>"$long_queue"
+out=$(RECORDS=$long_queue SCHED_DIR=$long_sched run --porcelain 2>&1)
+_assert_contains "long queue: a failure still decides the state" $'state=fail\n' "$out"
+
 # --watch: a head that moves and then gives no answer must not end green, and
 # an answer that is missing only at the start must not decide the result.
 unread_watch=$(_tmpdir)/records
@@ -1160,12 +1181,13 @@ echo ""
 echo "=== exit status ==="
 
 pending_records="$fixtures/pending"
-grep -v -e FAILURE -e ERROR "$records" >"$pending_records"
+grep -v -e FAILURE -e ERROR -e truncated "$records" >"$pending_records"
 RECORDS=$pending_records SCHED_DIR=$empty_sched run >/dev/null 2>&1
 _assert_exit "status: pending checks without failures exit 0" 0 "$?"
 
 green_records="$fixtures/green"
-grep -v -e FAILURE -e ERROR -e PENDING -e EXPECTED "$records" >"$green_records"
+grep -v -e FAILURE -e ERROR -e truncated -e PENDING -e EXPECTED "$records" \
+  >"$green_records"
 out=$(RECORDS=$green_records SCHED_DIR=$empty_sched run 2>&1)
 _assert_exit "status: passing checks exit 0 even with repositories lacking CI" 0 "$?"
 _assert_contains "status: repositories lacking CI are still listed" "gamma" "$out"

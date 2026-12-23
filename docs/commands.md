@@ -41,8 +41,9 @@ lookup is one small GraphQL query per such head; if it fails, the head keeps
 its own result, or under `--watch` its earlier credit for the same commit.
 `--no-scheduled` retains the faster rollup-only view. Repositories without a
 current CI result report `none` and never fail the run. Each repository's
-oldest 30 open pull requests are checked, and a longer queue prints a
-warning.
+oldest 30 open pull requests are checked. A longer queue prints a warning and
+makes the overall state `unknown`, because a pull request that was not read may
+be failing.
 
 Scheduled runs catch nightly failures that a later push would otherwise hide,
 since a push moves the default branch past the commit the nightly ran on.
@@ -75,8 +76,8 @@ a token that may not read a repository's Actions, only leaves a warning, and a
 failed lookup of the pull request behind a merge never fails a run.
 
 Exit status is 0 when nothing failed (checks still running are not failures),
-1 on any failure or missing answer from GitHub, 2 on a usage or local environment error, and
-8 when `--watch` times out with checks still pending.
+1 on any failure or a state of `unknown`, 2 on a usage or local environment
+error, and 8 when `--watch` times out with checks still pending.
 
 This command is self-contained rather than a launcher: it is one script with
 no provider of its own. Extract it to a provider repository if it grows an
