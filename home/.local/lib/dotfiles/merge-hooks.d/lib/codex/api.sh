@@ -132,22 +132,49 @@ _codex_config_cache_file() {
   printf '%s\n' "$HOME/.codex/.dotfiles-config-merge-cache-v1"
 }
 
+# Print a checksum line for every program file that shapes the merged config.
+# A file missing here is a file whose changes reach a machine only when some
+# config source or the live config happens to change too.
+_codex_code_fingerprint() {
+  local file
+  # shellcheck disable=SC2154 # codex.sh sets these before it sources this file.
+  local -a code=(
+    "$_dot_codex_hook_dir/codex.sh"
+    "$_dot_codex_hook_dir/lib/agentguard.sh"
+    "$_dot_codex_hook_dir/lib/profile-state.sh"
+    "$_dot_codex_config_lib"
+    "$_dot_codex_trust_helper"
+    "$(_codex_toml_renderer)"
+  )
+  _dev_profile_state_engine_path || return 1
+  code+=("$REPLY")
+  # The base profile and Dot own these. One that is absent, or a pattern that
+  # matches nothing after they move a file, must not turn the cache off.
+  for file in "$_dot_codex_hook_dir/lib/compat.sh" \
+    ${DOT_SOURCE_ROOT:+"$DOT_SOURCE_ROOT"/lib/dot/public/*.sh} \
+    ${DOT_SOURCE_ROOT:+"$DOT_SOURCE_ROOT"/lib/dot/public/hook-runtime-v1/*.sh}; do
+    [[ -f $file ]] && code+=("$file")
+  done
+  # One process for all of them: this runs on every update.
+  cksum "${code[@]}" 2>/dev/null
+}
+
 _codex_config_signature() {
-  local dst="$1" helper="$2" reconciler=""
+  local dst="$1" code reconciler=""
+  # Without the code there is no key: the caller then merges and caches nothing.
+  code=$(_codex_code_fingerprint) || return 1
   reconciler=$(_codex_agentguard_reconciler 2>/dev/null) || reconciler=""
 
   {
-    # v6 adds provider-owned generation reconciliation. Include the full source
-    # stream and the reconciliation program so either a native mapping change or
-    # an ownership-rule migration forces one complete merge before the cache can
-    # skip future no-op updates.
-    printf 'version\t%s\n' 'dotfiles-codex-config-merge-v6'
+    # The merge code, the full source stream and AgentGuard's reconciliation
+    # program are all in the key, so a change to any of them forces one complete
+    # merge before the cache can skip future no-op updates.
+    printf 'code\t%s\n' "$code"
     local source
     while IFS= read -r source; do
       _codex_file_fingerprint "$source"
     done < <(_codex_config_sources)
     _codex_file_fingerprint "$reconciler"
-    _codex_file_fingerprint "$helper"
     _codex_file_fingerprint "$dst"
 
     # Profile source families and their rendered destinations are part of the
@@ -164,21 +191,22 @@ _codex_config_signature() {
 }
 
 _codex_config_cache_current() {
-  local dst="$1" helper="$2"
-  local cache
+  local dst="$1"
+  local cache signature
   cache=$(_codex_config_cache_file)
   [[ -f "$cache" ]] || return 1
-  [[ "$(cat "$cache" 2>/dev/null || true)" == "$(_codex_config_signature "$dst" "$helper")" ]]
+  signature=$(_codex_config_signature "$dst") || return 1
+  [[ "$(cat "$cache" 2>/dev/null || true)" == "$signature" ]]
 }
 
 _codex_write_config_cache() {
-  local dst="$1" helper="$2"
+  local dst="$1"
   local cache tmp
   cache=$(_codex_config_cache_file)
   dot_sibling_tmp_for "$cache" || return 1
   tmp="$REPLY"
 
-  _codex_config_signature "$dst" "$helper" >"$tmp" || {
+  _codex_config_signature "$dst" >"$tmp" || {
     rm -f "$tmp"
     return 1
   }
@@ -347,10 +375,10 @@ _trust_codex_dotfile_hooks() {
   command -v python3 >/dev/null 2>&1 || return 1
   [[ -s "$dst" ]] || return 1
 
-  local helper
   # The trust helper lives beside the hook source, which matters in tests and
   # bootstrap flows that source the real hook while HOME points at a fixture.
-  helper="${_dot_codex_trust_helper:-$(dot_hook_family codex/refresh-trust.py)}"
+  # shellcheck disable=SC2154 # codex.sh sets it before it sources this file.
+  local helper=$_dot_codex_trust_helper
 
   if [[ ! -f "$helper" ]]; then
     dot_hook_warn "    warning: Codex hook trust helper not found; skipping"
@@ -506,15 +534,13 @@ _codex_receipts_current() {
 
 dot_codex_config_merge() {
   local dst="$HOME/.codex/config.toml"
-  local trust_helper agentguard_src="" agentguard_reconciler=""
+  local agentguard_src="" agentguard_reconciler=""
 
   # Retirement is independent of the current provider and source signature.
   # Run it before both provider preflight and the cache fast path so stale
   # policy cannot survive an otherwise skipped or partially unavailable update.
   _codex_prune_retired_profiles || return 1
   _codex_prune_retired_settings "$dst" || return 1
-
-  trust_helper="$(dot_hook_family codex/refresh-trust.py)"
 
   agentguard_src=$(_codex_agentguard_source 2>/dev/null) || agentguard_src=""
   agentguard_reconciler=$(_codex_agentguard_reconciler 2>/dev/null) ||
@@ -534,12 +560,12 @@ dot_codex_config_merge() {
   # The Codex merge is intentionally heavier than most hooks: yq preserves
   # local CLI-owned state while Python serializes TOML in a shape Codex parses
   # correctly and refreshes hook trust hashes. Cache only a checksum of the
-  # source layers, trust helper, and final destination. Any local Codex state
+  # source layers, merge code, and final destination. Any local Codex state
   # edit changes the destination checksum and falls back to the full merge, so
   # this fast path only skips the common no-op update where nothing changed
   # since the last successful merge+trust pass.
   if _codex_receipts_current "$dst" &&
-    _codex_config_cache_current "$dst" "$trust_helper"; then
+    _codex_config_cache_current "$dst"; then
     return 0
   fi
 
@@ -590,7 +616,7 @@ dot_codex_config_merge() {
 
   # Never let the cache vouch for a config this merge did not write: Codex may
   # have saved an older one since, and later updates would then skip it.
-  _codex_write_config_cache "$dst" "$trust_helper" || true
+  _codex_write_config_cache "$dst" || true
   for entry in "${committed[@]}"; do
     [[ $(git hash-object --no-filters -- "${entry#* }") == "${entry%% *}" ]] ||
       rm -f -- "$(_codex_config_cache_file)"

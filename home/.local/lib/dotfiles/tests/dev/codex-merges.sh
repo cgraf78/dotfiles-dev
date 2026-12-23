@@ -606,6 +606,36 @@ PY
     _assert_eq "codex hook: warm cache skips yq when inputs are unchanged" \
       "$codex_content_before_cache_probe" "$(cat "$CODEX_CONFIG")"
 
+    # New merge code must reach a machine by itself. Each copy differs from the
+    # real file only in a comment, so the merge it causes writes the same config
+    # and shows only in its log line.
+    codex_code_dir="$TEST_HOME/codex-code"
+    mkdir -p "$codex_code_dir/lib/codex"
+    cp "$_CODEX_HOOK" "$codex_code_dir/"
+    cp "${_CODEX_HOOK%/*}"/lib/{agentguard.sh,profile-state.sh,profile-state.py} \
+      "$codex_code_dir/lib/"
+    cp "${_CODEX_HOOK%/*}"/lib/codex/{api.sh,refresh-trust.py,toml-render.py} \
+      "$codex_code_dir/lib/codex/"
+    _codex_copy_merge_state() {
+      local log
+      log=$(_CODEX_HOOK="$codex_code_dir/codex.sh" \
+        _DEV_PROFILE_STATE_ENGINE="$codex_code_dir/lib/profile-state.py" \
+        _run_codex_merge 2>&1) || log=failed
+      case $'\n'"$log"$'\n' in
+        *$'\n  Codex\n'*) printf 'merged\n' ;;
+        $'\n\n') printf 'cached\n' ;;
+        *) printf '%s\n' "$log" ;;
+      esac
+    }
+    _codex_copy_merge_state >/dev/null
+    for codex_code_file in codex.sh lib/agentguard.sh lib/profile-state.sh \
+      lib/profile-state.py lib/codex/{api.sh,refresh-trust.py,toml-render.py}; do
+      printf '\n# changed\n' >>"$codex_code_dir/$codex_code_file"
+      _assert_eq "codex hook: a changed $codex_code_file causes one merge" \
+        'merged|cached' "$(_codex_copy_merge_state)|$(_codex_copy_merge_state)"
+    done
+    _run_codex_merge >/dev/null 2>&1
+
     cat >>"$TEST_HOME/.config/dot/merge-hooks.d/codex/config.d/50-environment.replace/80-work.toml" <<'TOML'
 
 [projects."/cache-source-change"]
