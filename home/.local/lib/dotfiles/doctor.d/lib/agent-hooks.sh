@@ -413,27 +413,62 @@ _dr_check_agentguard_registrations() {
 # ignores event names it does not know, without a word.
 _DR_PI_MINIMUM=1.2.0
 
-# Print why Pi would not load a file from its extension directory, or nothing.
-# These are the rules of Pi's own loader; the file itself can be fine.
+# Print why Pi would not load the guard from its extension directory, or nothing.
+# These are the rules of Pi's own loader; the guard's file itself can be fine.
 _dr_pi_extension_hidden() {
-  local agent_dir=$HOME/.pi/agent name
+  local agent_dir=$HOME/.pi/agent name line entry other=''
   local directory=$agent_dir/extensions
+  local guard=$directory/dotfiles-agentguard.js
   if [[ -n ${PI_CODING_AGENT_DIR:-} && ! $PI_CODING_AGENT_DIR -ef $agent_dir ]]; then
     printf 'PI_CODING_AGENT_DIR points to %s' "$(_dr_tilde "$PI_CODING_AGENT_DIR")"
     return
   fi
-  for name in index.ts index.js .gitignore .ignore .fdignore; do
+  # shellcheck disable=SC2094 # The loop only prints the name of what it reads.
+  for name in .gitignore .ignore .fdignore; do
+    [[ -f $directory/$name ]] || continue
+    while IFS= read -r line || [[ -n $line ]]; do
+      line=${line%$'\r'}
+      case $line in
+        '' | '#'* | node_modules | node_modules/) ;;
+        *)
+          printf '%s ignores %s' "$(_dr_tilde "$directory/$name")" "$line"
+          return
+          ;;
+      esac
+    done <"$directory/$name"
+  done
+  if command -v jq >/dev/null 2>&1; then
+    # Pi loads what package.json names, as far as it exists, and nothing else.
+    while IFS= read -r entry; do
+      [[ $entry == /* ]] || entry=$directory/$entry
+      [[ -e $entry ]] || continue
+      [[ $entry -ef $guard ]] && return
+      other=yes
+    done < <(jq -r '.pi.extensions[]? | strings' "$directory/package.json" 2>/dev/null)
+    if [[ -n $other ]]; then
+      printf '%s names other extensions' "$(_dr_tilde "$directory/package.json")"
+      return
+    fi
+    # `-` and `+` name one file, `!` is a pattern, and the later kind wins: `!`,
+    # then `+`, then `-`. A pattern with wildcards counts as a match.
+    # shellcheck disable=SC2016 # jq expands $guard.
+    if jq -e --arg guard "$guard" '
+      def names: ltrimstr("./") | . == "extensions/dotfiles-agentguard.js" or . == $guard;
+      def matches: names or . == "dotfiles-agentguard.js" or test("[*?{\\[(]");
+      [.extensions[]? | strings] as $all
+      | any($all[]; startswith("-") and (.[1:] | names))
+        or (any($all[]; startswith("!") and (.[1:] | matches))
+          and (any($all[]; startswith("+") and (.[1:] | names)) | not))
+      ' "$agent_dir/settings.json" >/dev/null 2>&1; then
+      printf 'an "extensions" entry in %s excludes it' "$(_dr_tilde "$agent_dir/settings.json")"
+      return
+    fi
+  fi
+  for name in index.ts index.js; do
     [[ -e $directory/$name ]] || continue
-    printf '%s is there' "$(_dr_tilde "$directory/$name")"
+    printf '%s hides every other file' "$(_dr_tilde "$directory/$name")"
     return
   done
-  command -v jq >/dev/null 2>&1 || return 0
-  if jq -e '(.pi.extensions? // []) | length > 0' "$directory/package.json" >/dev/null 2>&1; then
-    printf '%s names extensions' "$(_dr_tilde "$directory/package.json")"
-  elif jq -e '[.extensions[]? | strings | select(test("^[!-]"))] | length > 0' \
-    "$agent_dir/settings.json" >/dev/null 2>&1; then
-    printf '%s switches extensions off' "$(_dr_tilde "$agent_dir/settings.json")"
-  fi
 }
 
 # Succeed when dotted version $1 is at least $2.
@@ -458,7 +493,7 @@ _dr_check_pi_extension() {
   reason=$(_dr_pi_extension_hidden)
   if [[ -n $reason ]]; then
     _dr_dev_row warn 'Pi may run without AgentGuard' "$reason" \
-      'Pi may then not load the guard: move extensions to files or folders of their own, and remove what is named here'
+      "change that, then run 'dot doctor' again: because of it Pi skips the guard's file"
   fi
   output=$(PI_OFFLINE=1 _dr_dev_bounded 10 pi --version </dev/null 2>/dev/null) || output=''
   # A launcher can print lines of its own first.

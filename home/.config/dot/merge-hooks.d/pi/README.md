@@ -24,10 +24,12 @@ is needed. A running session keeps the version it loaded.
 
 A file that exists is not always a file that Pi loads. `dot doctor` warns when
 
-- the directory has an `index.ts`, `index.js`, or a `package.json` that names
-  extensions, because Pi then loads only those;
-- the directory has a `.gitignore`, `.ignore`, or `.fdignore`;
-- `~/.pi/agent/settings.json` switches extensions off with `!` or `-` patterns;
+- the directory has an `index.ts` or `index.js`, or a `package.json` that names
+  other extensions, because Pi then loads only those;
+- a `.gitignore`, `.ignore`, or `.fdignore` in the directory ignores more than
+  `node_modules`;
+- an `extensions` entry in `~/.pi/agent/settings.json` excludes the guard. An
+  entry for another extension, as `pi config` writes it, is fine;
 - `PI_CODING_AGENT_DIR` moves Pi to another directory;
 - Pi is older than 1.2.0, the first version with the events the guard needs.
 

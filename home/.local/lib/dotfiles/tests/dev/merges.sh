@@ -306,7 +306,12 @@ ADAPTER
 $adapter_marker
 export const AgentGuardPlugin = async () => ({ event: async () => {} })
 ADAPTER
+      # A second name for the old file shows whether it is replaced or rewritten.
+      ln "$adapter_target" "$adapter_home/old-inode"
+      adapter_managed_before=$(cat "$adapter_target")
       HOME="$adapter_home" _run_adapter_merge_for_test
+      _assert_eq "$adapter_label merge: an update never rewrites the file in place" \
+        "$adapter_managed_before" "$(cat "$adapter_home/old-inode")"
       _assert_exit "$adapter_label merge: changed managed source updates the target" 0 \
         "$(
           cmp -s "$adapter_source/agentguard.js" "$adapter_target"
