@@ -212,6 +212,30 @@ _dev_profile_state_tempdir_remove() {
   rm -rf -- "$directory"
 }
 
+# Keep the text of a config that cannot be read before a rebuild replaces it:
+# it is often a half-finished save with the user's latest changes. The copy
+# goes beside the config, once per distinct text, and a warning names it.
+# Args: $1 = copy of the damaged file, $2 = its live path.
+_dev_profile_state_keep_damaged() {
+  local original=$1 destination=$2 copy kept=''
+  for copy in "$destination".damaged.*; do
+    [[ -f $copy && ! -L $copy ]] || continue
+    if _dev_profile_state_files_equal "$original" "$copy"; then
+      kept=$copy
+      break
+    fi
+  done
+  if [[ -z $kept ]]; then
+    # mktemp makes it private: these files can hold credentials.
+    kept=$(mktemp "$destination.damaged.XXXXXX") || return 1
+    if ! cat "$original" >"$kept"; then
+      rm -f -- "$kept"
+      return 1
+    fi
+  fi
+  dot_hook_warn "    warning: $destination is damaged; its text is kept in $kept, rebuilding"
+}
+
 _dev_profile_state_private_directory() {
   local directory=$1 mode
   [[ -d $directory && ! -L $directory && -O $directory ]] || return 1
@@ -734,7 +758,11 @@ dev_profile_state_begin() {
     _dev_profile_state_empty_document "$policy" >"$current"
   fi
 
-  if ((current_valid == 0)) && [[ $policy != codex && -s $original ]]; then
+  # Only Codex is rebuilt, and only after its damaged text is safe. The other
+  # programs keep their file until the user repairs it.
+  if ((current_valid == 0)) && [[ -s $original ]] &&
+    { [[ $policy != codex ]] ||
+      ! _dev_profile_state_keep_damaged "$original" "$destination"; }; then
     _dev_profile_state_tempdir_remove "$transaction_dir" || true
     return 1
   fi

@@ -809,6 +809,79 @@ with open(sys.argv[1], 'rb') as f: tomllib.load(f)
       _fail "codex hook: recovers from corrupt config"
     fi
 
+    # Codex or an editor can leave a half-written file, and an update may run at
+    # that moment. The rebuild is only safe if the user's text is kept.
+    _codex_damaged_copies() {
+      local copy
+      for copy in "$CODEX_CONFIG".damaged.*; do
+        [[ ! -e "$copy" ]] || printf '%s\n' "$copy"
+      done
+    }
+    rm -f "$CODEX_CONFIG".damaged.*
+    _codex_damaged_text=$'my_setting = "kept"\nadded_today = true\nbroken = [1,'
+    printf '%s' "$_codex_damaged_text" >"$CODEX_CONFIG"
+    chmod 0600 "$CODEX_CONFIG"
+    _codex_damaged_output=$(_run_codex_merge 2>&1)
+    _assert_exit "codex hook: a damaged config still converges" 0 $?
+    _codex_damaged_copy=$(_codex_damaged_copies)
+    _assert_file_content "codex hook: a damaged config is kept beside the rebuilt one" \
+      "$_codex_damaged_text" "$_codex_damaged_copy"
+    _assert_contains "codex hook: says where the damaged config is" \
+      "${_codex_damaged_copy:-no copy}" "$_codex_damaged_output"
+    _assert_eq "codex hook: the kept copy is private" "600" \
+      "$(stat -c '%a' "$_codex_damaged_copy" 2>/dev/null || stat -f '%Lp' "$_codex_damaged_copy" 2>/dev/null)"
+
+    # Every update retries a file it could not rebuild; one copy is enough.
+    printf '%s' "$_codex_damaged_text" >"$CODEX_CONFIG"
+    _run_codex_merge >/dev/null 2>&1
+    _assert_eq "codex hook: the same damage is kept once" "$_codex_damaged_copy" \
+      "$(_codex_damaged_copies)"
+    printf 'other = [' >"$CODEX_CONFIG"
+    _run_codex_merge >/dev/null 2>&1
+    _assert_eq "codex hook: different damage gets its own copy" 2 \
+      "$(_codex_damaged_copies | grep -c .)"
+
+    # No copy, no rebuild. A directory without write permission stops the copy,
+    # except for root.
+    if [[ $(id -u) != 0 ]]; then
+      rm -f "$CODEX_CONFIG".damaged.*
+      printf '%s' "$_codex_damaged_text" >"$CODEX_CONFIG"
+      chmod 0500 "$CODEX_DIR"
+      _run_codex_merge >/dev/null 2>&1
+      _assert_exit "codex hook: a damaged config that cannot be kept fails" 1 $?
+      chmod 0700 "$CODEX_DIR"
+      _assert_file_content "codex hook: and is left as it was" \
+        "$_codex_damaged_text" "$CODEX_CONFIG"
+    fi
+
+    # Later steps read what an earlier one staged. If that is not TOML, one of
+    # our own writers is broken, and starting over would drop every setting.
+    _codex_staged="$TEST_HOME/codex-staged.toml"
+    _codex_run_step() (
+      # shellcheck source=/dev/null
+      . "$_CODEX_HOOK"
+      "$@"
+    )
+    for _codex_step in _merge_codex_agentguard_config _merge_codex_config; do
+      printf 'mine = [' >"$_codex_staged"
+      _codex_run_step "$_codex_step" "$CODEX_AGENTGUARD_ASSETS/codex/hooks.toml" \
+        "$_codex_staged" "$CODEX_AGENTGUARD_ASSETS/_shared/reconcile-hooks.jq" >/dev/null 2>&1
+      _assert_exit "codex hook: $_codex_step stops at unreadable staged text" 1 $?
+      _assert_file_content "codex hook: $_codex_step keeps that text" \
+        'mine = [' "$_codex_staged"
+    done
+
+    # An intact or missing config is no damage.
+    rm -f "$CODEX_CONFIG".damaged.* "$CODEX_CONFIG"
+    _assert_not_contains "codex hook: a first run reports no corrupt file" \
+      "corrupt" "$(_run_codex_merge 2>&1)"
+    printf 'my_setting = "fine"\n' | cat - "$CODEX_CONFIG" >"$CODEX_CONFIG.new"
+    mv "$CODEX_CONFIG.new" "$CODEX_CONFIG"
+    _assert_not_contains "codex hook: a full merge of an intact config reports none" \
+      "corrupt" "$(_run_codex_merge 2>&1)"
+    _assert_eq "codex hook: an intact config leaves no damaged copy" "" \
+      "$(_codex_damaged_copies)"
+
     rm -rf "$CODEX_DIR"
     rm -rf "$TEST_HOME/.config/dot/merge-hooks.d/codex"
   else
