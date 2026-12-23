@@ -979,7 +979,10 @@ LUA
         git_path=$hooks_home/wrapper/git
       fi
       mkdir -p "$hooks_home/selected-git"
-      ln -sf "$git_path" "$hooks_home/selected-git/git"
+      # Not a link: the Git behind macOS's shim must start from its own path.
+      # shellcheck disable=SC2016 # the script expands its own arguments.
+      printf '#!/bin/sh\nexec %q "$@"\n' "$git_path" >"$hooks_home/selected-git/git"
+      chmod +x "$hooks_home/selected-git/git"
       PATH="$hooks_home/selected-git:$DOT_TEST_SYSTEM_PATH" \
         HOME="$hooks_home" XDG_CONFIG_HOME="$hooks_home/.config" \
         GIT_CONFIG_GLOBAL="$hooks_home/.gitconfig" GIT_CONFIG_NOSYSTEM=1 \

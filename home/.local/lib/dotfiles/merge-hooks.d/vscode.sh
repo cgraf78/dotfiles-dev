@@ -1498,8 +1498,9 @@ _merge_vscode_remote_configs_tracked() {
   return "$status"
 }
 
+# Print a record for each installed variant, except those of the file named $1.
 _vscode_variant_file_records() {
-  local current
+  local current skip=${1:-}
   current="$(_vscode_platform)"
 
   # WSL is called out as its own platform value here specifically so overlay
@@ -1513,6 +1514,7 @@ _vscode_variant_file_records() {
 
   local file platform marker ext_dir cfg_dir opts _rest appdata
   while IFS= read -r file; do
+    [[ -z $skip || ${file##*/} != "$skip" ]] || continue
     while IFS=$'\t' read -r platform marker ext_dir cfg_dir opts _rest || [[ -n "${platform:-}" ]]; do
       [[ -n "${platform:-}" ]] || continue
       [[ "$platform" == \#* ]] && continue
@@ -2191,32 +2193,31 @@ _vscode_write_signature() {
 }
 
 # Succeed when any VS Code variant this hook configures is installed: a
-# desktop or Windows-side CLI, a remote server directory, or a macOS app
-# bundle. The variant list belongs here beside the per-variant config paths,
-# not in base compat.sh, which only supplies the literal probes and platform.
+# desktop or Windows-side CLI, a remote server directory, a macOS app bundle,
+# or anything an overlay's `variants.d` file adds. The variant list belongs here beside the
+# per-variant config paths, not in base compat.sh, which only supplies the
+# literal probes and platform.
 _vscode_present() {
   local platform
 
   _dot_tool_any_command \
-    code code-insiders code-fb code-fb-insiders cursor codium codium-insiders \
+    code code-insiders cursor codium codium-insiders \
     code.exe code-insiders.exe cursor.exe codium.exe \
     codium-insiders.exe && return 0
   _dot_tool_any_path \
     "$HOME/.vscode-server" "$HOME/.vscode-server-insiders" \
     "$HOME/.vscode-remote" "$HOME/.cursor-server" && return 0
   platform=$(_dot_tool_platform)
-  [[ $platform == Darwin ]] || return 1
-  _dot_tool_any_path \
+  [[ $platform == Darwin ]] && _dot_tool_any_path \
     '/Applications/Visual Studio Code.app' \
     "$HOME/Applications/Visual Studio Code.app" \
     '/Applications/Visual Studio Code - Insiders.app' \
     "$HOME/Applications/Visual Studio Code - Insiders.app" \
-    '/Applications/VS Code @ FB.app' \
-    "$HOME/Applications/VS Code @ FB.app" \
-    '/Applications/VS Code @ FB - Insiders.app' \
-    "$HOME/Applications/VS Code @ FB - Insiders.app" \
     /Applications/Cursor.app "$HOME/Applications/Cursor.app" \
-    /Applications/VSCodium.app "$HOME/Applications/VSCodium.app"
+    /Applications/VSCodium.app "$HOME/Applications/VSCodium.app" && return 0
+  # An overlay's editor is known only by its variant row. The default rows do
+  # not count: on Linux they match a config directory, which outlives the editor.
+  [[ -n $(_vscode_variant_file_records 10-defaults.tsv) ]]
 }
 
 # Main: deploy extensions, settings, and keybindings to all VS Code variants.

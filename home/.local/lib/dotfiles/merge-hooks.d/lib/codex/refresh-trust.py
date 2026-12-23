@@ -240,13 +240,13 @@ def refresh_hook_state(config: MutableMapping[str, Any], config_path: pathlib.Pa
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
-        print("usage: refresh-trust.py CONFIG", file=sys.stderr)
+    if len(sys.argv) not in (2, 3):
+        print("usage: refresh-trust.py CONFIG [LIVE_PATH]", file=sys.stderr)
         return 2
 
-    config_path = pathlib.Path(sys.argv[1])
-    config = tomllib.loads(config_path.read_text())
-    refresh_hook_state(config, config_path)
+    # Trust keys name the file Codex loads, not the staged copy being edited.
+    config = tomllib.loads(pathlib.Path(sys.argv[1]).read_text())
+    refresh_hook_state(config, pathlib.Path(sys.argv[-1]))
 
     lines: list[str] = []
     emit_body(config, (), lines)

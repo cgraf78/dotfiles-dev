@@ -1118,6 +1118,146 @@ else
   _fail 'deferred begin accepts the deferred mode'
 fi
 
+# Another program can save its config while the final document is being built.
+# Publishing would drop that change, and rolling back would too.
+printf '%s\n' '{"fresh":"dev","owned":"dev"}' >"$deferred_managed"
+dev_profile_state_begin test-object json "$deferred_destination" "$deferred_managed" atomic deferred
+printf '%s\n' '{"local":2,"owned":"before"}' >"$deferred_destination"
+printf '%s\n' '{"fresh":"dev","local":1,"owned":"dev"}' >"$fixture/deferred-late.json"
+deferred_status=0
+dev_profile_state_publish_final "$fixture/deferred-late.json" || deferred_status=$?
+_assert_eq 'deferred publish refuses a destination that changed since begin' 3 "$deferred_status"
+dev_profile_state_abort
+_assert_eq 'aborting an unpublished transaction keeps the outside change' \
+  '{"local":2,"owned":"before"}' "$(cat "$deferred_destination")"
+
+# shellcheck disable=SC2329 # Called through dev_profile_state_converge.
+_converge_builder() {
+  converge_runs=$((converge_runs + 1))
+  [[ $converge_runs -gt $converge_disturb ]] ||
+    printf '{"local":%s,"owned":"before"}\n' "$((converge_runs + 10))" >"$deferred_destination"
+  jq -s '.[0] * .[1]' "$1" "$deferred_managed" >"$1.new" && mv "$1.new" "$1"
+}
+converge_runs=0 converge_disturb=1
+dev_profile_state_converge test-object json "$deferred_destination" "$deferred_managed" _converge_builder
+_assert_eq 'converge starts over from a setting saved meanwhile' \
+  '2|{"fresh":"dev","local":11,"owned":"dev"}' \
+  "$converge_runs|$(jq -cS . "$deferred_destination")"
+converge_runs=0 converge_disturb=9 converge_status=0
+dev_profile_state_converge test-object json "$deferred_destination" \
+  "$deferred_managed" _converge_builder 2>/dev/null || converge_status=$?
+_assert_eq 'converge gives up on a config that keeps changing and leaves it' \
+  '1|3|{"local":13,"owned":"before"}' \
+  "$converge_status|$converge_runs|$(jq -cS . "$deferred_destination")"
+
+# A program can also save its config after the publish, before the receipt is
+# written. The setting is still the user's: the next update must keep it.
+_deferred_save_after_publish() {
+  dev_profile_state_begin test-object json "$deferred_destination" "$deferred_managed" atomic deferred
+  jq -s '.[0] * .[1]' "$REPLY" "$deferred_managed" >"$fixture/deferred-late.json"
+  dev_profile_state_publish_final "$fixture/deferred-late.json"
+  jq -c ".$1 = true" "$deferred_destination" >"$fixture/saved.json"
+  cp "$fixture/saved.json" "$deferred_destination"
+  dev_profile_state_commit
+}
+converge_disturb=0
+printf '%s\n' '{"local":1,"owned":"before"}' >"$deferred_destination"
+_deferred_save_after_publish savedOnChange
+_deferred_save_after_publish savedOnChange
+_deferred_save_after_publish savedOnNoChange
+dev_profile_state_converge test-object json "$deferred_destination" "$deferred_managed" _converge_builder
+_assert_eq 'a setting saved before the receipt stays the user'"'"'s' \
+  '{"fresh":"dev","local":1,"owned":"dev","savedOnChange":true,"savedOnNoChange":true}' \
+  "$(jq -cS . "$deferred_destination")"
+
+# An update killed while it builds has published nothing. The next one must
+# not undo what the program saved in between, and must not be blocked.
+(
+  # shellcheck source=/dev/null
+  . "$library"
+  dev_profile_state_begin test-object json "$deferred_destination" "$deferred_managed" atomic deferred
+)
+printf '%s\n' '{"local":5,"owned":"dev"}' >"$deferred_destination"
+dev_profile_state_converge test-object json "$deferred_destination" "$deferred_managed" _converge_builder
+_assert_eq 'an update after a killed one keeps what was saved in between' \
+  '{"fresh":"dev","local":5,"owned":"dev"}' "$(jq -cS . "$deferred_destination")"
+rm -f "$deferred_destination"
+(
+  # shellcheck source=/dev/null
+  . "$library"
+  dev_profile_state_begin test-object json "$deferred_destination" "$deferred_managed" atomic deferred
+)
+printf '%s\n' '{"created":true}' >"$deferred_destination"
+dev_profile_state_converge test-object json "$deferred_destination" "$deferred_managed" _converge_builder
+_assert_eq 'an update after a killed first one keeps a config created since' \
+  '{"created":true,"fresh":"dev","owned":"dev"}' "$(jq -cS . "$deferred_destination")"
+deferred_key=$(_dev_profile_state_key test-object "$deferred_destination")
+deferred_root=$(_dev_profile_state_root)
+printf '{}\n' >"$deferred_root/$deferred_key.original"
+converge_status=0
+dev_profile_state_converge test-object json "$deferred_destination" \
+  "$deferred_managed" _converge_builder || converge_status=$?
+_assert_eq 'a saved original left by a kill does not block later updates' \
+  '0|{"created":true,"fresh":"dev","owned":"dev"}' \
+  "$converge_status|$(jq -cS . "$deferred_destination")"
+
+# A program that dies while saving leaves an empty file. The user's settings
+# are then only in the receipt, and must come back with the managed ones.
+# shellcheck disable=SC2329 # Called through dev_profile_state_converge.
+_converge_onto_any() {
+  if [[ -e $1 ]]; then _converge_builder "$1"; else cp "$deferred_managed" "$1"; fi
+}
+: >"$deferred_destination"
+dev_profile_state_converge test-object json "$deferred_destination" "$deferred_managed" _converge_onto_any
+_assert_eq 'an emptied config gets back the user settings and the managed ones' \
+  '{"created":true,"fresh":"dev","owned":"dev"}' "$(jq -cS . "$deferred_destination")"
+deferred_new=$HOME/live/new.json
+: >"$deferred_new"
+dev_profile_state_converge test-object json "$deferred_new" "$deferred_managed" _converge_onto_any
+_assert_eq 'an empty config without a receipt gets the managed settings' \
+  '{"fresh":"dev","owned":"dev"}' "$(jq -cS . "$deferred_new")"
+printf 'not json\n' >"$deferred_new"
+converge_status=0
+dev_profile_state_converge test-object json "$deferred_new" \
+  "$deferred_managed" _converge_onto_any 2>/dev/null || converge_status=$?
+_assert_eq 'a damaged config with content is still left for its owner' \
+  '1|not json' "$converge_status|$(cat "$deferred_new")"
+
+# A config that did not exist at the first update gets settings later. They
+# are the user's, however often the update runs.
+deferred_later=$HOME/live/later.json
+dev_profile_state_converge test-object json "$deferred_later" "$deferred_managed" _converge_onto_any
+jq '.later = 1' "$deferred_later" >"$fixture/later.json"
+cp "$fixture/later.json" "$deferred_later"
+dev_profile_state_converge test-object json "$deferred_later" "$deferred_managed" _converge_onto_any
+dev_profile_state_converge test-object json "$deferred_later" "$deferred_managed" _converge_onto_any
+_assert_eq 'a setting added after the first update survives later ones' \
+  '{"fresh":"dev","later":1,"owned":"dev"}' "$(jq -cS . "$deferred_later")"
+# The same for callers that rebuild the live file in place.
+dev_profile_state_begin test-object json "$deferred_later" "$deferred_managed"
+_assert_eq 'an in-place update also starts from the added setting' \
+  '{"later":1}' "$(jq -cS . "$deferred_later" 2>/dev/null)"
+dev_profile_state_abort
+
+# A rename from another filesystem copies in place, so a reader could see half
+# a file. The renamed file must come from the config's own directory.
+deferred_renames=$fixture/deferred-renames
+# shellcheck disable=SC2329 # Called by the library under test.
+mv() {
+  local target=${!#} source=${*: -2:1}
+  [[ $target != "$deferred_destination" ]] || printf '%s\n' "${source%/*}" >>"$deferred_renames"
+  command mv "$@"
+}
+printf '%s\n' '{"local":7}' >"$deferred_destination"
+dev_profile_state_converge test-object json "$deferred_destination" "$deferred_managed" _converge_builder
+unset -f mv
+_assert_eq 'the published file is renamed within its own directory' \
+  "${deferred_destination%/*}" "$(cat "$deferred_renames")"
+
+_assert_eq 'converge leaves no transaction or temporary file behind' '' \
+  "$(find "$XDG_STATE_HOME" "${deferred_destination%/*}" \
+    \( -name '*.pending.json' -o -name '*.original' -o -name '*.tmp.*' \) -print)"
+
 _assert_eq 'profile state lifecycle leaves no transaction temporaries' '0' \
   "$(find "$fixture" \
     \( -name 'dev-profile-*' -o -name '*.rollback.*' \

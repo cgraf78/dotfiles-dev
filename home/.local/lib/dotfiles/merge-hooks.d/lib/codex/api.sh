@@ -342,8 +342,10 @@ _merge_codex_agentguard_config() {
   fi
 }
 
+# Refresh the hook trust hashes in config $1. Codex keys them by the path it
+# loads, so pass that as $2 when $1 is a staged copy.
 _trust_codex_dotfile_hooks() {
-  local dst="$1"
+  local dst="$1" live="${2:-$1}"
   local out
   command -v python3 >/dev/null 2>&1 || return 1
   [[ -s "$dst" ]] || return 1
@@ -360,7 +362,7 @@ _trust_codex_dotfile_hooks() {
 
   dot_sibling_tmp_for "$dst" || return 1
   out="$REPLY"
-  if ! python3 "$helper" "$dst" >"$out"; then
+  if ! python3 "$helper" "$dst" "$live" >"$out"; then
     dot_hook_warn "    warning: Codex hook trust refresh failed; skipping"
     rm -f "$out"
     return 1
@@ -412,8 +414,11 @@ _inject_codex_home_trust() {
 }
 
 _codex_prune_legacy_inline_profiles() {
-  local dst=$1 yq_bin json out
-  [[ -s $dst ]] || return 0
+  local dst=$1 yq_bin json out read_bytes
+  # Rewriting the live file can drop a setting Codex saves meanwhile, so do it
+  # only for a file that may have a legacy key, in any spelling.
+  [[ -s $dst ]] && grep -q 'profile' "$dst" || return 0
+  read_bytes=$(cksum <"$dst") || return 1
   yq_bin=$(_codex_yq) || return 1
   "$yq_bin" eval --input-format toml '.' "$dst" >/dev/null 2>&1 || return 0
   json=$(mktemp) || return 1
@@ -432,6 +437,11 @@ _codex_prune_legacy_inline_profiles() {
     return 1
   fi
   rm -f "$json"
+  if [[ $(cksum <"$dst") != "$read_bytes" ]]; then
+    # Codex saved its config meanwhile; the next update prunes it.
+    rm -f "$out"
+    return 0
+  fi
   mv -f "$out" "$dst" || {
     rm -f "$out"
     return 1
@@ -451,12 +461,30 @@ _codex_build_managed_main() {
   _inject_codex_home_trust "$destination"
 }
 
-_codex_build_managed_profile() {
+# Rebuild the managed part of a staged main config.
+# Args: $1 = live path it will replace, $2 = AgentGuard fragment,
+#   $3 = reconciler, then the dotfiles layers, then the staged path.
+_codex_build_live_main() {
+  local live=$1 agentguard_src=$2 agentguard_reconciler=$3 target=${!#} source
+  _merge_codex_agentguard_config \
+    "$agentguard_src" "$target" "$agentguard_reconciler" || return 1
+  for source in "${@:4:$#-4}"; do
+    _merge_codex_config "$source" "$target" || return 1
+  done
+  _inject_codex_home_trust "$target"
+  _trust_codex_dotfile_hooks "$target" "$live"
+}
+
+_codex_merge_profile_layers() {
   local profile=$1 destination=$2 source
-  : >"$destination" || return 1
   while IFS= read -r source; do
     _merge_codex_config "$source" "$destination" || return 1
   done < <(_codex_profile_sources "$profile")
+}
+
+_codex_build_managed_profile() {
+  : >"$2" || return 1
+  _codex_merge_profile_layers "$1" "$2"
 }
 
 _codex_receipts_current() {
@@ -513,38 +541,23 @@ dot_codex_config_merge() {
   _dev_profile_state_tempdir || return 1
   managed_dir=$REPLY
   managed=$managed_dir/main.toml
+  # The live file is published once, with the commands and their trust hashes
+  # together: Codex silently skips a hook whose hash does not match, so a
+  # session that read the new commands with the old hashes would run unguarded.
+  local entry
+  local -a committed=()
+  # shellcheck disable=SC2034 # Read by dev_profile_state_commit via scope.
+  local DEV_PROFILE_STATE_RECORD_COMMITTED_SUM=1
   if ! _codex_build_managed_main "$managed" "$agentguard_src" \
     "$agentguard_reconciler" "${config_sources[@]}" ||
-    ! dev_profile_state_begin codex toml "$dst" "$managed"; then
+    ! dev_profile_state_converge codex toml "$dst" "$managed" \
+      _codex_build_live_main "$dst" "$agentguard_src" "$agentguard_reconciler" \
+      "${config_sources[@]}"; then
     _dev_profile_state_tempdir_remove "$managed_dir" || true
     return 1
   fi
-  _dev_profile_state_tempdir_remove "$managed_dir" || {
-    dev_profile_state_abort || true
-    return 1
-  }
-
-  # The provider pass reads through a legacy symlink and renames a fully
-  # rendered sibling temp over it only after success, preserving Codex-owned
-  # state without an unlink-before-refresh failure window.
-  _merge_codex_agentguard_config \
-    "$agentguard_src" "$dst" "$agentguard_reconciler" || {
-      dev_profile_state_abort || true
-      return 1
-    }
-
-  for source in "${config_sources[@]}"; do
-    _merge_codex_config "$source" "$dst" || {
-      dev_profile_state_abort || true
-      return 1
-    }
-  done
-
-  _inject_codex_home_trust "$dst"
-  if ! _trust_codex_dotfile_hooks "$dst" || ! dev_profile_state_commit; then
-    dev_profile_state_abort || true
-    return 1
-  fi
+  committed+=("$DEV_PROFILE_STATE_COMMITTED_SUM $dst")
+  _dev_profile_state_tempdir_remove "$managed_dir" || return 1
 
   # Render each named profile into its own ~/.codex/<name>.config.toml overlay.
   # config.toml (built above) had stale [profiles.*] tables and the old selector
@@ -558,25 +571,20 @@ dot_codex_config_merge() {
     managed_dir=$REPLY
     managed=$managed_dir/profile.toml
     if ! _codex_build_managed_profile "$profile" "$managed" ||
-      ! dev_profile_state_begin codex toml "$profile_dst" "$managed"; then
+      ! dev_profile_state_converge codex toml "$profile_dst" "$managed" \
+        _codex_merge_profile_layers "$profile"; then
       _dev_profile_state_tempdir_remove "$managed_dir" || true
       return 1
     fi
-    _dev_profile_state_tempdir_remove "$managed_dir" || {
-      dev_profile_state_abort || true
-      return 1
-    }
-    while IFS= read -r source; do
-      _merge_codex_config "$source" "$profile_dst" || {
-        dev_profile_state_abort || true
-        return 1
-      }
-    done < <(_codex_profile_sources "$profile")
-    dev_profile_state_commit || {
-      dev_profile_state_abort || true
-      return 1
-    }
+    committed+=("$DEV_PROFILE_STATE_COMMITTED_SUM $profile_dst")
+    _dev_profile_state_tempdir_remove "$managed_dir" || return 1
   done < <(_codex_profiles)
 
+  # Never let the cache vouch for a config this merge did not write: Codex may
+  # have saved an older one since, and later updates would then skip it.
   _codex_write_config_cache "$dst" "$trust_helper" || true
+  for entry in "${committed[@]}"; do
+    [[ $(git hash-object --no-filters -- "${entry#* }") == "${entry%% *}" ]] ||
+      rm -f -- "$(_codex_config_cache_file)"
+  done
 }

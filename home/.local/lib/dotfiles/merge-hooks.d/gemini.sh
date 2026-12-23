@@ -22,6 +22,15 @@ _merge_gemini_settings() {
   dot_json_layer "Gemini settings" "$src" "$dst" '$d[0] * $s[0]'
 }
 
+# Apply every managed layer to the settings file named by the last argument.
+_build_gemini_settings() {
+  local target=${!#} src
+  _merge_hook_agentguard_json_layer "Gemini settings" gemini "$target" || return 1
+  for src in "${@:1:$#-1}"; do
+    _merge_gemini_settings "$src" "$target" || return 1
+  done
+}
+
 merge() {
   _dot_tool_any_command gemini || return 0
   dot_json_available || return 0
@@ -40,41 +49,18 @@ merge() {
   managed_dir=$REPLY
   managed=$managed_dir/gemini.json
   printf '{}\n' >"$managed"
-  _merge_hook_agentguard_json_layer "Gemini settings" gemini "$managed" || {
+  _build_gemini_settings "${src_files[@]}" "$managed" || {
     _dev_profile_state_tempdir_remove "$managed_dir" || true
     return 1
   }
-  for src in "${src_files[@]}"; do
-    _merge_gemini_settings "$src" "$managed" || {
-      _dev_profile_state_tempdir_remove "$managed_dir" || true
-      return 1
-    }
-  done
 
   # Reconciliation is provider-owned so event retirement and command changes
   # stay reusable outside this dotfiles repository. A failed required refresh
   # leaves the whole generated target unchanged and fails the merge hook.
-  if ! dev_profile_state_begin gemini json "$dst" "$managed"; then
+  if ! dev_profile_state_converge gemini json "$dst" "$managed" \
+    _build_gemini_settings "${src_files[@]}"; then
     _dev_profile_state_tempdir_remove "$managed_dir" || true
     return 1
   fi
-  _dev_profile_state_tempdir_remove "$managed_dir" || {
-    dev_profile_state_abort || true
-    return 1
-  }
-  if ! _merge_hook_agentguard_json_layer "Gemini settings" gemini "$dst"; then
-    dev_profile_state_abort || true
-    return 1
-  fi
-
-  for src in "${src_files[@]}"; do
-    if ! _merge_gemini_settings "$src" "$dst"; then
-      dev_profile_state_abort || true
-      return 1
-    fi
-  done
-  dev_profile_state_commit || {
-    dev_profile_state_abort || true
-    return 1
-  }
+  _dev_profile_state_tempdir_remove "$managed_dir"
 }

@@ -95,7 +95,7 @@ dot_dev_merges_test() {
   _vscode_present_for_test() (
     # Distinct names: the probe's own `local platform` would shadow a
     # fixture variable of that name inside the stubs.
-    local fixture_platform=$1 fixture_commands=$2 fixture_paths=$3
+    local fixture_platform=$1 fixture_commands=$2 fixture_paths=$3 fixture_variants=${4-}
 
     unset -f merge 2>/dev/null
     # shellcheck source=/dev/null
@@ -106,6 +106,8 @@ dot_dev_merges_test() {
     _dot_tool_command_present() { [[ ":$fixture_commands:" == *":$1:"* ]]; }
     # shellcheck disable=SC2329 # Invoked by the probe under test.
     _dot_tool_path_exists() { [[ ":$fixture_paths:" == *":$1:"* ]]; }
+    # shellcheck disable=SC2329 # Invoked by the probe under test.
+    _vscode_variant_file_records() { printf '%s' "$fixture_variants"; }
     _vscode_present
   )
 
@@ -114,16 +116,13 @@ dot_dev_merges_test() {
       _vscode_present_for_test Darwin '' '/Applications/Visual Studio Code - Insiders.app'
       printf '%s' "$?"
     )"
-  _assert_exit "vscode presence: VS Code @ FB command enables VS Code" 0 \
-    "$(
-      _vscode_present_for_test Linux code-fb ''
-      printf '%s' "$?"
-    )"
-  _assert_exit "vscode presence: VS Code @ FB app enables VS Code" 0 \
-    "$(
-      _vscode_present_for_test Darwin '' '/Applications/VS Code @ FB.app'
-      printf '%s' "$?"
-    )"
+  for vscode_presence_platform in Darwin Linux; do
+    _assert_exit "vscode presence: an overlay's variant enables VS Code on $vscode_presence_platform" 0 \
+      "$(
+        _vscode_present_for_test "$vscode_presence_platform" '' '' $'/editor/extensions\t/editor/User\n'
+        printf '%s' "$?"
+      )"
+  done
   _assert_exit "vscode presence: WSL accepts VSCodium Insiders executable" 0 \
     "$(
       _vscode_present_for_test WSL codium-insiders.exe ''
@@ -156,6 +155,7 @@ dot_dev_merges_test() {
   local expected_guard
   guard_table=$(
     cat <<'DEV_HOOK_GUARDS'
+cargo|_dot_tool_any_command cargo || return 0
 checkrun-nvim|_dot_tool_any_command checkrun || return 0
 claude|_dot_tool_any_command claude || return 0
 codex|_dot_tool_any_command codex || return 0
@@ -460,6 +460,55 @@ JSON
     _assert_eq "$json_agent consumer: does not mutate the source fixture" \
       "provider-$json_agent-v1" \
       "$(jq -r '.hooks.ProviderEvent[0].hooks[0].command' "$json_legacy")"
+  done
+
+  # An agent can read its config at any moment. It must find the old settings
+  # or the new ones, never a file without the provider's guard hooks.
+  for json_agent in claude gemini muse; do
+    case "$json_agent" in
+      claude) json_target="$json_agent_home/.claude/settings.json" ;;
+      gemini) json_target="$json_agent_home/.gemini/settings.json" ;;
+      muse) json_target="$json_agent_home/.config/muse/settings.json" ;;
+    esac
+    printf '{"hooks":{"ProviderEvent":[{"hooks":[{"type":"command","command":"provider-%s-v3"}]}]}}\n' \
+      "$json_agent" >"$agentguard_fixture/$json_agent/hooks.json"
+    live_log="$TEST_HOME/$json_agent-live.log"
+    live_before=$(cksum <"$json_target")
+    live_bin=$(_live_config_probe_bin "$json_target" "$live_log")
+    PATH="$live_bin:$PATH" \
+      _run_agentguard_json_merge_for_test "$json_agent" "$json_agent_home" >/dev/null 2>&1
+    _assert_eq "$json_agent consumer: the probed update installs the new hooks" \
+      "provider-$json_agent-v3" \
+      "$(jq -r '.hooks.ProviderEvent[0].hooks[0].command' "$json_target")"
+    _assert_live_config_two_states \
+      "$json_agent consumer: an update never shows a partial config" \
+      "$live_log" "$live_before" "$json_target"
+
+    # A setting the agent saves while the update runs survives it.
+    live_outside="$TEST_HOME/$json_agent-outside.json"
+    jq '.savedMeanwhile = true' "$json_target" >"$live_outside"
+    live_bin=$(_live_config_probe_bin "$json_target" "$live_log" "$live_outside")
+    PATH="$live_bin:$PATH" \
+      _run_agentguard_json_merge_for_test "$json_agent" "$json_agent_home" >/dev/null 2>&1
+    _assert_eq "$json_agent consumer: a setting saved during the update is kept" \
+      "consumed|true|provider-$json_agent-v3" \
+      "$([[ -e $live_outside ]] && echo pending || echo consumed)|$(jq -r '[.savedMeanwhile, .hooks.ProviderEvent[0].hooks[0].command] | join("|")' "$json_target")"
+
+    # A failed rebuild leaves the last good config, byte for byte.
+    live_before=$(cksum <"$json_target")
+    cp "$agentguard_fixture/_shared/reconcile-hooks.jq" "$TEST_HOME/reconcile.good"
+    # shellcheck disable=SC2016 # jq variables, not shell expansions.
+    printf 'if ($d[0] | has("savedMeanwhile")) then error("broken") else $d[0] * $s[0] end\n' \
+      >"$agentguard_fixture/_shared/reconcile-hooks.jq"
+    _run_agentguard_json_merge_for_test "$json_agent" "$json_agent_home" >/dev/null 2>&1
+    live_status=$?
+    cp "$TEST_HOME/reconcile.good" "$agentguard_fixture/_shared/reconcile-hooks.jq"
+    _assert_eq "$json_agent consumer: a failed rebuild leaves the live config alone" \
+      "1|$live_before" "$live_status|$(cksum <"$json_target")"
+    printf '{"hooks":{"ProviderEvent":[{"hooks":[{"type":"command","command":"provider-%s-v2"}]}]}}\n' \
+      "$json_agent" >"$agentguard_fixture/$json_agent/hooks.json"
+    cp "$json_agent_home/$json_agent-legacy-settings.json" "$json_target"
+    _run_agentguard_json_merge_for_test "$json_agent" "$json_agent_home" >/dev/null 2>&1
   done
   _assert_eq "claude consumer: layers local policy after provider config" \
     "LocalClaudePolicy" \

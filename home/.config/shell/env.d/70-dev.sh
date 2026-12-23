@@ -28,6 +28,9 @@ if [ -z "${SLEY_BARE_REPO_GIT_DIR+x}" ] && [ -d "$HOME/.dotfiles" ]; then
   export SLEY_BARE_REPO_WORK_TREE="$HOME"
 fi
 
+# ~/.config/agentguard/protected-git.conf repeats these values for agents that
+# start without this environment. They also stay here because what a session
+# inherits at launch cannot be changed by editing a file later.
 if [ -z "${AGENTGUARD_PROTECTED_BARE_GIT_DIR+x}" ] && [ -d "$HOME/.dotfiles" ]; then
   export AGENTGUARD_PROTECTED_BARE_GIT_DIR="$HOME/.dotfiles"
   export AGENTGUARD_PROTECTED_BARE_GIT_WORK_TREE="$HOME"
