@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # shellcheck disable=SC1091 # suite-local helper, resolved at runtime.
-. "${BASH_SOURCE[0]%/*}/dev/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
 
 echo '=== direnv hook gate: upward scan ==='
 # shellcheck disable=SC1091 # file under test, resolved under test HOME.

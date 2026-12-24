@@ -12,7 +12,7 @@ set -o pipefail
 export NO_COLOR=1
 
 # shellcheck source=dev/helpers.sh
-. "${BASH_SOURCE[0]%/*}/dev/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
 
 # Read the hooks from the checkout under test, whether or not it is linked
 # into HOME; every file this suite activates is owned by this overlay.

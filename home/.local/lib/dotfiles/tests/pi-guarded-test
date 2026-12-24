@@ -6,7 +6,7 @@ set -o pipefail
 export NO_COLOR=1
 
 # shellcheck disable=SC1091 # dotfiles test helper lives under HOME.
-. "${BASH_SOURCE[0]%/*}/dev/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
 
 repo=$(_dev_repo_root) || exit 1
 wrapper=$repo/home/.local/bin/pi-guarded

@@ -2,7 +2,7 @@
 # dev-shdeps-hooks-test - behavioral coverage for dev-owned Shdeps hooks.
 set -o pipefail
 export NO_COLOR=1
-. "${BASH_SOURCE[0]%/*}/dev/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
 REAL_HOME=$(_dev_repo_root)/home
 
 echo "=== Development Shdeps boundary ==="

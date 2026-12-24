@@ -14,7 +14,7 @@ export NO_COLOR=1
 export TZ=UTC
 
 # shellcheck source=dev/helpers.sh
-. "${BASH_SOURCE[0]%/*}/dev/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
 
 command_path="$(_dev_repo_root)/home/.local/bin/gh-ci-status"
 fixtures=$(_tmpdir)

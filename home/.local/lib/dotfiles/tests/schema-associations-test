@@ -5,7 +5,7 @@ set -euo pipefail
 export NO_COLOR=1
 
 # shellcheck source=helpers.sh
-. "${BASH_SOURCE[0]%/*}/dev/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
 
 policy="$HOME/.config/checkrun/associations.json"
 schema_dir="$HOME/.local/share/checkrun/schemas"

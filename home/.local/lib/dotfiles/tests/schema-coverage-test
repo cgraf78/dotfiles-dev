@@ -15,7 +15,7 @@
 # ownership gate.
 set -euo pipefail
 export NO_COLOR=1
-. "${BASH_SOURCE[0]%/*}/dev/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
 
 owner_root=$(_dev_repo_root)
 root=$owner_root/home

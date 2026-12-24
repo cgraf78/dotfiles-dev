@@ -84,6 +84,7 @@ program	home/.local/lib/dotfiles/tests/dev-launchers-test
 program	home/.local/lib/dotfiles/tests/dev-merges-test
 program	home/.local/lib/dotfiles/tests/dev-shdeps-hooks-test
 program	home/.local/lib/dotfiles/tests/dev-static-test
+program	home/.local/lib/dotfiles/tests/dev-test-helper-test
 program	home/.local/lib/dotfiles/tests/dev-tool-init-test
 program	home/.local/lib/dotfiles/tests/dev-update-test
 program	home/.local/lib/dotfiles/tests/dev-vscode-merges-providers-test

@@ -2,7 +2,7 @@
 # Exercise the fallback spelling policy through typos, including its own
 # built-in hash handling. A regex-only test would miss tokenizer differences.
 set -euo pipefail
-. "${BASH_SOURCE[0]%/*}/dev/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
 
 typos_bin=$(command -v typos) || _test_skip_suite 'typos configuration needs typos'
 # Resolve mise's shim before isolating HOME; the checker itself is stateless.

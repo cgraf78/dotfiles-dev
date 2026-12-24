@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-. "${BASH_SOURCE[0]%/*}/dev/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
 
 echo '=== Development tool init adapter ==='
 work=$(_tmpdir)

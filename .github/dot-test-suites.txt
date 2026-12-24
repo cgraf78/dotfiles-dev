@@ -11,6 +11,7 @@ home/.local/lib/dotfiles/tests/dev-launchers-test
 home/.local/lib/dotfiles/tests/dev-merges-test
 home/.local/lib/dotfiles/tests/dev-shdeps-hooks-test
 home/.local/lib/dotfiles/tests/dev-static-test
+home/.local/lib/dotfiles/tests/dev-test-helper-test
 home/.local/lib/dotfiles/tests/dev-tool-init-test
 home/.local/lib/dotfiles/tests/dev-update-test
 home/.local/lib/dotfiles/tests/dev-vscode-merges-providers-test

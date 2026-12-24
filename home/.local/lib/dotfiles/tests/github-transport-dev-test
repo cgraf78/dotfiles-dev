@@ -13,7 +13,7 @@ set -o pipefail
 export NO_COLOR=1
 
 # shellcheck source=helpers.sh
-. "${BASH_SOURCE[0]%/*}/dev/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
 
 source_home=${DOT_TEST_SOURCE_HOME:-$HOME}
 # Resolve this checkout from the suite's own path, so a worktree run tests the

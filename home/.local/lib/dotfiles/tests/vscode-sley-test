@@ -4,7 +4,7 @@
 set -euo pipefail
 
 # shellcheck source=helpers.sh
-. "${BASH_SOURCE[0]%/*}/dev/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
 
 echo "=== VS Code Sley integration ==="
 
