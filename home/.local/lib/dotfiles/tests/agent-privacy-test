@@ -84,10 +84,15 @@ _assert_eq 'a path nobody named keeps its mode' 755 "$(mode "$HOME/other-logs")"
 chmod 755 "$HOME" "$HOME/other-logs"
 ln -s "$HOME/other-logs" "$HOME/log-link"
 path_lists=("$HOME/one.txt")
+# Some of them name real folders, and CI may run as root: only record a change.
+chmod() { printf 'chmod:%s\n' "$*"; }
 for bad in / "$HOME" "$HOME/" "$HOME//" "$HOME/other-logs/.." "$HOME/./other-logs" other-logs "$HOME-2/logs"; do
   printf '%s\n' "$bad" >"$HOME/one.txt"
-  _assert_contains "a listed $bad is refused" 'not a path below the home folder' "$(merge 2>&1)"
+  output=$(merge 2>&1)
+  _assert_contains "a listed $bad is refused" 'not a path below the home folder' "$output"
+  _assert_not_contains "a listed $bad is not changed" 'chmod:' "$output"
 done
+unset -f chmod
 printf '%s\n' "$HOME/log-link/" >"$HOME/one.txt"
 _assert_eq 'a listed link is left alone' '' "$(merge 2>&1)"
 _assert_eq 'the home keeps its mode' 755 "$(mode "$HOME")"
