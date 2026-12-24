@@ -10,7 +10,7 @@ set -o pipefail
 export NO_COLOR=1
 
 # shellcheck disable=SC1091 # dotfiles test helper lives under HOME.
-. "${BASH_SOURCE[0]%/*}/dev/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
 
 aliases_file="$HOME/.config/shell/interactive.d/70-dev-aliases.sh"
 test_root=$(_tmpdir)

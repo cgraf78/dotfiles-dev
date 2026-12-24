@@ -2,7 +2,7 @@
 # Verify the dev overlay's consumer boundary for git-tools.
 set -o pipefail
 export NO_COLOR=1
-. "${BASH_SOURCE[0]%/*}/dev/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
 
 OWNER_ROOT=$(_dev_repo_root)
 SOURCE_HOME=$OWNER_ROOT/home

@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 
 # shellcheck source=helpers.sh
-. "${BASH_SOURCE[0]%/*}/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 
 dot_dev_launchers_test() {
   local owner_root root path

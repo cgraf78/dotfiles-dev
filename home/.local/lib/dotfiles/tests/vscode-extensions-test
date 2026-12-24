@@ -5,7 +5,7 @@ set -euo pipefail
 export NO_COLOR=1
 
 # shellcheck source=helpers.sh
-. "${BASH_SOURCE[0]%/*}/dev/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
 
 source_home=${DOT_TEST_SOURCE_HOME:-$HOME}
 client_root=$source_home/.local/lib/dotfiles

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-. "${BASH_SOURCE[0]%/*}/dev/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
 
 NVIM_TEST_BIN=${NVIM_TEST_BIN:-$(command -v nvim 2>/dev/null || true)}
 if [[ -z $NVIM_TEST_BIN ]]; then

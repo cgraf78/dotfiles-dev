@@ -3,7 +3,7 @@
 # the suites so each one sources only the setup, not another suite's body.
 
 # shellcheck source=helpers.sh
-. "${BASH_SOURCE[0]%/*}/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 
 # Build the isolated home shared by the development merge-hook suites and
 # load the public Dot hook API into it. The VS Code blocks run as their own

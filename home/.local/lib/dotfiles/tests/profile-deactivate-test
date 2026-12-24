@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # shellcheck source=helpers.sh
-. "${BASH_SOURCE[0]%/*}/dev/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
 
 repo_root=$(_dev_repo_root)
 fixture=$(_tmpdir)

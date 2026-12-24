@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 
 # shellcheck source=helpers.sh
-. "${BASH_SOURCE[0]%/*}/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 
 dot_dev_static_test() {
   local owner_root root pass=0 fail=0

@@ -6,7 +6,7 @@ set -euo pipefail
 export NO_COLOR=1
 
 # shellcheck source=helpers.sh
-. "${BASH_SOURCE[0]%/*}/dev/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
 
 repo_root=$(_dev_repo_root)
 workflow="$repo_root/.github/workflows/refresh-checkrun-schemas.yml"
