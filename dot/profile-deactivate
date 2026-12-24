@@ -76,7 +76,9 @@ _dev_deactivate_sapling() {
   local destination=$HOME/.hgrc current updated marker generation output
   [[ -f $destination && ! -L $destination ]] || return 0
   generation=$(dot_file_generation "$destination") || return 1
-  current=$(<"$destination")
+  # A block without its end line would take the user's settings below it along.
+  _dot_managed_blocks_complete "$destination" '# dot-managed:hgrc:' || return 1
+  current=$(<"$destination") || return 1
   updated=$current
   for marker in \
     '# dot-managed:hgrc:sley' \

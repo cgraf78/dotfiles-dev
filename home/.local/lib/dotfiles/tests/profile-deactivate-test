@@ -94,6 +94,8 @@ PATH="$HOME/bin:$PATH"
 export PATH
 
 dot_hook_source() { return 0; }
+# shellcheck source=dev/managed-block.sh
+. "${BASH_SOURCE[0]%/*}/dev/managed-block.sh"
 dot_retiring_overlay_file() {
   REPLY=$repo_root/$1
   [[ -f $REPLY && ! -L $REPLY ]]
@@ -223,6 +225,16 @@ _assert_eq 'profile deactivation preserves an unmanaged OpenCode file' \
   unmanaged "$(<"$HOME/.config/opencode/plugins/dotfiles-agentguard.js")"
 _assert_eq 'profile deactivation preserves an unmanaged Pi file' \
   unmanaged "$(<"$HOME/.pi/agent/extensions/dotfiles-agentguard.js")"
+
+printf '%s\n' '[ui]' '# dot-managed:hgrc:sley begin' '[hooks]' 'own = 1' >"$HOME/.hgrc"
+damaged_hgrc=$(<"$HOME/.hgrc")
+if _dev_deactivate_sapling 2>/dev/null; then
+  _fail 'Sapling retirement accepted a block without its end line'
+else
+  _pass 'Sapling retirement refuses a block without its end line'
+fi
+_assert_eq 'Sapling retirement keeps the settings below a damaged block' \
+  "$damaged_hgrc" "$(<"$HOME/.hgrc")"
 
 commit_definition=$(declare -f dot_commit_tmp_if_generation)
 eval "${commit_definition/dot_commit_tmp_if_generation/dot_commit_tmp_if_generation_original}"
