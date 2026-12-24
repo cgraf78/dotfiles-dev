@@ -96,6 +96,7 @@ program	home/.local/lib/dotfiles/tests/dev/doctor.sh
 program	home/.local/lib/dotfiles/tests/dev/helpers.sh
 program	home/.local/lib/dotfiles/tests/dev/launchers.sh
 program	home/.local/lib/dotfiles/tests/dev/load-merge-api.sh
+program	home/.local/lib/dotfiles/tests/dev/managed-block.sh
 program	home/.local/lib/dotfiles/tests/dev/merges-setup.sh
 program	home/.local/lib/dotfiles/tests/dev/merges.sh
 program	home/.local/lib/dotfiles/tests/dev/static.sh

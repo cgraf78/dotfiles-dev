@@ -341,6 +341,9 @@ if ! dot_hook_source merge-hooks.d/lib/compat.sh || [[ $_dot_test_api_overlay_st
     return 1
   }
 
+  # shellcheck source=managed-block.sh
+  . "${BASH_SOURCE[0]%/*}/managed-block.sh"
+
   # Mirror the base compatibility contract without requiring diffutils in the
   # standalone overlay fixture.
   dot_config_files_equal() {

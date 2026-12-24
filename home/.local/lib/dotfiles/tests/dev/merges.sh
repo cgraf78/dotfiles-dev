@@ -848,6 +848,92 @@ EOF
     "# source: .config/dot/merge-hooks.d/sapling/hgrc.d" "$sl_hook_hgrc"
   _assert_not_contains "sapling hook merge: legacy hook absent" \
     "/old/legacy/hook" "$sl_hook_hgrc"
+
+  # The user's own settings share the file with the managed blocks. A failed
+  # write or a lost end line must leave every line of theirs in place.
+  sl_keep_home=$(_tmpdir)
+  mkdir -p "$sl_keep_home/.config/dot/merge-hooks.d/sapling/hgrc.d"
+  _install_sapling_gate_fixture "$sl_keep_home"
+  cp "$sl_hook_home/.config/dot/merge-hooks.d/sapling/hgrc.d/10-sley.ini" \
+    "$sl_keep_home/.config/dot/merge-hooks.d/sapling/hgrc.d/10-sley.ini"
+  # Run the merge with files limited to $1 512-byte or 1-KiB blocks, which stops
+  # a write partway like a full disk does. The limit comes after the libraries.
+  _run_sapling_keep_merge() {
+    # shellcheck disable=SC2016 # The inner shell expands its own variables.
+    env HOME="$sl_keep_home" REAL_HOME="$REAL_HOME" SL_FILE_LIMIT="$1" \
+      PATH="$sl_gate_bin:$PATH" bash -c '
+      . "$REAL_HOME/.local/lib/dotfiles/tests/dev/load-merge-api.sh"
+      _log() { :; }
+      # shellcheck source=/dev/null
+      . "$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/sapling.sh"
+      trap "" XFSZ
+      ulimit -f "$SL_FILE_LIMIT"
+      merge
+    ' 2>&1
+  }
+
+  {
+    printf '%s\n' '# dot-managed:hgrc:repo-check begin' '[hooks]' \
+      'precommit.old = /old/gate' '# dot-managed:hgrc:repo-check end' '[alias]'
+    for ((sl_line = 1; sl_line <= 6000; sl_line++)); do
+      printf 'own%d = log\n' "$sl_line"
+    done
+  } >"$sl_keep_home/.hgrc"
+  cp "$sl_keep_home/.hgrc" "$sl_keep_home/before"
+  sl_keep_rc=0
+  sl_keep_output=$(_run_sapling_keep_merge 16) || sl_keep_rc=$?
+  if [[ $sl_keep_rc -ne 0 ]] && [[ $(<"$sl_keep_home/before") == "$(<"$sl_keep_home/.hgrc")" ]]; then
+    _pass "sapling hook merge: a failed write keeps the user's settings"
+  else
+    _fail "sapling hook merge: a failed write keeps the user's settings" \
+      "status $sl_keep_rc, $(grep -c '^own' "$sl_keep_home/.hgrc") of 6000 lines left: $sl_keep_output"
+  fi
+  sl_keep_rc=0
+  sl_keep_output=$(_run_sapling_keep_merge unlimited) || sl_keep_rc=$?
+  _assert_eq "sapling hook merge: the next merge succeeds and keeps the settings" \
+    "0 6000 0" "$sl_keep_rc $(grep -c '^own' "$sl_keep_home/.hgrc") $(grep -c '/old/gate' "$sl_keep_home/.hgrc")"
+
+  printf '%s\n' '# dot-managed:hgrc:repo-check begin' '[hooks]' \
+    'precommit.old = /old/gate' '[ui]' 'username = Test User <test@example.com>' \
+    >"$sl_keep_home/.hgrc"
+  cp "$sl_keep_home/.hgrc" "$sl_keep_home/before"
+  sl_keep_rc=0
+  sl_keep_output=$(_run_sapling_keep_merge unlimited) || sl_keep_rc=$?
+  if [[ $sl_keep_rc -ne 0 ]] && [[ $(<"$sl_keep_home/before") == "$(<"$sl_keep_home/.hgrc")" ]]; then
+    _pass "sapling hook merge: a lost end line leaves the file unchanged"
+  else
+    _fail "sapling hook merge: a lost end line leaves the file unchanged" \
+      "status $sl_keep_rc: $sl_keep_output"
+  fi
+  _assert_contains "sapling hook merge: a lost end line is reported" \
+    "without its end line" "$sl_keep_output"
+
+  # A linked file belongs to whatever manages its target.
+  printf '%s\n' '# dot-managed:hgrc:repo-check begin' 'old' \
+    '# dot-managed:hgrc:repo-check end' '[ui]' >"$sl_keep_home/target"
+  cp "$sl_keep_home/target" "$sl_keep_home/before"
+  ln -sf target "$sl_keep_home/.hgrc"
+  sl_keep_rc=0
+  sl_keep_output=$(_run_sapling_keep_merge unlimited) || sl_keep_rc=$?
+  _assert_contains "sapling hook merge: a linked file that needs a change is reported" \
+    "is a symlink" "$sl_keep_output"
+  sl_keep_left=$(find "$sl_keep_home" -maxdepth 1 -name '.hgrc.*')
+  if [[ $sl_keep_rc -ne 0 && -L $sl_keep_home/.hgrc && -z $sl_keep_left &&
+    $(<"$sl_keep_home/before") == "$(<"$sl_keep_home/target")" ]]; then
+    _pass "sapling hook merge: a linked file stays as it is, without leftovers"
+  else
+    _fail "sapling hook merge: a linked file stays as it is, without leftovers" \
+      "status $sl_keep_rc, left: $sl_keep_left"
+  fi
+  rm "$sl_keep_home/.hgrc"
+  _run_sapling_keep_merge unlimited >/dev/null
+  mv "$sl_keep_home/.hgrc" "$sl_keep_home/target"
+  ln -s target "$sl_keep_home/.hgrc"
+  sl_keep_rc=0
+  sl_keep_output=$(_run_sapling_keep_merge unlimited) || sl_keep_rc=$?
+  _assert_eq "sapling hook merge: a linked file that is up to date passes" \
+    "0" "$sl_keep_rc"
+
   # The tracked fragment names Sley only by its shdeps coordinates. Serve the
   # gate from a provider root outside shdeps' default layout so only the
   # resolver, never a spelled install path, can produce the hgrc entries.

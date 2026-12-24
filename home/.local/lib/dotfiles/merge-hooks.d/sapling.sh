@@ -48,7 +48,7 @@ _sapling_hooks_body() {
     while IFS= read -r line || [[ -n "$line" ]]; do
       _sapling_expand_deps "$(dot_expand_home "$line")" || return 1
       printf '%s\n' "$REPLY"
-    done <"$source"
+    done <"$source" || return 1
   done < <(dot_hook_family_files_matching \
     sapling/hgrc.d \
     '*.ini' '*.replace/*.ini' \
@@ -98,20 +98,35 @@ merge() {
 
   local current old_marker block
   old_marker="# dot-managed:hgrc:repo-check"
-  if [ -f "$dst" ]; then
-    current="$(cat "$dst")"
-    current="$(dot_managed_block_strip "$old_marker" "$current")"
-    current="$(dot_managed_block_strip "# dot-managed:hgrc:sley-legacy" "$current")"
-    # Strip legacy managed blocks before writing the current marker. Without
-    # this one-time cleanup, users who installed prior variants would get
-    # duplicate Sapling entries.
-    if ! printf '%s\n' "$current" | cmp -s - "$dst"; then
-      printf '%s\n' "$current" >"$dst"
+  block=$(dot_managed_block_build "# dot-managed:hgrc:sley" \
+    ".config/dot/merge-hooks.d/sapling/hgrc.d" "$body") || return 1
+
+  # Replacing a link would detach the file from whatever manages its target, so
+  # leave a link alone and report it, unless it already has what this hook writes.
+  if [[ -L $dst ]]; then
+    current="$(cat "$dst" 2>/dev/null)" || current=""
+    if [[ $current == *"$block"* && $current != *"$old_marker begin"* &&
+      $current != *"# dot-managed:hgrc:sley-legacy begin"* ]]; then
+      return 0
     fi
+    dot_hook_warn "    warning: ~/.hgrc is a symlink; in its target, update the \`dot-managed:hgrc:sley\` block and remove older \`dot-managed:hgrc\` blocks by hand"
+    return 1
   fi
 
-  block=$(dot_managed_block_build "# dot-managed:hgrc:sley" \
-    ".config/dot/merge-hooks.d/sapling/hgrc.d" "$body")
+  # The file also holds the user's own settings, so a lost end line must stop the
+  # merge before a block is stripped up to the end of the file.
+  _dot_managed_blocks_complete "$dst" "# dot-managed:hgrc:" || return 1
+  if [ -f "$dst" ]; then
+    # Strip legacy managed blocks before writing the current marker. Without
+    # this one-time cleanup, users who installed prior variants would get
+    # duplicate Sapling entries. Stop at the first failed step and replace the
+    # file as a whole: on a full disk, a write in place loses the user's lines.
+    current="$(cat "$dst")" || return 1
+    current="$(dot_managed_block_strip "$old_marker" "$current")" || return 1
+    current="$(dot_managed_block_strip "# dot-managed:hgrc:sley-legacy" "$current")" ||
+      return 1
+    dot_write_text_if_changed "$dst" "$current" || return 1
+  fi
 
   dot_managed_block_merge "$dst" "$block"
 }
