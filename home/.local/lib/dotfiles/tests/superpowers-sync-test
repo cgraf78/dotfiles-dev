@@ -1,0 +1,325 @@
+#!/usr/bin/env bash
+# superpowers-sync-test - the generated superpowers skills and their consumers.
+
+set -o pipefail
+export NO_COLOR=1
+
+# shellcheck source=helpers.sh
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh"
+_test_prefer_system_git after-dotfiles || exit 1
+
+source_home=${DOT_TEST_SOURCE_HOME:-$HOME}
+provider="$source_home/.local/lib/dotfiles/merge-hooks.d/lib/superpowers-sync"
+merge_hook="$source_home/.local/lib/dotfiles/merge-hooks.d/superpowers.sh"
+
+work=$(_tmpdir)
+export HOME="$work/home"
+export PATH="$DOT_TEST_SYSTEM_PATH"
+unset XDG_DATA_HOME XDG_CONFIG_HOME SUPERPOWERS_PI
+export SUPERPOWERS_SOURCE_DIR="$work/checkout"
+tree="$HOME/.local/share/dotfiles/superpowers-skills"
+pi_skills="$HOME/.pi/agent/skills"
+muse_skills="$HOME/.config/muse/skills"
+mkdir -p "$HOME" "$work/bin" "$work/pi-bin" "$work/tools"
+
+# The provider must never find a real agent here: a test must not depend on that
+# agent honoring this HOME, or it could write to the user's own store. So it sees
+# only these tools, not the whole system path.
+for tool in awk basename bash cat cksum cp dirname env find grep ln mkdir mktemp mv \
+  paste ps readlink rm sed sleep sort; do
+  tool_path=$(PATH=$DOT_TEST_SYSTEM_PATH command -v "$tool") &&
+    ln -s "$tool_path" "$work/tools/$tool"
+done
+
+# A Muse that stores skills as the real one does.
+cat >"$work/bin/muse" <<'SH'
+#!/usr/bin/env bash
+set -eu
+store="$HOME/.config/muse/skills"
+printf '%s\n' "$*" >>"$HOME/muse.log"
+case "$1 $2" in
+  'skills list')
+    [[ ! -e $HOME/muse-fails ]] || exit 1
+    printf 'NAME\tSCOPE\n'
+    for dir in "$store"/*/; do
+      [[ -d $dir ]] && printf '%s\tuser\n' "$(basename "$dir")"
+    done
+    ;;
+  'skills install')
+    [[ ! -e $HOME/muse-fails ]] || exit 1
+    [[ "$4 $5 $6 $8" == '--scope user --name --force' ]]
+    mkdir -p "$store"
+    rm -rf "${store:?}/$7"
+    cp -Rp "$3" "$store/$7"
+    ;;
+  'skills uninstall') rm -rf "${store:?}/$3" ;;
+  *) exit 2 ;;
+esac
+SH
+chmod +x "$work/bin/muse"
+
+_skill() {
+  mkdir -p "$SUPERPOWERS_SOURCE_DIR/skills/$1"
+  printf -- '---\nname: %s\ndescription: Use for %s\n---\n\n# %s\n%s\n' "$1" "$1" "$1" "${2:-}" \
+    >"$SUPERPOWERS_SOURCE_DIR/skills/$1/SKILL.md"
+}
+# The fixtures hold Markdown code and shell text that must not expand here.
+# shellcheck disable=SC2016
+_reset() {
+  rm -rf "${HOME:?}" "${SUPERPOWERS_SOURCE_DIR:?}"
+  mkdir -p "$HOME"
+  _skill plans 'Run `../plans-extra/scripts/go` and read [x](../plans/SKILL.md), ../plans-other/x, ../../plans.'
+  _skill plans-extra $'---\nname: example\n---\nUse superpowers:plans.'
+  mkdir -p "$SUPERPOWERS_SOURCE_DIR/skills/plans/scripts" "$SUPERPOWERS_SOURCE_DIR/skills/plans-extra/scripts"
+  printf '#!/usr/bin/env bash\ncd "$(dirname "$0")/../../plans-extra/scripts" && ./go\n\n\n' \
+    >"$SUPERPOWERS_SOURCE_DIR/skills/plans/scripts/start"
+  printf '#!/usr/bin/env bash\necho went\n' >"$SUPERPOWERS_SOURCE_DIR/skills/plans-extra/scripts/go"
+  chmod +x "$SUPERPOWERS_SOURCE_DIR"/skills/*/scripts/*
+}
+# _sync PI [with-muse]
+_sync() {
+  local directories="$work/tools"
+  [[ ${2:-} != with-muse ]] || directories="$work/bin:$directories"
+  SUPERPOWERS_PI=$1 PATH="$directories" "$provider" sync 2>"$work/err"
+}
+_names() { (cd "$1" 2>/dev/null && printf '%s\n' * | LC_ALL=C sort | paste -s -d ' ' -); }
+
+echo "=== generated skills ==="
+_reset
+_skill finishing-a-development-branch
+_skill Not_A_Name
+_skill using-git-worktrees
+_sync yes
+_assert_exit "superpowers: first sync succeeds" 0 $?
+_assert_eq "superpowers: every skill has the prefix" \
+  "superpowers-finishing-a-development-branch superpowers-plans superpowers-plans-extra superpowers-using-git-worktrees" \
+  "$(_names "$tree")"
+_assert_eq "superpowers: the declared name has the prefix" "name: superpowers-plans" \
+  "$(sed -n 2p "$tree/superpowers-plans/SKILL.md")"
+_assert_eq "superpowers: the description is unchanged" "description: Use for plans" \
+  "$(sed -n 3p "$tree/superpowers-plans/SKILL.md")"
+_assert_eq "superpowers: only the declared name changes, not a later example" 1 \
+  "$(grep -c '^name: example$' "$tree/superpowers-plans-extra/SKILL.md")"
+_assert_eq "superpowers: one note says that the rules come first" 1 \
+  "$(grep -c 'AGENTS.md rules come before this skill' "$tree/superpowers-plans-extra/SKILL.md")"
+_assert_eq "superpowers: finishing work shows no menu when the rules decide" 1 \
+  "$(grep -c 'show no menu, ask nothing' "$tree/superpowers-finishing-a-development-branch/SKILL.md")"
+_assert_eq "superpowers: a rule about worktrees is the consent" 1 \
+  "$(grep -c 'that is the consent: do not ask' "$tree/superpowers-using-git-worktrees/SKILL.md")"
+_reset
+_sync yes
+# shellcheck disable=SC2016
+_assert_eq "superpowers: paths to skills get the prefix, others stay" \
+  'Run `../superpowers-plans-extra/scripts/go` and read [x](../superpowers-plans/SKILL.md), ../plans-other/x, ../../superpowers-plans.' \
+  "$(tail -n 1 "$tree/superpowers-plans/SKILL.md")"
+_assert_eq "superpowers: a script finds the other skill through Pi's link" went \
+  "$("$pi_skills/superpowers-plans/scripts/start")"
+_assert_eq "superpowers: an edited file keeps its last empty lines" \
+  "$(tail -n 2 "$SUPERPOWERS_SOURCE_DIR/skills/plans/scripts/start" | wc -l | tr -d ' ')" \
+  "$(tail -n 2 "$tree/superpowers-plans/scripts/start" | grep -c '^$')"
+_assert_eq "superpowers: no working directory stays behind" "" \
+  "$(find "$tree" -name '.work.*')"
+
+echo "=== Pi links ==="
+_assert_eq "superpowers: Pi gets a link to each skill" \
+  "$tree/superpowers-plans" "$(readlink "$pi_skills/superpowers-plans")"
+before=$(ls -di "$tree"/* "$pi_skills"/*)
+_sync yes
+_assert_eq "superpowers: a second sync replaces nothing" "$before" "$(ls -di "$tree"/* "$pi_skills"/*)"
+
+mkdir "$pi_skills/mine" "$pi_skills/superpowers-mine"
+ln -s "$work/elsewhere" "$pi_skills/superpowers-dangling"
+rm "$pi_skills/superpowers-plans"
+mkdir "$pi_skills/superpowers-plans"
+printf 'my own\n' >"$pi_skills/superpowers-plans/SKILL.md"
+_sync yes
+_assert_exit "superpowers: a skill of the user is no failure" 0 $?
+_assert_file_content "superpowers: a skill of the user with our name stays" "my own" \
+  "$pi_skills/superpowers-plans/SKILL.md"
+_assert_contains "superpowers: the skipped skill is reported" \
+  "keeping your own Pi skill at $pi_skills/superpowers-plans" "$(cat "$work/err")"
+
+rm -rf "${SUPERPOWERS_SOURCE_DIR:?}/skills/plans-extra"
+_skill added
+_sync yes
+_assert_eq "superpowers: a skill that left the checkout goes away, a new one arrives" \
+  "mine superpowers-added superpowers-dangling superpowers-mine superpowers-plans" "$(_names "$pi_skills")"
+
+_skill added "new text"
+_sync keep
+_assert_eq "superpowers: an unsure answer keeps the links" \
+  "$tree/superpowers-added" "$(readlink "$pi_skills/superpowers-added")"
+_assert_eq "superpowers: and still refreshes the copy behind them" "new text" \
+  "$(tail -n 1 "$pi_skills/superpowers-added/SKILL.md")"
+_sync no
+_assert_eq "superpowers: only our links go when Pi is gone" \
+  "mine superpowers-dangling superpowers-mine superpowers-plans" "$(_names "$pi_skills")"
+_assert_file_missing "superpowers: the copy goes with its last consumer" "$tree"
+
+echo "=== presence ==="
+_reset
+_sync no
+_sync keep
+_assert_file_missing "superpowers: a machine without Pi gets no Pi directory" "$HOME/.pi"
+_assert_file_missing "superpowers: a machine without consumers gets no copy" "$tree"
+PATH="$work/tools" "$provider" sync
+_assert_file_missing "superpowers: without an answer and a pi command nothing happens" "$HOME/.pi"
+printf '#!/bin/sh\n' >"$work/pi-bin/pi"
+chmod +x "$work/pi-bin/pi"
+PATH="$work/pi-bin:$work/tools" "$provider" sync
+_assert_eq "superpowers: without an answer a pi command is enough" \
+  "superpowers-plans superpowers-plans-extra" "$(_names "$pi_skills")"
+
+echo "=== Muse ==="
+_reset
+_sync no with-muse
+_assert_eq "superpowers: Muse stores the generated copy" \
+  "$(cd "$tree" && find . -type f -exec cksum {} + | sort)" \
+  "$(cd "$muse_skills" && find . -type f -exec cksum {} + | sort)"
+_assert_file_missing "superpowers: Muse alone creates nothing for Pi" "$HOME/.pi"
+: >"$HOME/muse.log"
+_sync no with-muse
+_assert_file_content "superpowers: Muse reinstalls nothing that is current" \
+  "skills list --source user" "$HOME/muse.log"
+mkdir -p "$muse_skills/other" "$muse_skills/superpowers-old"
+_skill plans changed
+_sync no with-muse
+_assert_eq "superpowers: Muse drops what left the checkout and keeps other skills" \
+  "other superpowers-plans superpowers-plans-extra" "$(_names "$muse_skills")"
+_assert_eq "superpowers: Muse gets a changed skill" changed \
+  "$(tail -n 1 "$muse_skills/superpowers-plans/SKILL.md")"
+chmod +x "$SUPERPOWERS_SOURCE_DIR/skills/plans/SKILL.md"
+_sync no with-muse
+_assert_eq "superpowers: a change of the file mode alone arrives" yes \
+  "$([[ -x $muse_skills/superpowers-plans/SKILL.md ]] && echo yes)"
+touch "$HOME/muse-fails"
+_sync no with-muse
+_assert_exit "superpowers: a store that cannot be listed is a failure" 1 $?
+_skill added
+_sync yes with-muse
+_assert_exit "superpowers: a failing Muse is reported" 1 $?
+_assert_eq "superpowers: a failing Muse does not cost Pi its skills" \
+  "superpowers-added superpowers-plans superpowers-plans-extra" "$(_names "$pi_skills")"
+rm "$HOME/muse-fails"
+
+_sync yes with-muse
+PATH="$work/bin:$work/tools" "$provider" uninstall
+_assert_exit "superpowers: uninstall succeeds" 0 $?
+_assert_eq "superpowers: uninstall leaves other Muse skills" other "$(_names "$muse_skills")"
+_assert_eq "superpowers: uninstall removes the links and the copy" "" \
+  "$(find "$pi_skills" "$tree" -mindepth 1 2>/dev/null)"
+
+echo "=== failures ==="
+_reset
+_sync yes
+printf 'no frontmatter\n' >"$SUPERPOWERS_SOURCE_DIR/skills/plans/SKILL.md"
+_sync yes
+_assert_exit "superpowers: a skill without frontmatter is a failure" 1 $?
+_assert_contains "superpowers: the failure names the skill" "in the skill plans" "$(cat "$work/err")"
+_assert_eq "superpowers: a failure keeps the last good copy" "name: superpowers-plans" \
+  "$(sed -n 2p "$pi_skills/superpowers-plans/SKILL.md")"
+rm -rf "${SUPERPOWERS_SOURCE_DIR:?}/skills"/*
+_sync yes
+_assert_exit "superpowers: an empty checkout is a failure" 1 $?
+_assert_eq "superpowers: an empty checkout removes nothing" \
+  "superpowers-plans superpowers-plans-extra" "$(_names "$pi_skills")"
+rm -rf "${SUPERPOWERS_SOURCE_DIR:?}"
+_sync yes
+_assert_exit "superpowers: a missing checkout is no failure" 0 $?
+_assert_eq "superpowers: a missing checkout removes nothing" \
+  "superpowers-plans superpowers-plans-extra" "$(_names "$pi_skills")"
+_sync no
+_assert_eq "superpowers: a Pi that is gone loses its links without a checkout too" "*" \
+  "$(_names "$pi_skills")"
+_assert_file_missing "superpowers: and the copy goes too" "$tree"
+
+echo "=== another path to the same place ==="
+_reset
+_sync yes
+ln -s "$HOME" "$work/alias"
+HOME="$work/alias" _sync yes
+_assert_eq "superpowers: our links are ours through another path" "" "$(cat "$work/err")"
+_assert_eq "superpowers: and follow that path" \
+  "$work/alias/.local/share/dotfiles/superpowers-skills/superpowers-plans" \
+  "$(readlink "$pi_skills/superpowers-plans")"
+XDG_DATA_HOME="$HOME/.local/share/" _sync no
+_assert_eq "superpowers: a final slash in XDG_DATA_HOME changes nothing" "*" \
+  "$(_names "$pi_skills")"
+
+echo "=== concurrent runs ==="
+_reset
+_sync yes
+lock="$tree.lock"
+_assert_eq "superpowers: a run releases its lock" "" "$(readlink "$lock")"
+# A process that has ended and been waited for: its ID is not in use.
+sh -c 'exit 0' &
+dead=$!
+wait "$dead"
+ln -s "$dead" "$lock"
+mkdir "$tree/.work.left"
+_sync yes
+_assert_exit "superpowers: the lock of a dead run is taken over" 0 $?
+_assert_file_missing "superpowers: its working directory goes" "$tree/.work.left"
+sleep 60 &
+other=$!
+ln -s "$other" "$lock"
+_sync yes
+_assert_exit "superpowers: a lock whose process ID now is another program is taken over" 0 $?
+kill "$other"
+ln -s someone "$lock"
+_sync yes
+_assert_exit "superpowers: a lock of an unknown kind is a failure" 1 $?
+_assert_eq "superpowers: and stays" someone "$(readlink "$lock")"
+rm "$lock"
+_skill plans "changed again"
+_skill added
+# All of them find the dead lock at the same time, and a dead takeover too.
+ln -s "$dead" "$lock"
+ln -s "$dead" "$lock.takeover"
+pids=()
+for _ in 1 2 3 4 5 6; do
+  _sync yes &
+  pids+=("$!")
+done
+failed=0
+for pid in "${pids[@]}"; do wait "$pid" || failed=$((failed + 1)); done
+_assert_eq "superpowers: runs at the same time all succeed" 0 "$failed"
+_assert_eq "superpowers: and leave no lock" "" "$(readlink "$lock" "$lock.takeover")"
+_assert_eq "superpowers: and leave each skill once" \
+  "superpowers-added superpowers-plans superpowers-plans-extra" "$(_names "$tree")"
+_assert_eq "superpowers: and none inside another" "" \
+  "$(find "$tree" -mindepth 2 -name 'superpowers-*')"
+_assert_eq "superpowers: and the new text" "changed again" \
+  "$(tail -n 1 "$tree/superpowers-plans/SKILL.md")"
+
+echo "=== merge hook ==="
+dot_hook_source() { return 0; }
+agent_state=present
+_dot_agent_load() {
+  REPLY=clobbered
+  [[ $agent_state != unreadable ]]
+}
+_dot_agent_presence() { [[ $1 == pi && $agent_state == present ]]; }
+_dot_agent_gone() {
+  REPLY=clobbered
+  [[ $1 == pi && $agent_state == gone ]]
+}
+# shellcheck disable=SC2016
+printf '#!/bin/sh\necho "$* pi=$SUPERPOWERS_PI"\nexit "${SUPERPOWERS_STATUS:-0}"\n' >"$work/mock"
+chmod +x "$work/mock"
+export SUPERPOWERS_SYNC="$work/mock"
+# shellcheck source=/dev/null
+. "$merge_hook"
+_assert_eq "superpowers merge: a present Pi gets the skills" "sync pi=yes" "$(merge)"
+agent_state=missing
+_assert_eq "superpowers merge: one missed update changes nothing" "sync pi=keep" "$(merge)"
+agent_state=gone
+_assert_eq "superpowers merge: a Pi that is gone loses them" "sync pi=no" "$(merge)"
+agent_state=unreadable
+_assert_eq "superpowers merge: an unreadable agent table changes nothing" "sync pi=keep" "$(merge)"
+(SUPERPOWERS_STATUS=7 && export SUPERPOWERS_STATUS && merge >/dev/null)
+_assert_exit "superpowers merge: a failure is passed on" 7 $?
+_dot_superpowers_sync="$work/nowhere"
+_assert_eq "superpowers merge: a missing provider is a no-op" "" "$(merge)"
+
+_test_summary

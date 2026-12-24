@@ -60,7 +60,7 @@ program	home/.local/lib/dotfiles/merge-hooks.d/lib/checkrun-nvim.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/lib/codex/api.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/lib/grok-skill.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/lib/profile-state.sh
-program	home/.local/lib/dotfiles/merge-hooks.d/lib/superpowers-muse-sync
+program	home/.local/lib/dotfiles/merge-hooks.d/lib/superpowers-sync
 program	home/.local/lib/dotfiles/merge-hooks.d/mise.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/muse.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/opencode.sh
@@ -121,6 +121,7 @@ program	home/.local/lib/dotfiles/tests/profile-state-test
 program	home/.local/lib/dotfiles/tests/schema-associations-test
 program	home/.local/lib/dotfiles/tests/schema-coverage-test
 program	home/.local/lib/dotfiles/tests/schema-refresh-workflow-test
+program	home/.local/lib/dotfiles/tests/superpowers-sync-test
 program	home/.local/lib/dotfiles/tests/typos-config-test
 program	home/.local/lib/dotfiles/tests/validate-commit-msg-test
 program	home/.local/lib/dotfiles/tests/vscode-extensions-test

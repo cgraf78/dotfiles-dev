@@ -468,7 +468,7 @@ def visible(path):
 
 # Grok's AgentGuard hooks and the Superpowers skill sync come whole from their
 # providers: grok.sh installs AgentGuard's generated fragment and
-# superpowers.sh runs superpowers-muse-sync. Their instance directories only
+# superpowers.sh runs superpowers-sync. Their instance directories only
 # declare the hook. Any other visible entry there (file, directory, or
 # symlink) is a layer neither hook reads, or the start of a second, drifting
 # copy of provider behavior. The README must exist so a moved directory fails

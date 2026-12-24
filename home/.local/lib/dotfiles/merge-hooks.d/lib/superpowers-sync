@@ -1,0 +1,353 @@
+#!/usr/bin/env bash
+# Give the skills of obra/superpowers to agents that cannot load its plugin.
+#
+# The shdeps `obra/superpowers` checkout owns the skill sources. This provider
+# generates one adapted copy of them, and every consumer gets that copy: Muse
+# through its own CLI, which stores another copy, and Pi through links. The
+# checkout also ships a Pi package, which is not used because its extension
+# adds text to every request.
+#
+# Every skill has a `superpowers-` prefix, so upstream names never collide with
+# local skills. The prefix is also what the generated copy is for: it renames
+# the skill, and it repairs the paths from one skill to another, which upstream
+# writes for unprefixed directories.
+#
+# `sync` is idempotent: it refreshes what changed, removes what left the
+# checkout, and leaves the rest alone. `uninstall` removes only what this
+# provider made.
+#
+# A missing agent or checkout is a machine without this consumer, not a broken
+# install, so it stays a silent success. A failed list, install, link, or
+# removal is real drift and fails loudly so `dot update` reports it.
+#
+# SUPERPOWERS_PI says whether Pi is on this machine: `yes`, `no` (remove its
+# links), or `keep` (cannot tell: change nothing there). Without it, a `pi`
+# command means yes and anything else means keep.
+
+set -euo pipefail
+
+_superpowers_prefix='superpowers-'
+_superpowers_checkout="${SUPERPOWERS_SOURCE_DIR:-${HOME:?}/.local/share/obra/superpowers}"
+_superpowers_data="${XDG_DATA_HOME:-$HOME/.local/share}"
+_superpowers_tree="${_superpowers_data%/}/dotfiles/superpowers-skills"
+_superpowers_lock="$_superpowers_tree.lock"
+# Pi's default directory. One moved by PI_CODING_AGENT_DIR belongs to a single
+# run of Pi.
+_superpowers_pi_dir="$HOME/.pi/agent/skills"
+
+# Succeed while process ID is a run of this provider. After a reboot or a kill
+# the ID in a lock can belong to another program, which would never release it.
+_superpowers_runs() {
+  local text
+  kill -0 "$1" 2>/dev/null || return 1
+  text=$(ps -o args= -p "$1" 2>/dev/null) || return 0
+  [[ -z $text || $text == *superpowers-sync* ]]
+}
+
+# Print the owner of LOCK, or nothing when the lock is free.
+_superpowers_owner() {
+  readlink "$1" 2>/dev/null || true
+}
+
+# Wait until no other run changes the copy, then keep others out until this one
+# ends: `dot update` and a separate `shdeps update` can meet. The lock is a link
+# to the owner's process ID, because making a link is one step that both takes
+# the lock and names the owner. Installing into Muse is slow, so wait minutes.
+_superpowers_take_lock() {
+  local owner takeover="$_superpowers_lock.takeover" tries=0
+  mkdir -p "${_superpowers_lock%/*}" || return 1
+  until ln -s "$$" "$_superpowers_lock" 2>/dev/null; do
+    owner=$(_superpowers_owner "$_superpowers_lock")
+    if [[ $owner == *[!0-9]* || ! -w ${_superpowers_lock%/*} ]] || ((tries++ >= 1500)); then
+      printf 'superpowers-sync: cannot take the lock %s\n' "$_superpowers_lock" >&2
+      return 1
+    fi
+    if [[ -z $owner ]]; then
+      continue
+    elif _superpowers_runs "$owner"; then
+      sleep 0.2
+    elif ln -s "$$" "$takeover" 2>/dev/null; then
+      # One run at a time removes a dead lock, and only after a second look:
+      # another run may have taken it over since the first.
+      [[ $(_superpowers_owner "$_superpowers_lock") != "$owner" ]] ||
+        rm -f "$_superpowers_lock"
+      rm -f "$takeover"
+    else
+      sleep 0.2
+      owner=$(_superpowers_owner "$takeover")
+      [[ -z $owner ]] || _superpowers_runs "$owner" || rm -f "$takeover"
+    fi
+  done
+  trap 'rm -f "$_superpowers_lock"' EXIT
+}
+
+# Print the files of the skill DIR with their checksums, then the executable ones.
+_superpowers_fingerprint() (
+  cd "$1" || exit 1
+  find . -type f -exec cksum {} + | LC_ALL=C sort || exit 1
+  find . -type f -perm -100 | LC_ALL=C sort
+)
+
+# Succeed when two skills have the same files, texts, and executable files. This
+# does without `diff`, which minimal systems lack: there, every skill would look
+# changed and be installed again on each update.
+_superpowers_same() {
+  local left right
+  left=$(_superpowers_fingerprint "$1") || return 1
+  right=$(_superpowers_fingerprint "$2") || return 1
+  [[ $left == "$right" ]]
+}
+
+# Print the note that opens the skill NAME.
+#
+# The skills are strict about their own steps. A general "the rules win" was not
+# enough: a model still showed the menu of finishing-a-development-branch to an
+# owner whose rules say how work ends. So the two skills that ask what rules
+# often settle say it at the question itself.
+_superpowers_note() {
+  # shellcheck disable=SC2016 # Markdown code
+  printf '%s\n' \
+    '> **Your AGENTS.md rules come before this skill.** Where a rule already decides' \
+    '> something, do that and skip the step here, also when it says MUST or "exactly".' \
+    '> A skill called `superpowers:NAME` or just `NAME` below is `superpowers-NAME` here.'
+  case $1 in
+    finishing-a-development-branch)
+      printf '%s\n' '>' \
+        '> The menu below is only for a user whose rules do not say how work ends. If' \
+        '> AGENTS.md says it, for example "open the PR, review it, and merge it", the user' \
+        '> has already decided: show no menu, ask nothing, and follow that rule.'
+      ;;
+    using-git-worktrees)
+      printf '%s\n' '>' \
+        '> The question below is only for a user whose rules do not mention worktrees. If' \
+        '> AGENTS.md says to use them, that is the consent: do not ask, and take the place' \
+        '> and the base commit from that rule.'
+      ;;
+  esac
+}
+
+# Print installed IDs carrying our prefix, one per line. Fails when the
+# store cannot be listed: callers must not mistake "unknown" for "clean".
+_superpowers_muse_ids() {
+  local listing
+  listing=$(muse skills list --source user) || return 1
+  awk '$1 ~ /^superpowers-/ { print $1 }' <<<"$listing"
+}
+
+# Print the names of the upstream skills, one per line. A name with other
+# characters would not be a valid skill, and it would change the edit below.
+_superpowers_names() {
+  local dir name
+  for dir in "$_superpowers_checkout"/skills/*/; do
+    [[ -f ${dir}SKILL.md ]] || continue
+    name=$(basename "$dir")
+    [[ $name == *[!a-z0-9-]* ]] || printf '%s\n' "$name"
+  done
+}
+
+# Rewrite FILE in place and keep its mode, which scripts need.
+_superpowers_edit() {
+  local file=$1 text
+  shift
+  # The guard character keeps trailing newlines, which `$(...)` drops.
+  text=$("$@" "$file" && printf x) || return 1
+  printf '%s' "${text%x}" >"$file"
+}
+
+# Write the adapted skills into the empty directory STAGE.
+_superpowers_generate() {
+  local stage=$1 names name alternatives matches file note
+  names=$(_superpowers_names) || return 1
+  if [[ -z $names ]]; then
+    printf 'superpowers-sync: no skills in %s\n' "$_superpowers_checkout" >&2
+    return 1
+  fi
+  alternatives=$(paste -s -d '|' - <<<"$names") || return 1
+  while IFS= read -r name; do
+    cp -Rp "$_superpowers_checkout/skills/$name" \
+      "$stage/$_superpowers_prefix$name" || return 1
+    # Pi shows the declared name and Muse the installed one, so both must carry
+    # the prefix.
+    note=$(_superpowers_note "$name") || return 1
+    _superpowers_edit "$stage/$_superpowers_prefix$name/SKILL.md" \
+      env NOTE="$note" awk -v prefix="$_superpowers_prefix" '
+        /^---[[:space:]]*$/ && fences < 2 {
+          fences++
+          print
+          if (fences == 2)
+            print "\n" ENVIRON["NOTE"]
+          next
+        }
+        fences == 1 && /^name:/ && !named { named = 1; sub(/^name:[[:space:]]*/, "name: " prefix) }
+        { print }
+        END { if (fences < 2 || !named) exit 1 }
+      ' || {
+        printf 'superpowers-sync: no usable frontmatter in the skill %s\n' "$name" >&2
+        return 1
+      }
+  done <<<"$names"
+  # Paths between skills are in Markdown links, commands, and scripts. Most
+  # files have none, so look for them first instead of rewriting every file.
+  matches=$(grep -rlE "\.\./($alternatives)([^A-Za-z0-9_-]|\$)" "$stage") || {
+    (($? == 1)) || return 1
+    return 0
+  }
+  while IFS= read -r file; do
+    _superpowers_edit "$file" sed -E \
+      "s#\.\./($alternatives)([^A-Za-z0-9_-]|\$)#../$_superpowers_prefix\1\2#g" || return 1
+  done <<<"$matches"
+}
+
+# Bring the generated tree up to date. An agent may be reading it, so only
+# skills that changed are replaced, each in one step after it is complete.
+_superpowers_refresh_tree() {
+  local work=$1 dir id
+  mkdir "$work/new" "$work/old" || return 1
+  _superpowers_generate "$work/new" || return 1
+  for dir in "$_superpowers_tree/$_superpowers_prefix"*; do
+    [[ -d $dir ]] || continue
+    id=${dir##*/}
+    if [[ -d $work/new/$id ]] && _superpowers_same "$work/new/$id" "$dir"; then
+      rm -rf "${work:?}/new/$id" || return 1
+    else
+      mv "$dir" "$work/old/$id" || return 1
+      [[ ! -d $work/new/$id ]] || mv "$work/new/$id" "$dir" || return 1
+    fi
+  done
+  for dir in "$work/new/$_superpowers_prefix"*; do
+    [[ -d $dir ]] || continue
+    mv "$dir" "$_superpowers_tree/" || return 1
+  done
+}
+
+# Refresh the tree, with its working directory on the same file system.
+_superpowers_build() {
+  local work status=0
+  mkdir -p "$_superpowers_tree" || return 1
+  # An interrupted run leaves its working directory behind.
+  rm -rf "${_superpowers_tree:?}"/.work.* || return 1
+  work=$(mktemp -d "$_superpowers_tree/.work.XXXXXX") || return 1
+  _superpowers_refresh_tree "$work" || status=1
+  rm -rf "${work:?}" || status=1
+  return "$status"
+}
+
+_superpowers_sync_muse() {
+  local store dir id installed
+  store="${XDG_CONFIG_HOME:-$HOME/.config}/muse/skills"
+  for dir in "$_superpowers_tree/$_superpowers_prefix"*; do
+    [[ -d $dir ]] || continue
+    id=${dir##*/}
+    # The store copy mirrors the source tree, so comparing them detects
+    # "already current" without trusting the install provenance: a custom
+    # XDG layout that misses just falls back to a converging reinstall.
+    if [[ -d $store/$id ]] && _superpowers_same "$dir" "$store/$id"; then
+      continue
+    fi
+    muse skills install "$dir" --scope user --name "$id" --force || return 1
+  done
+  installed=$(_superpowers_muse_ids) || return 1
+  while IFS= read -r id; do
+    [[ -n $id ]] || continue
+    [[ -d $_superpowers_tree/$id ]] || muse skills uninstall "$id" || return 1
+  done <<<"$installed"
+}
+
+_superpowers_uninstall_muse() {
+  local installed id
+  installed=$(_superpowers_muse_ids) || return 1
+  while IFS= read -r id; do
+    [[ -n $id ]] || continue
+    muse skills uninstall "$id" || return 1
+  done <<<"$installed"
+}
+
+# Only a link to a skill in the generated tree is ours. A directory, or a link to
+# anywhere else, is the user's even when its name has our prefix. The same tree
+# can be spelled in another way when the home directory is reached through a link.
+_superpowers_pi_link_is_ours() {
+  local target
+  [[ -L $1 ]] || return 1
+  target=$(readlink "$1") || return 1
+  [[ ${target##*/} == "$_superpowers_prefix"* ]] || return 1
+  [[ ${target%/*} == "$_superpowers_tree" || ${target%/*} -ef $_superpowers_tree ]]
+}
+
+_superpowers_sync_pi() {
+  local dir link target
+  mkdir -p "$_superpowers_pi_dir" || return 1
+  for dir in "$_superpowers_tree/$_superpowers_prefix"*; do
+    [[ -d $dir ]] || continue
+    link="$_superpowers_pi_dir/${dir##*/}"
+    if _superpowers_pi_link_is_ours "$link"; then
+      target=$(readlink "$link") || return 1
+      [[ $target != "$dir" ]] || continue
+      rm -f "$link" || return 1
+    elif [[ -e $link || -L $link ]]; then
+      printf 'superpowers-sync: warning: keeping your own Pi skill at %s\n' "$link" >&2
+      continue
+    fi
+    ln -s "$dir" "$link" || return 1
+  done
+  _superpowers_prune_pi stale
+}
+
+# Remove our links from Pi: all of them, or with `stale` only the ones whose
+# skill is gone.
+_superpowers_prune_pi() {
+  local mode=$1 link
+  for link in "$_superpowers_pi_dir/$_superpowers_prefix"*; do
+    _superpowers_pi_link_is_ours "$link" || continue
+    [[ $mode == all || ! -d $link ]] || continue
+    rm -f "$link" || return 1
+  done
+}
+
+superpowers_sync() {
+  local pi=${SUPERPOWERS_PI:-} muse=no status=0
+  ! command -v muse >/dev/null 2>&1 || muse=yes
+  if [[ -z $pi ]]; then
+    pi=keep
+    ! command -v pi >/dev/null 2>&1 || pi=yes
+  fi
+  # The cleanup does not need the checkout, which may be gone as well.
+  if [[ $pi == no ]]; then
+    _superpowers_prune_pi all || return 1
+    if [[ $muse == no ]]; then
+      _superpowers_remove_tree
+      return
+    fi
+  fi
+  [[ -d $_superpowers_checkout/skills ]] || return 0
+  # With `keep`, links from an earlier run may still use the tree.
+  [[ $muse == yes || $pi == yes || -d $_superpowers_tree ]] || return 0
+  _superpowers_take_lock || return 1
+  _superpowers_build || return 1
+  # A failure of one agent must not cost the other its skills.
+  [[ $pi != yes ]] || _superpowers_sync_pi || status=1
+  [[ $muse == no ]] || _superpowers_sync_muse || status=1
+  return "$status"
+}
+
+_superpowers_remove_tree() {
+  [[ -d $_superpowers_tree ]] || return 0
+  _superpowers_take_lock || return 1
+  rm -rf "${_superpowers_tree:?}"
+}
+
+superpowers_uninstall() {
+  local status=0
+  _superpowers_prune_pi all || status=1
+  ! command -v muse >/dev/null 2>&1 || _superpowers_uninstall_muse || status=1
+  _superpowers_remove_tree || status=1
+  return "$status"
+}
+
+case ${1:-} in
+  sync) superpowers_sync ;;
+  uninstall) superpowers_uninstall ;;
+  *)
+    printf 'usage: %s sync|uninstall\n' "${BASH_SOURCE[0]##*/}" >&2
+    exit 2
+    ;;
+esac
