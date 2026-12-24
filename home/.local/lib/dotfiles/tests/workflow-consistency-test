@@ -159,6 +159,10 @@ _assert_file_missing 'Checkrun editor metadata is generated, not tracked' \
   "$root/.config/nvim/checkrun-editor-metadata.json"
 _assert_file_exists 'Checkrun schema association policy is dev-owned' "$associations"
 _assert_contains 'Git activates the dev-owned hook directory' '.local/lib/dotfiles/git-hooks' "$(<"$git_config")"
+# An overlay checkout is live, so only `dot update` may move it. Git must expand
+# the home directory in the value: git-tools refuses a relative path.
+_assert_eq 'Landing leaves the overlay checkouts to dot update' "$HOME/.dotfiles-*" \
+  "$(git config --file "$git_config" --type=path --get-all gitTools.managedCheckout)"
 _assert_contains 'Sley provider is installed by dev' 'cgraf78/sley' "$(<"$deps")"
 _assert_contains 'Checkrun provider is installed by dev' 'cgraf78/checkrun' "$(<"$deps")"
 _assert_contains 'VS Code activates the provider-owned Sley extension' \

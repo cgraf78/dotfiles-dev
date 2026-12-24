@@ -24,6 +24,10 @@ with its merged branch" step.
   worktree first. It refuses a main checkout Git reaches only through
   `core.worktree`, such as the base dotfiles checkout of `$HOME`; land from a
   linked worktree of that repository instead.
+- Landing leaves a live overlay checkout (`~/.dotfiles-*`) where it is and says
+  `not updating`. Run `dot update` next to install what landed. Never pull,
+  merge, or restack in such a checkout by hand: changed files would show before
+  the links of the new files they need. Land a stack from a linked worktree.
 - If you landed from the pull request's own worktree (`git pr-land` never
   removes the current worktree), or it merged another way, run
   `git cleanup-repo --no-update-base --worktree <worktree> --min-age 1`
