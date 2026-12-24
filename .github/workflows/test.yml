@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   shell:
-    uses: cgraf78/actions/.github/workflows/shell-ci.yml@c311a7d2c282c84726771e77258807dbe3cd6390
+    uses: cgraf78/actions/.github/workflows/shell-ci.yml@0daa368807ba811b31d60bda5a7e8d363fc8710c
     with:
       # The pull request already ran macOS on the files that a merge pushes.
       macos-on-main: when-changed
@@ -105,13 +105,13 @@ jobs:
           path: .provider-checkouts/agentguard
           persist-credentials: false
       - name: Install compatibility prerequisites
-        uses: cgraf78/actions/.github/actions/shell-ci-prereqs@c311a7d2c282c84726771e77258807dbe3cd6390
+        uses: cgraf78/actions/.github/actions/shell-ci-prereqs@0daa368807ba811b31d60bda5a7e8d363fc8710c
         with:
           matrix-name: Ubuntu
           profiles: base,jq,python,lua,neovim,zsh,procps
           setup: none
       - name: Download pinned yq compatibility runtime
-        uses: cgraf78/actions/.github/actions/download-release-asset@c311a7d2c282c84726771e77258807dbe3cd6390
+        uses: cgraf78/actions/.github/actions/download-release-asset@0daa368807ba811b31d60bda5a7e8d363fc8710c
         with:
           repository: mikefarah/yq
           tag: v4.53.6
@@ -123,7 +123,7 @@ jobs:
         shell: bash
         run: chmod +x "$RUNNER_TEMP/yq-v4.53.6"
       - name: Download pinned Neovim compatibility runtime
-        uses: cgraf78/actions/.github/actions/download-release-asset@c311a7d2c282c84726771e77258807dbe3cd6390
+        uses: cgraf78/actions/.github/actions/download-release-asset@0daa368807ba811b31d60bda5a7e8d363fc8710c
         with:
           repository: neovim/neovim
           tag: v0.12.2
@@ -143,7 +143,7 @@ jobs:
             fe333ad1dddfeb4b15169859287369207443477288737d4b94c07df7647ae21e \
             "$install_root/bin/nvim" | sha256sum --check --strict
       - name: Download pinned Watchexec compatibility artifact
-        uses: cgraf78/actions/.github/actions/download-release-asset@c311a7d2c282c84726771e77258807dbe3cd6390
+        uses: cgraf78/actions/.github/actions/download-release-asset@0daa368807ba811b31d60bda5a7e8d363fc8710c
         with:
           repository: watchexec/watchexec
           tag: v2.7.0
@@ -199,7 +199,7 @@ jobs:
           GIT_CONFIG_VALUE_0: main
         with:
           persist-credentials: false
-      - uses: cgraf78/actions/.github/actions/verify-consumer-sync@c311a7d2c282c84726771e77258807dbe3cd6390
+      - uses: cgraf78/actions/.github/actions/verify-consumer-sync@0daa368807ba811b31d60bda5a7e8d363fc8710c
 
       - name: Verify public repository and license
         env:
