@@ -50,6 +50,11 @@
 [column]
 	ui = auto
 
+# Overlay checkouts are live: their files are linked into $HOME. `dot update`
+# moves them and links their new files, so git-tools must not move them alone.
+[gitTools]
+	managedCheckout = ~/.dotfiles-*
+
 [rerere]
 	enabled = true
 	autoupdate = true

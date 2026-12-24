@@ -161,6 +161,8 @@ dot_dev_static_test() {
     "Never pass \`--remove-worktrees\`, alone or with \`--worktree\`"
   check_contains 'git-tools landing names the core.worktree refusal' \
     "$git_tools_playbook" "\`core.worktree\`, such as the base dotfiles checkout of \`\$HOME\`"
+  check_contains 'git-tools landing leaves live overlay checkouts to dot update' \
+    "$git_tools_playbook" "Run \`dot update\` next to install what landed"
   check_contains 'git-tools cleanup reports kept worktrees instead of forcing' \
     "$git_tools_playbook" 'instead of forcing'
   check_contains 'git-tools pr-watch playbook declares its ID' "$pr_watch_playbook" \
