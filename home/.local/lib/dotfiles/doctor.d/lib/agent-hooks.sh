@@ -509,6 +509,35 @@ _dr_check_pi_extension() {
   fi
 }
 
+# An installed plugin does not mean that OpenCode runs it either. The program
+# next to this file knows OpenCode's rules and also serves others.
+_dr_check_opencode_plugin() {
+  local file=$HOME/.config/opencode/plugins/dotfiles-agentguard.js
+  local program=${BASH_SOURCE[0]%/*}/opencode-guard.py
+  local output kind path reason
+  command -v opencode >/dev/null 2>&1 || return 0
+  # The registration table reports a missing python3 and a file that is not ours.
+  command -v python3 >/dev/null 2>&1 || return 0
+  dot_agentguard_adapter_managed opencode "$file" || return 0
+  if ! output=$(_dr_dev_bounded 10 python3 -I "$program" </dev/null 2>/dev/null); then
+    _dr_dev_row warn 'OpenCode guard unchecked' "$(_dr_tilde "$program") failed" \
+      'run it with python3 to see why'
+    return 0
+  fi
+  while IFS=$'\x1f' read -r kind path reason; do
+    case $kind in
+      off)
+        _dr_dev_row warn 'OpenCode runs without AgentGuard' "$reason in $(_dr_tilde "$path")" \
+          'remove that entry: where it applies, no guard sees what OpenCode does'
+        ;;
+      failed)
+        _dr_dev_row warn 'OpenCode could not load AgentGuard' "$reason" \
+          "run 'dot update' and start OpenCode again; the log is $(_dr_tilde "$path")"
+        ;;
+    esac
+  done <<<"$output"
+}
+
 # Report whether the copy that AgentGuard's guards run from matches the
 # installed version (shdeps hook and merge hook cgraf78/agentguard). A guard
 # that runs an old copy works, so nothing else shows it. AgentGuard's publisher
@@ -752,6 +781,7 @@ _dr_check_agent_tooling() {
   _dr_hive_memory_start "$results"
   _dr_check_agentguard_registrations
   _dr_check_pi_extension
+  _dr_check_opencode_plugin
   _dr_check_agentguard_live_copy
   _dr_check_grok_compat
   _dr_check_agent_hook_probes "$results"
