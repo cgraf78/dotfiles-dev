@@ -42,6 +42,18 @@ cat >"$HOME/bin/gstack-register" <<'EOF'
 printf 'uninstalled\n' >"$HOME/gstack-uninstalled"
 EOF
 chmod 0755 "$HOME/bin/gstack-register"
+# This fake must stand in front of any real Muse, so the test never touches the
+# user's own store.
+cat >"$HOME/bin/muse" <<'EOF'
+#!/usr/bin/env bash
+[[ "$*" == 'skills list --source user' ]] || printf '%s\n' "$*" >>"$HOME/muse.log"
+printf 'superpowers-plans\tuser\nmine\tuser\n'
+EOF
+chmod 0755 "$HOME/bin/muse"
+mkdir -p "$HOME/.local/share/dotfiles/superpowers-skills/superpowers-plans" \
+  "$HOME/.pi/agent/skills/superpowers-mine"
+ln -s "$HOME/.local/share/dotfiles/superpowers-skills/superpowers-plans" \
+  "$HOME/.pi/agent/skills/superpowers-plans"
 cat >"$HOME/bin/shdeps" <<EOF
 #!/usr/bin/env bash
 [[ \${SHDEPS_CONF_DIR:-} == '$repo_root/home/.config/shdeps' ]]
@@ -180,6 +192,12 @@ else
 fi
 _assert_eq 'profile deactivation keeps other Pi extensions' \
   'mine' "$(cat "$HOME/.pi/agent/extensions/other.js")"
+_assert_eq "profile deactivation removes the superpowers links and keeps the user's skills" \
+  superpowers-mine "$(cd "$HOME/.pi/agent/skills" && printf '%s\n' *)"
+_assert_file_missing 'profile deactivation removes the generated superpowers skills' \
+  "$HOME/.local/share/dotfiles/superpowers-skills"
+_assert_eq 'profile deactivation removes the superpowers skills from Muse' \
+  'skills uninstall superpowers-plans' "$(head -n 1 "$HOME/muse.log" 2>/dev/null)"
 if [[ -f $HOME/gstack-uninstalled ]]; then
   _pass 'profile deactivation unregisters gstack integrations'
 else

@@ -242,6 +242,13 @@ _dev_deactivate_gstack() {
   gstack-register uninstall
 }
 
+# The provider retires with the profile, so its own uninstall hook cannot run
+# later. The copy in the retiring checkout is still there.
+_dev_deactivate_superpowers() {
+  "$_DEV_DEACTIVATE_REPO_ROOT/home/.local/lib/dotfiles/merge-hooks.d/lib/superpowers-sync" \
+    uninstall
+}
+
 deactivate() {
   local status=0
   # Receipt retirement is the only operation that can restore overwritten
@@ -255,6 +262,7 @@ deactivate() {
   _dev_deactivate_adapter pi \
     "$HOME/.pi/agent/extensions/dotfiles-agentguard.js" || status=1
   _dev_deactivate_gstack || status=1
+  _dev_deactivate_superpowers || status=1
   _dev_deactivate_checkrun_nvim || status=1
   _dev_deactivate_cargo_jobs || status=1
   grok_skill_remove || status=1
