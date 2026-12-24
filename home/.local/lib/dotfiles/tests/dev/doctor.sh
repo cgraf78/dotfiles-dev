@@ -28,6 +28,7 @@ dot_dev_doctor_test() {
   local installed_section fixture_health=false owner_root source_doctor host_doctor
   local grok_compat_path reg_home reg_bin reg_path reg_count python_bin hook
   local pi_extensions pi_file pi_case pi_expected pi_bin
+  local oc_config oc_deny oc_data oc_file oc_project
   local hooks_home nvim_dev_home module_path
   local registration_def real_nvim nvim_head
   local nvim_home nvim_calls started real_home real_bin real_tmp git_log
@@ -76,7 +77,7 @@ dot_dev_doctor_test() {
       [[ -f $path ]] || continue
       cp "$path" "$extension_home/.local/lib/dotfiles/doctor.d/lib/${path##*/}"
     done
-    for path in "$source_doctor"/lib/*.sh; do
+    for path in "$source_doctor"/lib/*.{sh,py}; do
       cp "$path" "$extension_home/.local/lib/dotfiles/doctor.d/lib/${path##*/}"
     done
     # The agent-hook checks share the overlay's AgentGuard adapter with the
@@ -586,6 +587,164 @@ CASES
     $'warn\tPi version unknown' "$(_pi_records)"
   rm -f "$reg_bin/pi"
   _assert_eq 'Pi check is silent without Pi' '' "$(_pi_records)"
+
+  # OpenCode's guard can be installed and still not run.
+  _reg_agent opencode
+  oc_config="$reg_home/.config/opencode"
+  oc_data="$reg_home/.local/share/opencode"
+  oc_file="$oc_config/plugins/dotfiles-agentguard.js"
+  oc_project="$reg_home/work/project"
+  mkdir -p "$oc_project/package/.opencode" "$oc_project/.opencode" "$oc_data/log" "$reg_home/work/unused"
+  _oc_records() (
+    # shellcheck disable=SC2329 # Invoked by the check under test.
+    _dr_dev_bounded() {
+      shift
+      "$@"
+    }
+    unset OPENCODE_CONFIG_DIR XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME
+    HOME="$reg_home" PATH="$reg_path" _doctor_records _dr_check_opencode_plugin
+  )
+  _assert_eq 'OpenCode check is silent before OpenCode was used' '' "$(_oc_records)"
+  python3 -I - "$oc_data/opencode.db" "$oc_project" "$reg_home/work" <<'DATABASE'
+import sqlite3
+import sys
+import time
+
+with sqlite3.connect(sys.argv[1]) as database:
+    project, work = sys.argv[2:]
+    now = time.time() * 1000
+    database.execute("create table session_v2 (id text, directory text, time_updated integer)")
+    database.executemany(
+        "insert into session_v2 values (?, ?, ?)",
+        [
+            ("new", f"{project}/package", now),
+            ("closed", f"{work}/closed/package", now),
+            ("old", f"{work}/unused", now - 200 * 86_400_000),
+        ],
+    )
+DATABASE
+  _assert_eq 'OpenCode check is silent when nothing is wrong' '' "$(_oc_records)"
+  # A comment, a comma before a bracket, and comment marks in a string are fine.
+  while IFS='|' read -r pi_expected pi_case; do
+    printf '// mine\n{"schema": "https://x/y", /* and */ %s,}\n' "$pi_case" >"$oc_project/opencode.jsonc"
+    if [[ $pi_expected == warn ]]; then
+      _assert_contains "OpenCode check warns about $pi_case" \
+        $'warn\tOpenCode runs without AgentGuard\t' "$(_oc_records)"
+    else
+      _assert_eq "OpenCode check accepts $pi_case" '' "$(_oc_records)"
+    fi
+  done <<'CASES'
+warn|"plugins": ["-agentguard"]
+warn|"plugins": ["other", "-*"]
+warn|"plugins": ["agentguard", "-agentguard"]
+ok|"plugins": ["-agentguard", "agentguard"]
+ok|"plugins": ["-*", "*"]
+ok|"plugins": ["-agentguard2", "-opencode.*", {"package": "x"}, "x"]
+ok|"plugins": "-agentguard"
+warn|"plugins": ["-"]
+warn|"plugin": ["-agentguard"]
+ok|"plugins": ["agentguard"], "plugin": ["-agentguard"]
+ok|"plugins": ["-*", {"package": "agentguard"}]
+warn|"plugins": ["-", "agentguard"]
+ok|"plugins": [{"package": "-agentguard"}]
+warn|"plugins": ["-*", ["agentguard", {}]]
+ok|"plugin": ["-*", ["agentguard", {}]]
+warn|"plugin": ["-*", {"package": "agentguard"}]
+ok|"plugins": [1, null, [], {}]
+warn|"experimental": {"policies": [{"action": "plugin.use", "resource": "*", "effect": "deny"}]}
+warn|"policies": [{"action": "integration.use", "resource": "plugin:*", "effect": "deny"}]
+ok|"policies": [{"action": "integration.use", "resource": "*", "effect": "deny"}]
+warn|"policies": [{"action": "plugin.use", "resource": "*", "effect": "deny"}]
+warn|"policies": [{"action": "plugin.use", "resource": "*/dotfiles-agentguard.js", "effect": "deny"}]
+ok|"policies": [{"action": "plugin.use", "resource": "*", "effect": "deny"}, {"action": "plugin.use", "resource": "/*", "effect": "allow"}]
+ok|"policies": [{"action": "mcp.use", "resource": "*", "effect": "deny"}]
+CASES
+  printf '{"plugins": ["-agentguard"' >"$oc_project/opencode.jsonc"
+  _assert_eq 'OpenCode check leaves an unreadable file to OpenCode' '' "$(_oc_records)"
+  printf '\357\273\277{"plugins": ["-agentguard"]}' >"$oc_project/opencode.jsonc"
+  _assert_contains 'OpenCode check reads past a byte order mark' 'OpenCode runs without' "$(_oc_records)"
+  # Lines like these once took a pattern exponential time; the check has 10 seconds.
+  {
+    printf '{"plugins": ["-agentguard"],\n'
+    for ((i = 0; i < 2000; i++)); do printf '  // "url": "https://example.com/%s",\n' "$i"; done
+    printf '}\n'
+  } >"$oc_project/opencode.jsonc"
+  _assert_contains 'OpenCode check copes with many comments' 'OpenCode runs without' "$(_oc_records)"
+  # One file or folder that cannot be read must not hide what another one says.
+  printf '{"plugins": ["-agentguard"]}\n' >"$oc_project/opencode.jsonc"
+  python3 -c 'print("[" * 200000)' >"$oc_project/opencode.json"
+  mkdir -p "$reg_home/work/closed/package"
+  chmod 000 "$reg_home/work/closed"
+  _assert_contains 'OpenCode check survives a closed folder and an absurd file' \
+    'OpenCode runs without' "$(_oc_records)"
+  chmod 700 "$reg_home/work/closed"
+  rm -f "$oc_project/opencode.jsonc" "$oc_project/opencode.json"
+  # OpenCode combines the files of a folder: the last entry decides, the first policy.
+  _oc_pair() {
+    printf '{%s}\n' "$2" >"$1/opencode.json"
+    printf '{%s}\n' "$4" >"$3/opencode.json"
+    _oc_records
+    rm -f "$1/opencode.json" "$3/opencode.json"
+  }
+  oc_deny='"policies": [{"action": "plugin.use", "resource": "*", "effect": "deny"}]'
+  _assert_eq 'OpenCode check accepts an entry that an inner file repairs' '' \
+    "$(_oc_pair "$oc_project" '"plugins": ["-agentguard"]' "$oc_project/package" '"plugins": ["agentguard"]')"
+  _assert_eq 'OpenCode check lets a .opencode folder repair a deeper file' '' \
+    "$(_oc_pair "$oc_project/package" '"plugins": ["-*"]' "$oc_project/.opencode" '"plugins": ["*"]')"
+  _assert_contains 'OpenCode check warns when an inner file turns it off again' \
+    'plugin entry "-agentguard" in ~/work/project/package/opencode.json' \
+    "$(_oc_pair "$oc_project" '"plugins": ["agentguard"]' "$oc_project/package" '"plugins": ["-agentguard"]')"
+  _assert_contains 'OpenCode check warns about a global entry that one project repairs' \
+    'in ~/.config/opencode/opencode.json' \
+    "$(_oc_pair "$oc_config" '"plugins": ["-agentguard"]' "$oc_project" '"plugins": ["agentguard"]')"
+  _assert_eq 'OpenCode check lets the outer policy decide' '' \
+    "$(_oc_pair "$oc_project" "${oc_deny/deny/allow}" "$oc_project/package" "$oc_deny")"
+  # Every place that a session in work/project/package reads.
+  for pi_case in "$oc_project/package/.opencode" "$oc_project" "$reg_home/work" "$oc_config"; do
+    mkdir -p "$pi_case"
+    printf '{"plugins": ["-agentguard"]}\n' >"$pi_case/opencode.json"
+    _assert_contains "OpenCode check reads ${pi_case#"$reg_home/"}" \
+      "plugin entry \"-agentguard\" in ~/${pi_case#"$reg_home/"}/opencode.json" "$(_oc_records)"
+    rm -f "$pi_case/opencode.json"
+  done
+  printf '{"plugins": ["-agentguard"]}\n' >"$reg_home/work/unused/opencode.json"
+  _assert_eq 'OpenCode check skips a folder that is no longer used' '' "$(_oc_records)"
+  _oc_failed() {
+    printf 'timestamp=%s level=WARN run=1 message="failed to load plugin" %s ref=err_1 cause="Cause([Fail(no default export)])"\n' \
+      "$1" "$2" >"$oc_data/log/opencode.log"
+  }
+  _oc_failed 2020-01-01T00:00:00.000Z "target=$oc_file"
+  _assert_eq 'OpenCode check forgets a failure of an earlier version' '' "$(_oc_records)"
+  _oc_failed 2036-01-01T00:00:00.000Z target=/other/plugin.js
+  _assert_eq "OpenCode check ignores another plugin's failure" '' "$(_oc_records)"
+  for pi_case in "target=$oc_file" plugin.id=agentguard; do
+    _oc_failed 2036-01-01T00:00:00.000Z "$pi_case"
+    _assert_contains "OpenCode check warns after a failed start, ${pi_case%%=*}" \
+      $'warn\tOpenCode could not load AgentGuard\tCause([Fail(no default export)])' "$(_oc_records)"
+  done
+  # OpenCode logs every start, and a failure after it.
+  _oc_loading() {
+    printf 'timestamp=2036-01-01T00:00:00.000Z level=INFO run=1 msg="loading plugin" id=%s entrypoint=x\n' "$1"
+  }
+  _oc_failed 2036-01-01T00:00:00.000Z "target=$oc_file"
+  _oc_loading /other/plugin.js >>"$oc_data/log/opencode.log"
+  _assert_contains "OpenCode check keeps a failure past another plugin's start" 'could not load' "$(_oc_records)"
+  _oc_loading "$oc_file" >>"$oc_data/log/opencode.log"
+  _assert_eq 'OpenCode check forgets a failure once the plugin started again' '' "$(_oc_records)"
+  # After a failed setup, a changed configuration loads the plugin again without
+  # another attempt. Only another run of OpenCode makes one.
+  _oc_failed 2036-01-01T00:00:00.000Z plugin.id=agentguard
+  _oc_loading "$oc_file" >>"$oc_data/log/opencode.log"
+  _assert_contains 'OpenCode check keeps a failed setup past a reload' 'could not load' "$(_oc_records)"
+  _oc_loading "$oc_file" | sed 's/run=1/run=2/' >>"$oc_data/log/opencode.log"
+  _assert_eq 'OpenCode check forgets a failed setup in the next run' '' "$(_oc_records)"
+  rm -f "$oc_data/log/opencode.log"
+  printf 'not a database' >"$oc_data/opencode.db"
+  _assert_eq 'OpenCode check survives an unreadable database' '' "$(_oc_records)"
+  printf 'mine\n' >"$oc_file"
+  printf '{"plugins": ["-agentguard"]}\n' >"$oc_config/opencode.json"
+  _assert_eq 'OpenCode check leaves an unmanaged file to the registration table' '' "$(_oc_records)"
+  rm -f "$reg_bin/opencode" "$oc_config/opencode.json"
 
   # The copy that AgentGuard's guards run from. AgentGuard's own publisher
   # answers; the stub gives each answer it can give.
