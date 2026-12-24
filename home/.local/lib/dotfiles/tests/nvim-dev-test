@@ -253,7 +253,7 @@ output=$(_nvim_lua '
     end,
     capability_opts = function() return { capabilities = capabilities } end,
   }
-  local formatter = { owner = "sley-format" }
+  local formatter = { command = "sh", args = {} }
   local linter = { owner = "sley-lint" }
   package.loaded["config.sley-nvim"] = {
     module = function()
@@ -269,7 +269,11 @@ output=$(_nvim_lua '
   local policy = require("config.language-policy")
   local formatting = dofile(vim.fn.expand("~/.config/nvim/lua/plugins/formatting.lua"))[1].opts
   local linting = dofile(vim.fn.expand("~/.config/nvim/lua/plugins/linting.lua"))[1].opts
-  assert(formatting.formatters.sley == formatter)
+  -- The Sley formatter runs under the time limit of config/format-limit.lua.
+  assert(type(formatting.formatters.sley.format) == "function")
+  assert(formatting.formatters.sley.condition())
+  formatter.command = "no-such-formatter"
+  assert(not formatting.formatters.sley.condition())
   assert(linting.linters.sley == linter)
   assert(formatting.formatters_by_ft.lua[1] == "sley")
   assert(linting.linters_by_ft.bash[1] == "sley")
@@ -279,6 +283,262 @@ output=$(_nvim_lua '
   print("sley-policy-ok")
 ')
 _assert_eq 'Sley format and lint policy follows Checkrun metadata' 'sley-policy-ok' "$output"
+
+echo '=== Format time limit ==='
+# Each case formats a file with a small shell program in place of the formatter,
+# which gets the copy as $1. `format` waits as conform.nvim does and returns
+# what it would get.
+format_dir=$(_tmpdir)
+# shellcheck disable=SC2016 # The $ signs belong to the shell programs inside.
+format_prelude='
+  local dir = vim.env.FORMAT_DIR
+  package.loaded["conform.log"] = { warn = function() end }
+  package.loaded["conform.dir_manager"] = {
+    ensure_parent = function(path) vim.fn.mkdir(vim.fs.dirname(path), "p") end,
+    cleanup = function() end,
+  }
+  local shown = {}
+  vim.notify = function(message) shown[#shown + 1] = message end
+  local limit = require("config.format-limit")
+  local file = dir .. "/it'"'"'s 100% report.txt"
+  local function write(path, text)
+    local out = assert(io.open(path, "wb")); out:write(text); out:close()
+  end
+  local function read(path)
+    local input = assert(io.open(path, "rb")); local text = input:read("*a"); input:close(); return text
+  end
+  local function copies() return vim.fn.glob(dir .. "/.conform.*", true, true) end
+  local function open(text)
+    write(file, text)
+    vim.cmd("silent edit! " .. vim.fn.fnameescape(file))
+  end
+  -- Start a formatter; the result is a table that fills when it answers.
+  local function start(script, ms, path)
+    local result = { calls = 0 }
+    local spec = { command = "sh", args = { "-c", script, "sh", "$FILENAME" } }
+    local ctx = { buf = vim.api.nvim_get_current_buf(), filename = path or file }
+    limit.wrap(spec, ms).format(nil, ctx, vim.api.nvim_buf_get_lines(0, 0, -1, false), function(err, lines)
+      result.calls, result.err, result.lines = result.calls + 1, err, lines
+    end)
+    return result
+  end
+  local function answer(result)
+    assert(vim.wait(20000, function() return result.calls > 0 end, 5), "no answer")
+    return result.err, result.lines
+  end
+  local function format(...) return answer(start(...)) end
+  local function pause(ms) vim.wait(ms, function() return false end) end
+  local notice = vim.fn.stdpath("state") .. "/formatting-skipped"
+'
+_format_case() {
+  local output
+  output=$(FORMAT_DIR=$format_dir _nvim_lua "$format_prelude$3") || output="failed: $output"
+  _assert_eq "$1" "$2" "$output"
+}
+
+# shellcheck disable=SC2016
+_format_case 'Format limit: the formatted copy comes back, and only the copy changes' \
+  'nil ["ONE","TWO"] one,two copies=0' '
+  open("one\ntwo\n")
+  local err, lines = format([[tr a-z A-Z <"$1" >"$1.new" && mv "$1.new" "$1"]])
+  io.stdout:write(tostring(err), " ", vim.json.encode(lines), " ", (read(file):gsub("\n(.)", ",%1"):gsub("\n", "")), " copies=", #copies())
+'
+# shellcheck disable=SC2016
+_format_case 'Format limit: a missing last newline and an empty result survive' \
+  '["one"] [""] ["one",""]' '
+  vim.o.fixendofline = false
+  open("one")
+  local _, kept = format("test $(wc -c <\"$1\") -eq 3")
+  local _, empty = format(": >\"$1\"")
+  local _, added = format("echo one >\"$1\"")
+  io.stdout:write(vim.json.encode(kept), " ", vim.json.encode(empty), " ", vim.json.encode(added))
+'
+# shellcheck disable=SC2016
+_format_case 'Format limit: a failing formatter passes its message on' \
+  'sh: broken nil / sh: exit code 4 nil / sh: signal 9 nil copies=0' '
+  open("one\n")
+  local err, lines = format("echo broken >&2; exit 3")
+  local silent, none = format("exit 4")
+  -- Neovim gives a program that a signal ended the exit code 0.
+  local killed, part = format("printf o >\"$1\"; kill -9 $$")
+  io.stdout:write(err, " ", tostring(lines), " / ", silent, " ", tostring(none), " / ", killed, " ", tostring(part), " copies=", #copies())
+'
+# shellcheck disable=SC2016
+_format_case 'Format limit: a program that cannot start fails and leaves no copy' \
+  'true nil copies=0' '
+  open("one\n")
+  local err, lines
+  limit.wrap({ command = dir .. "/missing", args = { "$FILENAME" } }).format(nil, { buf = 0, filename = file }, { "one" }, function(...) err, lines = ... end)
+  io.stdout:write(tostring(err:find("missing", 1, true) ~= nil), " ", tostring(lines), " copies=", #copies())
+'
+_format_case 'Format limit: a copy that cannot be written whole fails, and nothing is lost' \
+  'EACCES full EIO EIO copies=0 one' '
+  open("one\ntwo\n")
+  local function failing(name, replacement)
+    local real = vim.uv[name]
+    vim.uv[name] = function(...) return replacement(real, ...) end
+    local err, lines = format("true")
+    vim.uv[name] = real
+    assert(lines == nil)
+    return err:match("^%u+") and err:match("^E%u+") or err:match("full")
+  end
+  local refused = failing("fs_open", function() return nil, "EACCES: permission denied", "EACCES" end)
+  -- A full disk takes a part and reports no error.
+  local short = failing("fs_write", function(write, fd, text) return write(fd, text:sub(1, 3)) end)
+  local broken = failing("fs_write", function() return nil, "EIO: i/o error", "EIO" end)
+  local late = failing("fs_close", function(close, fd) close(fd); return nil, "EIO: i/o error", "EIO" end)
+  io.stdout:write(refused, " ", short, " ", broken, " ", late, " copies=", #copies(), " ", (read(file):gsub("\n.*", "")))
+'
+# shellcheck disable=SC2016
+_format_case 'Format limit: a copy that disappears or cannot be read fails at once' \
+  'true true shown=0' '
+  open("one\n")
+  local gone, none = format([[rm "$1"]])
+  local folder, neither = format([[rm "$1"; mkdir "$1"]])
+  for _, path in ipairs(copies()) do vim.uv.fs_rmdir(path) end
+  io.stdout:write(tostring(gone ~= nil and none == nil), " ", tostring(folder ~= nil and neither == nil), " shown=", #shown)
+'
+# shellcheck disable=SC2016
+_format_case 'Format limit: a leftover copy keeps its content and does not stop formatting' \
+  'nil ONE kept left=1' '
+  open("one\n")
+  local random, numbers = math.random, { 1234567, 1234567, 7654321 }
+  write(dir .. "/.conform.1234567." .. vim.fs.basename(file), "kept")
+  math.random = function() return table.remove(numbers, 1) end
+  local err, lines = format([[echo ONE >"$1"]])
+  math.random = random
+  local left = copies()
+  io.stdout:write(tostring(err), " ", lines[1], " ", read(left[1]), " left=", #left)
+  os.remove(left[1])
+'
+# shellcheck disable=SC2016
+_format_case 'Format limit: CR and bytes that are no text survive as in conform.nvim' \
+  '["a","b"] true' '
+  open("a\nb\n")
+  local _, crlf = format([[printf "a\\r\\nb\\r\\n" >"$1"]])
+  local _, bytes = format([[printf "\\377\\000x\\n" >"$1"]])
+  io.stdout:write(vim.json.encode(crlf), " ", tostring(vim.deep_equal(bytes, { "\255\0x" })))
+'
+_format_case 'Format limit: the copy has the name that conform.nvim chose, and the user permissions only' \
+  'unnamed_temp.lua 700' '
+  limit.setup()
+  open("one\n")
+  start("sleep 60", nil, dir .. "/unnamed_temp.lua")
+  local copy = copies()[1]
+  local mode = vim.uv.fs_stat(copy).mode % 512
+  vim.api.nvim_exec_autocmds("VimLeavePre", {})
+  io.stdout:write(copy:match("%.conform%.%d+%.(.*)$"), " ", ("%o"):format(mode))
+'
+# The child of the formatter would write the copy again, and then the marker.
+# shellcheck disable=SC2016
+_format_case 'Format limit: the formatter and its children stop, and the user is told' \
+  'nil nil copies=0 marker=0 Formatting skipped, too slow: it'"'"'s 100% report.txt' '
+  open("one\n")
+  vim.env.MARKER = dir .. "/marker"
+  local run = start([[(while test -e "$1"; do sleep 0.05; done; echo late >"$1"; echo late >"$MARKER") & wait]], 300)
+  local err, lines = answer(run)
+  assert(vim.wait(20000, function() return #shown > 0 end, 5))
+  pause(500)
+  assert(run.calls == 1, "called back twice")
+  io.stdout:write(tostring(err), " ", tostring(lines), " copies=", #copies(), " marker=", vim.fn.filereadable(vim.env.MARKER), " ", table.concat(shown, "|"))
+'
+_format_case 'Format limit: messages that a quit cut off wait for the next start' \
+  'file=1 after=0 Formatting skipped, too slow: other.md, it'"'"'s 100% report.txt' '
+  limit.setup()
+  open("one\n")
+  -- Another editor quit before.
+  write(notice, "other.md\n")
+  format("sleep 60", 200)
+  vim.api.nvim_exec_autocmds("VimLeavePre", {})
+  local kept = vim.fn.filereadable(notice)
+  shown = {}
+  vim.api.nvim_list_uis = function() return { {} } end
+  vim.api.nvim_exec_autocmds("User", { pattern = "VeryLazy" })
+  io.stdout:write("file=", kept, " after=", vim.fn.filereadable(notice), " ", shown[#shown])
+'
+_format_case 'Format limit: a seen message does not come back, and a headless start keeps one' \
+  'seen=0 headless=1 0' '
+  limit.setup()
+  open("one\n")
+  format("sleep 60", 200)
+  assert(vim.wait(20000, function() return #shown > 0 end, 5))
+  pause(500)
+  assert(vim.api.nvim_exec_autocmds("VimLeavePre", {}) == nil and vim.fn.filereadable(notice) == 1, "counted as seen too early")
+  os.remove(notice)
+  format("sleep 60", 200)
+  pause(1500)
+  vim.api.nvim_exec_autocmds("VimLeavePre", {})
+  local seen = vim.fn.filereadable(notice)
+  write(notice, "other.md\n")
+  shown = {}
+  vim.api.nvim_exec_autocmds("User", { pattern = "VeryLazy" })
+  io.stdout:write("seen=", seen, " headless=", vim.fn.filereadable(notice), " ", #shown)
+  os.remove(notice)
+'
+# shellcheck disable=SC2016
+_format_case 'Format limit: quitting stops a formatter that still runs' 'running=1 copies=0' '
+  limit.setup()
+  open("one\n")
+  limit.wrap({ command = "sh", args = { "-c", "sleep 60", "sh", "$FILENAME" } }).format(nil, { buf = 0, filename = file }, { "one" }, function() end)
+  local before = #copies()
+  vim.api.nvim_exec_autocmds("VimLeavePre", {})
+  io.stdout:write("running=", before, " copies=", #copies())
+'
+
+# As after Ctrl-C during a save: the first run lives on when the next one starts.
+# shellcheck disable=SC2016
+_format_case 'Format limit: a newer run replaces the one before, whose message never comes' \
+  'first=1 nil nil ONE copies=0 shown=0 notice=0' '
+  limit.setup()
+  open("one\n")
+  local first = start("sleep 60", 400)
+  local err, lines = format([[echo ONE >"$1"]], 5000)
+  pause(700)
+  vim.api.nvim_exec_autocmds("VimLeavePre", {})
+  io.stdout:write("first=", first.calls, " ", tostring(first.err), " ", tostring(first.lines), " ", lines[1], " copies=", #copies(), " shown=", #shown, " notice=", vim.fn.filereadable(notice))
+'
+_format_case 'Format limit: a limit that ends together with the run does nothing' 'calls=1 shown=0' '
+  open("one\n")
+  local first = start("sleep 60", 50)
+  -- The timer fires, but Neovim handles that only after the next run started.
+  vim.wait(500, function() return false end, 5, true)
+  format("true")
+  pause(100)
+  io.stdout:write("calls=", first.calls, " shown=", #shown)
+'
+_format_case 'Format limit: a format that works takes back the notice of an earlier one' 'notice=0' '
+  limit.setup()
+  open("one\n")
+  format("sleep 60", 200)
+  format("true")
+  vim.api.nvim_exec_autocmds("VimLeavePre", {})
+  io.stdout:write("notice=", vim.fn.filereadable(notice))
+'
+_format_case 'Format limit: no program is signaled after it ended' 'signals=0' '
+  limit.setup()
+  open("one\n")
+  local signals, kill = 0, vim.uv.kill
+  vim.uv.kill = function() signals = signals + 1 end
+  format("true", 200)
+  format("exit 1", 200)
+  pause(400)
+  vim.api.nvim_exec_autocmds("VimLeavePre", {})
+  -- Quit after the program ended and before Neovim handled that: only fast
+  -- events run here, and the answer is not one.
+  local ended = start("true")
+  vim.wait(1000, function() return false end, 5, true)
+  assert(ended.calls == 0, "answered too early for this case")
+  vim.api.nvim_exec_autocmds("VimLeavePre", {})
+  vim.uv.kill = kill
+  io.stdout:write("signals=", signals)
+'
+# LazyVim gives conform.nvim 3 seconds, and its limit must not come first.
+_format_case 'Format limit: the usual limit ends before that of conform.nvim' 'true' '
+  open("one\n")
+  local began = vim.uv.hrtime()
+  format("sleep 60")
+  io.stdout:write(tostring((vim.uv.hrtime() - began) / 1e6 < 2950))
+'
 
 echo '=== Checkrun metadata and schema resolution ==='
 checkrun_fixture=$(_tmpdir)
