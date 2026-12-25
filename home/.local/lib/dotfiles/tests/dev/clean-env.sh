@@ -53,6 +53,9 @@ _clean_env_names=(
   DOT_TEST_VSCODE_HISTORY_MARKER DOT_TEST_WATCHEXEC_BIN
   DOT_TEST_YQ_MERGE_BLOCK_MARKER NVIM_TEST_BIN SSH_CONNECTION
   VSCODE_TEST_DEP_ROOT
+  # Checks that need a caller's own installation or choice.
+  DOTSLASH_CACHE DOT_TEST_INSTALLED_CODEX DOT_VSCODE_KEYBINDING_BASE_SHA
+  RUSTUP_HOME SHDEPS_BIN
 )
 
 # Collects `NAME=value` arguments for `env -i` in _clean_env.
@@ -63,7 +66,8 @@ _clean_env_collect() {
   _clean_env=("TEST_ENV_CLEAN_PID=$$")
   for name in "${_clean_env_names[@]}"; do
     case "$name" in
-      *TOKEN* | *KEY* | *SECRET* | *CREDENTIAL* | *PASS* | *AUTH*)
+      DOT_VSCODE_KEYBINDING_BASE_SHA) ;; # a commit; its KEY is on a keyboard
+      *TOKEN* | *KEY* | *SECRET* | *CREDENTIAL* | *PASS* | *AUTH* | *_PAT | *NETRC*)
         printf 'clean-env.sh: %s looks like a credential\n' "$name" >&2
         return 1
         ;;
@@ -83,10 +87,12 @@ _clean_env_collect() {
 }
 
 if [[ "${TEST_ENV_CLEAN_PID:-}" != "$$" ]]; then
+  # The options of `bash -eux SUITE` belong to the suite.
+  _clean_env_options=$-
+  _clean_env_options=${_clean_env_options//[!eux]/}
   _clean_env_collect || exit 1
-  [[ $- != *x* ]] || set -- -x "$0" "$@"
-  [[ $- == *x* ]] || set -- "$0" "$@"
-  exec env -i "${_clean_env[@]}" "$BASH" "$@" || exit
+  exec env -i "${_clean_env[@]}" "$BASH" \
+    ${_clean_env_options:+"-$_clean_env_options"} "$0" "$@" || exit
 fi
 unset TEST_ENV_CLEAN_PID _clean_env _clean_env_names
 unset -f _clean_env_collect
