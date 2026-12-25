@@ -86,11 +86,31 @@ _build_muse_settings() {
   _strip_muse_permissions "$target"
 }
 
+# Bring the live settings up to date from `src_files` of merge().
+_converge_muse_settings() {
+  local managed_dir managed
+  _dev_profile_state_tempdir || return 1
+  managed_dir=$REPLY
+  managed=$managed_dir/muse.json
+  # The provider reconciler knows which historical Muse hooks it owns, so an
+  # unsupported event can be retired without encoding Muse vocabulary here.
+  # It also stages symlink migration transactionally and reports a missing
+  # dependency as a failed refresh instead of silently installing bare policy.
+  if ! printf '{}\n' >"$managed" ||
+    ! _build_muse_settings "${src_files[@]}" "$managed" ||
+    ! dev_profile_state_converge muse json "$dst" "$managed" \
+      _build_muse_settings "${src_files[@]}"; then
+    _dev_profile_state_tempdir_remove "$managed_dir" || true
+    return 1
+  fi
+  _dev_profile_state_tempdir_remove "$managed_dir"
+}
+
 merge() {
   _dot_tool_any_command muse || return 0
   dot_json_available || return 0
 
-  local dst="$HOME/.config/muse/settings.json" managed_dir managed
+  local dst="$HOME/.config/muse/settings.json"
   local -a src_files=()
   local src
 
@@ -99,24 +119,8 @@ merge() {
   done < <(dot_hook_family_files_matching muse/settings.d '*.json' '*.replace/*.json')
 
   dot_hook_log "  Muse Code"
-
-  _dev_profile_state_tempdir || return 1
-  managed_dir=$REPLY
-  managed=$managed_dir/muse.json
-  printf '{}\n' >"$managed"
-  _build_muse_settings "${src_files[@]}" "$managed" || {
-    _dev_profile_state_tempdir_remove "$managed_dir" || true
-    return 1
-  }
-
-  # The provider reconciler knows which historical Muse hooks it owns, so an
-  # unsupported event can be retired without encoding Muse vocabulary here.
-  # It also stages symlink migration transactionally and reports a missing
-  # dependency as a failed refresh instead of silently installing bare policy.
-  if ! dev_profile_state_converge muse json "$dst" "$managed" \
-    _build_muse_settings "${src_files[@]}"; then
-    _dev_profile_state_tempdir_remove "$managed_dir" || true
-    return 1
-  fi
-  _dev_profile_state_tempdir_remove "$managed_dir"
+  dev_profile_state_unless_current muse json "$dst" _converge_muse_settings \
+    ${src_files[@]+"${src_files[@]}"} \
+    "$(dot_agentguard_integration_file muse hooks.json 2>/dev/null)" \
+    "$(dot_agentguard_integration_file _shared reconcile-hooks.jq 2>/dev/null)"
 }

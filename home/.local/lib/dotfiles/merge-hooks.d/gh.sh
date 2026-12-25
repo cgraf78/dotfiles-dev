@@ -36,20 +36,19 @@ _gh_merge_layer() {
   dot_write_text_if_changed "$dst" "$merged"
 }
 
-merge() {
-  _dot_tool_any_command gh || return 0
-  local dst="$HOME/.config/gh/config.yml"
-  local yq_bin="" managed_dir managed
-  local -a _gh_sources
-
-  _gh_config_sources
+# Bring the live config up to date from `_gh_sources` of merge().
+_converge_gh_config() {
+  local yq_bin managed_dir managed src
+  merged=1
   yq_bin=$(_merge_hook_mikefarah_yq) || return 0
-  ((${#_gh_sources[@]} > 0)) || return 0
 
   _dev_profile_state_tempdir || return 1
   managed_dir=$REPLY
   managed=$managed_dir/gh.yml
-  printf '{}\n' >"$managed"
+  printf '{}\n' >"$managed" || {
+    _dev_profile_state_tempdir_remove "$managed_dir" || true
+    return 1
+  }
   for src in "${_gh_sources[@]}"; do
     _gh_merge_layer "$yq_bin" "$managed" "$src" || {
       _dev_profile_state_tempdir_remove "$managed_dir" || true
@@ -65,11 +64,16 @@ merge() {
     return 1
   }
 
-  local src
   dot_hook_log "  GitHub CLI"
-  mkdir -p "$(dirname "$dst")"
+  if ! mkdir -p "${dst%/*}"; then
+    dev_profile_state_abort || true
+    return 1
+  fi
   if [[ ! -f "$dst" ]]; then
-    cp "${_gh_sources[0]}" "$dst"
+    if ! cp "${_gh_sources[0]}" "$dst"; then
+      dev_profile_state_abort || true
+      return 1
+    fi
     _gh_sources=("${_gh_sources[@]:1}")
   fi
 
@@ -83,4 +87,17 @@ merge() {
     dev_profile_state_abort || true
     return 1
   }
+}
+
+merge() {
+  _dot_tool_any_command gh || return 0
+  local dst="$HOME/.config/gh/config.yml" merged=0
+  local -a _gh_sources
+
+  _gh_config_sources
+  ((${#_gh_sources[@]} > 0)) || return 0
+  dev_profile_state_unless_current gh yaml "$dst" _converge_gh_config \
+    "${_gh_sources[@]}" || return 1
+  # The merge announces itself once it has begun; say the same without it.
+  ((merged)) || dot_hook_log "  GitHub CLI"
 }

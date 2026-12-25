@@ -1255,6 +1255,317 @@ unset -f mv
 _assert_eq 'the published file is renamed within its own directory' \
   "${deferred_destination%/*}" "$(cat "$deferred_renames")"
 
+# An update that finds nothing changed skips the transaction. It may do so only
+# when a full run would change nothing and say nothing.
+current_live=$HOME/live/current.json
+current_input=$fixture/current-input.json
+current_runs=0
+current_message=''
+current_status=0
+printf '%s\n' '{"owned":"dev"}' >"$current_input"
+# shellcheck disable=SC2329 # Called by the library under test.
+_current_build() { jq -n --slurpfile s "$current_input" --slurpfile d "$1" '$d[0] * $s[0]' >"$1.new" && command mv -f "$1.new" "$1"; }
+# shellcheck disable=SC2329
+_current_builder() {
+  [[ -f $1 ]] || printf '{}\n' >"$1"
+  _current_build "$1"
+}
+# shellcheck disable=SC2329
+_current_merge() {
+  current_runs=$((current_runs + 1))
+  dev_profile_state_converge test-object json "$current_live" "$current_input" _current_builder || return 1
+  [[ -z $current_message ]] || printf '%s\n' "$current_message" >&2
+  return "$current_status"
+}
+# _current EXPECTED_RUNS LABEL: one update; the live config must be right after it.
+_current() {
+  local expected=$1 label=$2 before=$current_runs status=0
+  dev_profile_state_unless_current test-object json "$current_live" \
+    _current_merge "$current_input" 2>"$fixture/current.err" || status=$?
+  _assert_eq "skipping: $label: full merges" "$expected" "$((current_runs - before))"
+  _assert_eq "skipping: $label: status" "$current_status" "$status"
+  _assert_eq "skipping: $label: messages" "$current_message" "$(cat "$fixture/current.err")"
+  _assert_eq "skipping: $label: managed setting" \
+    "$(jq -r .owned "$current_input")" "$(jq -r .owned "$current_live")"
+}
+_current 1 'the first update'
+_current 1 'the one after a change'
+_current 0 'nothing changed'
+_current 0 'nothing changed again'
+current_record=$(_dev_profile_state_record_path test-object && printf '%s\n' "$REPLY")
+current_receipt=$(_dev_profile_state_root)/$(_dev_profile_state_key test-object "$current_live").json
+
+jq '.owned = "edited"' "$current_live" >"$fixture/edit" && cp "$fixture/edit" "$current_live"
+_current 1 'an edited managed setting'
+_current 1 'the one after the repair'
+_current 0 'after the repair'
+jq '.mine = 1' "$current_live" >"$fixture/edit" && cp "$fixture/edit" "$current_live"
+_current 1 'an added setting'
+_assert_eq 'skipping: an added setting survives' 1 "$(jq .mine "$current_live")"
+_current 1 'the one after an added setting'
+_current 0 'with an added setting'
+rm "$current_live"
+_current 1 'a removed config'
+_current 1 'the one after a removed config'
+_current 0 'after a removed config'
+printf '%s\n' '{"owned":"newer"}' >"$current_input"
+_current 1 'a changed input'
+_current 1 'the one after a changed input'
+_current 0 'after a changed input'
+chmod 0644 "$current_receipt"
+if dev_profile_state_unless_current test-object json "$current_live" _current_merge "$current_input"; then
+  _fail 'skipping: an unsafe receipt still fails the update'
+else
+  _pass 'skipping: an unsafe receipt still fails the update'
+fi
+chmod 0600 "$current_receipt"
+_current 1 'after an unsafe receipt'
+_current 0 'with a safe receipt again'
+# Dot refuses an engine that others can write.
+# shellcheck disable=SC2329
+if (
+  _dev_profile_state_engine_path() { return 1; }
+  dev_profile_state_unless_current test-object json "$current_live" _current_merge "$current_input"
+); then
+  _fail 'skipping: an engine that Dot refuses still fails the update'
+else
+  _pass 'skipping: an engine that Dot refuses still fails the update'
+fi
+_current 1 'after a refused engine'
+_current 0 'with a safe engine again'
+rm "$current_receipt"
+_current 1 'a removed receipt'
+_current 1 'the one after a removed receipt'
+_current 0 'with a new receipt'
+DOT_FORCE=1 _current 1 'a forced update'
+_current 0 'after a forced update'
+printf 'junk\n' >>"$current_record"
+_current 1 'a damaged record'
+_current 0 'after a damaged record'
+command mv "$current_live" "$fixture/moved.json"
+ln -s "$fixture/moved.json" "$current_live"
+if dev_profile_state_unless_current test-object json "$current_live" _current_merge "$current_input"; then
+  _fail 'skipping: a link in place of the config still fails the update'
+else
+  _pass 'skipping: a link in place of the config still fails the update'
+fi
+rm "$current_live" && command mv "$fixture/moved.json" "$current_live"
+_current 1 'after a link'
+_current 0 'with the config back'
+: >"${current_receipt%.json}.original"
+_current 1 'the leftover of an interrupted update'
+_assert_file_missing 'skipping: the leftover goes away' "${current_receipt%.json}.original"
+_current 1 'the one after the leftover'
+_current 0 'without the leftover'
+current_tools=$fixture/current-tools
+mkdir "$current_tools"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v jq)" >"$current_tools/jq"
+chmod +x "$current_tools/jq"
+current_path=$PATH
+PATH=$current_tools:$PATH
+_current 1 'another jq'
+_current 0 'the same other jq'
+# The shim stays, and reports another version.
+# shellcheck disable=SC2016 # The shim expands these.
+printf '#!/bin/sh\ncase $1 in --version) echo jq-new; exit ;; esac\nexec "%s" "$@"\n' \
+  "$(PATH=$current_path command -v jq)" >"$fixture/other-jq"
+chmod +x "$fixture/other-jq"
+# shellcheck disable=SC2016 # The shim expands these.
+printf '#!/bin/sh\n# A version manager.\nexec "$CURRENT_JQ" "$@"\n' >"$current_tools/jq"
+CURRENT_JQ=$(PATH=$current_path command -v jq)
+export CURRENT_JQ
+_current 1 'a shim for the first jq'
+_current 0 'the same shim'
+CURRENT_JQ=$fixture/other-jq
+_current 1 'another version behind the shim'
+_current 0 'the same version behind the shim'
+unset CURRENT_JQ
+PATH=$current_path
+_current 1 'the first jq again'
+_current 0 'the first jq once more'
+chmod 0644 "$current_live"
+_current 1 'another mode of the config'
+chmod 0600 "$current_live"
+_current 1 'the first mode of the config'
+_current 0 'the same mode of the config'
+ln "$current_live" "$fixture/second-name"
+_current 1 'a second name of the config'
+rm "$fixture/second-name"
+_current 1 'a single name again'
+_current 0 'still a single name'
+rm -f "$current_record"
+current_message='careful'
+_current 1 'a warning'
+_current 1 'a warning again'
+_current 1 'a warning a third time'
+current_message=''
+current_status=3
+_current 1 'a failure'
+_current 1 'a failure again'
+current_status=0
+_current 1 'after a failure'
+_current 0 'no failure any more'
+dev_profile_state_unless_current test-object json "$current_live" _current_merge "$current_input" ''
+dev_profile_state_unless_current test-object json "$current_live" _current_merge "$current_input" ''
+current_runs=0
+dev_profile_state_unless_current test-object json "$current_live" _current_merge "$current_input" ''
+_assert_eq 'skipping: an input that is not found is never current' 1 "$current_runs"
+# jq loads this library by itself, so it is an input of every merge.
+_current 1 'before a jq library'
+_current 0 'without a jq library'
+printf 'def unused: .;\n' >"$HOME/.jq"
+_current 1 'a new jq library'
+_current 0 'the same jq library'
+printf 'def unused: 1;\n' >"$HOME/.jq"
+_current 1 'a changed jq library'
+rm "$HOME/.jq"
+_current 1 'no jq library any more'
+mkdir "$HOME/.jq"
+# Whether jq accepts a directory depends on its version, so only count.
+current_runs=0
+for _ in 1 2 3; do
+  dev_profile_state_unless_current test-object json "$current_live" _current_merge \
+    "$current_input" 2>/dev/null || true
+done
+_assert_eq 'skipping: a directory of jq libraries is never current' 3 "$current_runs"
+rmdir "$HOME/.jq"
+_current 1 'after a directory of jq libraries'
+_current 0 'after a directory of jq libraries again'
+# _merge_hook_mikefarah_yq falls back to this one when PATH has another yq.
+mkdir -p "$HOME/.local/bin"
+current_yq=$HOME/.local/bin/yq
+_assert_file_missing 'skipping: the fixture has no yq of its own' "$current_yq"
+printf '#!/bin/sh\necho "yq (https://github.com/mikefarah/yq/) version v4.1"\n' >"$current_yq"
+chmod +x "$current_yq"
+_current 1 'a yq below HOME'
+_current 0 'the same yq below HOME'
+printf '#!/bin/sh\necho "yq (https://github.com/mikefarah/yq/) version v4.2"\n' >"$current_yq"
+_current 1 'another version of the yq below HOME'
+_current 0 'the same version of the yq below HOME'
+rm "$current_yq"
+_current 1 'no yq below HOME any more'
+_current 0 'still no yq below HOME'
+
+# A cache directory that nobody can write to costs speed, never the update.
+if [[ $EUID -ne 0 ]]; then
+  jq '.owned = "edited"' "$current_live" >"$fixture/edit" && cp "$fixture/edit" "$current_live"
+  chmod 0500 "${current_record%/*}"
+  # Hooks run with errexit, which a condition would switch off.
+  set +e
+  (
+    set -e
+    dev_profile_state_unless_current test-object json "$current_live" _current_merge "$current_input"
+  )
+  current_errexit=$?
+  set -e
+  chmod 0700 "${current_record%/*}"
+  _assert_eq 'skipping: a cache that cannot be written: errexit' 0 "$current_errexit"
+fi
+rm -f "$current_record"
+mkdir "$current_record"
+_current 1 'a directory in place of the record'
+_assert_eq 'skipping: a directory in place of the record stays empty' '' "$(ls -A "$current_record")"
+rm -rf "${current_record:?}"
+
+# A message is on its way when the merge writes it, not only at the end: a merge
+# that is killed must not take it along.
+mkfifo "$fixture/current.fifo"
+# shellcheck disable=SC2329
+_current_waiting() {
+  printf 'before the wait\n' >&2
+  IFS= read -r _ <"$fixture/current.fifo"
+}
+(dev_profile_state_unless_current test-object json "$current_live" _current_waiting "$current_input" \
+  2>"$fixture/current.err" || true) &
+current_waiter=$!
+current_deadline=$((SECONDS + 30))
+until [[ -s $fixture/current.err ]] || ((SECONDS >= current_deadline)); do sleep 0.02; done
+_assert_eq 'skipping: a message appears while the merge runs' 'before the wait' \
+  "$(cat "$fixture/current.err")"
+printf 'go\n' >"$fixture/current.fifo"
+wait "$current_waiter"
+
+# A merge may start a program that stays, such as a daemon. The update must not
+# wait for it, whether or not the program keeps the messages of the merge open.
+# shellcheck disable=SC2329
+_current_leaving() {
+  _current_merge || return 1
+  if [[ $current_child_stderr == open ]]; then
+    sleep 60 >/dev/null &
+  else
+    sleep 60 >/dev/null 2>&1 &
+  fi
+  current_child=$!
+}
+for current_child_stderr in closed open; do
+  rm -f "$current_record"
+  current_child=''
+  dev_profile_state_unless_current test-object json "$current_live" _current_leaving "$current_input"
+  if kill "$current_child" 2>/dev/null; then
+    _pass "skipping: the update does not wait for a program with stderr $current_child_stderr"
+  else
+    _fail "skipping: the update does not wait for a program with stderr $current_child_stderr"
+  fi
+  wait "$current_child" 2>/dev/null || true
+  # A child without the merge's stderr does not delay the end of the messages.
+  if [[ $current_child_stderr == closed ]]; then
+    _assert_file_exists 'skipping: a silent program that stays is no message' "$current_record"
+  else
+    _assert_file_missing 'skipping: an unfinished message is not a silent run' "$current_record"
+  fi
+done
+
+# Messages that cannot be kept, or no `tee` at all.
+mkdir "$fixture/no-tee"
+printf '#!/bin/sh\ncat >&2\nexit 1\n' >"$fixture/no-tee/tee"
+chmod +x "$fixture/no-tee/tee"
+PATH=$fixture/no-tee:$PATH \
+  dev_profile_state_unless_current test-object json "$current_live" _current_merge "$current_input"
+_assert_file_missing 'skipping: a run whose messages were not kept is not recorded' "$current_record"
+# This one keeps the message and never comes back, like no `tee` at all.
+printf '#!/bin/sh\nexit 1\n' >"$fixture/no-tee/tee"
+current_message='careful'
+_assert_eq 'skipping: without tee the merge still runs and speaks' $'careful\n0' "$(
+  # shellcheck disable=SC2329
+  command() { [[ "$*" != '-v tee' ]] && builtin command "$@"; }
+  # shellcheck disable=SC2030,SC2031
+  PATH=$fixture/no-tee:$PATH
+  dev_profile_state_unless_current test-object json "$current_live" _current_merge \
+    "$current_input" 2>&1
+  printf '%s' "$?"
+)"
+current_message=''
+mkdir "$fixture/whole-seconds"
+# shellcheck disable=SC2016 # The stub expands these.
+printf '#!/bin/sh\ncase $1 in *.*) echo "sleep: invalid number" >&2; exit 1 ;; esac\nexec "%s" "$@"\n' \
+  "$(command -v sleep)" >"$fixture/whole-seconds/sleep"
+chmod +x "$fixture/whole-seconds/sleep"
+_assert_eq 'skipping: a sleep without fractions does not fail the update' 0 "$(
+  set -e
+  # shellcheck disable=SC2030,SC2031
+  PATH=$fixture/whole-seconds:$PATH
+  dev_profile_state_unless_current test-object json "$current_live" _current_merge \
+    "$current_input" 2>&1
+  printf '%s' "$?"
+)"
+printf 'junk\0junk\n' >"$current_record"
+_current 1 'a record with a null byte'
+_current 0 'after a record with a null byte'
+
+# Another program writes the config after the commit: that text is not ours.
+# shellcheck disable=SC2329
+_current_overtaken() {
+  _current_merge || return 1
+  jq '.owned = "theirs"' "$current_live" >"$fixture/edit" && cp "$fixture/edit" "$current_live"
+}
+rm -f "$current_record"
+dev_profile_state_unless_current test-object json "$current_live" _current_overtaken "$current_input"
+dev_profile_state_unless_current test-object json "$current_live" _current_overtaken "$current_input"
+_assert_file_missing 'skipping: a config that another program replaced is not recorded' "$current_record"
+_current 1 'after another program'
+_assert_eq 'skipping: no temporary file stays behind' '' \
+  "$(find "${current_record%/*}" "$fixture" -name '*-current-v1.*' -print)"
+
 _assert_eq 'converge leaves no transaction or temporary file behind' '' \
   "$(find "$XDG_STATE_HOME" "${deferred_destination%/*}" \
     \( -name '*.pending.json' -o -name '*.original' -o -name '*.tmp.*' \) -print)"
