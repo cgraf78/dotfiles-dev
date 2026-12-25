@@ -26,7 +26,7 @@ mkdir -p "$HOME" "$work/bin" "$work/pi-bin" "$work/tools"
 # The provider must never find a real agent here: a test must not depend on that
 # agent honoring this HOME, or it could write to the user's own store. So it sees
 # only these tools, not the whole system path.
-for tool in awk basename bash cat cksum cp dirname env find grep ln mkdir mktemp mv \
+for tool in awk basename bash cat cksum cp dirname env find grep ln ls mkdir mktemp mv \
   paste ps readlink rm sed sleep sort; do
   tool_path=$(PATH=$DOT_TEST_SYSTEM_PATH command -v "$tool") &&
     ln -s "$tool_path" "$work/tools/$tool"
@@ -209,6 +209,132 @@ _assert_exit "superpowers: uninstall succeeds" 0 $?
 _assert_eq "superpowers: uninstall leaves other Muse skills" other "$(_names "$muse_skills")"
 _assert_eq "superpowers: uninstall removes the links and the copy" "" \
   "$(find "$pi_skills" "$tree" -mindepth 1 2>/dev/null)"
+
+echo "=== nothing changed upstream ==="
+_reset
+_sync yes with-muse
+good=$(cksum <"$tree/superpowers-plans/SKILL.md")
+# _repairs LABEL: the next sync restores the tree, the store, and the links.
+_repairs() {
+  _sync yes with-muse
+  _assert_exit "superpowers: $1: the sync succeeds" 0 $?
+  _assert_eq "superpowers: $1: the copy is right again" "$good" \
+    "$(cksum <"$tree/superpowers-plans/SKILL.md")"
+  _assert_eq "superpowers: $1: Muse has the same skills" \
+    "$(cd "$tree" && find . -type f -exec cksum {} + | sort && find . -type f -perm -100 | sort)" \
+    "$(cd "$muse_skills" && find . -type f -exec cksum {} + | sort && find . -type f -perm -100 | sort)"
+  _assert_eq "superpowers: $1: Pi has a link to each skill" \
+    "$tree/superpowers-plans $tree/superpowers-plans-extra" \
+    "$(readlink "$pi_skills/superpowers-plans") $(readlink "$pi_skills/superpowers-plans-extra")"
+}
+printf 'edited\n' >>"$tree/superpowers-plans/SKILL.md"
+_repairs "an edited copy"
+printf 'edited\n' >>"$muse_skills/superpowers-plans/SKILL.md"
+_repairs "an edited skill in Muse"
+chmod -x "$tree/superpowers-plans/scripts/start"
+_repairs "a script that is not executable any more"
+printf 'more\n' >"$tree/superpowers-plans/extra.md"
+_repairs "a file too many"
+_assert_file_missing "superpowers: a file too many goes away" "$tree/superpowers-plans/extra.md"
+rm -rf "${tree:?}/superpowers-plans"
+_repairs "a skill that is gone"
+mkdir "$tree/superpowers-empty"
+_repairs "a directory too many"
+_assert_file_missing "superpowers: a directory too many goes away" "$tree/superpowers-empty"
+ln -sfn "$tree/superpowers-plans-extra" "$pi_skills/superpowers-plans"
+_repairs "a link to another skill"
+rm "$pi_skills/superpowers-plans"
+_repairs "a link that is gone"
+rm -rf "${muse_skills:?}"
+_repairs "a Muse store that is gone"
+printf 'junk\n' >"$tree.built"
+_repairs "a damaged record"
+rm "$tree.built"
+mkdir "$tree.built"
+_repairs "a directory in place of the record"
+_assert_eq "superpowers: a directory in place of the record stays empty" "" "$(_names "$tree.built" | tr -d '*')"
+rmdir "$tree.built"
+_repairs "no record"
+
+# The end of a build removes its working directory. This `rm` lets something else
+# happen at that moment: $DURING names a script that runs once.
+mkdir -p "$work/busy"
+for tool_path in "$work/tools"/*; do
+  ln -s "$(readlink "$tool_path")" "$work/busy/${tool_path##*/}"
+done
+rm_tool=$(readlink "$work/tools/rm")
+rm "$work/busy/rm"
+# shellcheck disable=SC2016 # The stub expands these.
+printf '#!/bin/sh\n"%s" "$@"\nstatus=$?\ncase $* in *"/.work."??????)\n  [ ! -e "$DURING" ] || { . "$DURING" && "%s" "$DURING"; } ;;\nesac\nexit $status\n' \
+  "$rm_tool" "$rm_tool" >"$work/busy/rm"
+chmod +x "$work/busy/rm"
+_busy_sync() {
+  BEFORE=${BEFORE:-$work/none} DURING="$work/during" SUPERPOWERS_PI=yes PATH="$work/busy" "$provider" sync
+}
+_repairs "before an edit during a build"
+printf 'printf "edited\\n" >>"%s"\n' "$tree/superpowers-plans/SKILL.md" >"$work/during"
+_skill during
+_busy_sync
+_assert_file_missing "superpowers: the edit happened during the build" "$work/during"
+# The same tools as in that build, or the record would not apply.
+_busy_sync
+_assert_eq "superpowers: an edit during a build is repaired" "$good" \
+  "$(cksum <"$tree/superpowers-plans/SKILL.md")"
+_repairs "an edit during a build"
+
+# `mktemp` opens a build, after the sync has read what it depends on. The skills
+# change there and change back later, so the first inputs are true again.
+mktemp_tool=$(readlink "$work/tools/mktemp")
+rm "$work/busy/mktemp"
+# shellcheck disable=SC2016 # The stub expands these.
+printf '#!/bin/sh\n[ ! -e "$BEFORE" ] || { . "$BEFORE" && "%s" "$BEFORE"; }\nexec "%s" "$@"\n' \
+  "$rm_tool" "$mktemp_tool" >"$work/busy/mktemp"
+chmod +x "$work/busy/mktemp"
+later=$SUPERPOWERS_SOURCE_DIR/skills/plans/later.md
+_busy_sync
+printf 'edited\n' >>"$tree/superpowers-plans/SKILL.md"
+printf 'printf "withdrawn\\n" >"%s"\n' "$later" >"$work/before"
+BEFORE="$work/before" _busy_sync
+_assert_file_exists "superpowers: the skills changed during the build" "$tree/superpowers-plans/later.md"
+rm "$later"
+_busy_sync
+_assert_file_missing "superpowers: a text withdrawn after a build goes away" \
+  "$tree/superpowers-plans/later.md"
+_repairs "skills that changed during a build"
+
+# Every program costs time on every update, so an unchanged sync may not start
+# some for each skill.
+mkdir -p "$work/counted"
+for tool_path in "$work/tools"/*; do
+  # shellcheck disable=SC2016 # The stub expands these.
+  printf '#!/bin/sh\necho x >>"$COUNT_LOG"\nexec "%s" "$@"\n' "$(readlink "$tool_path")" \
+    >"$work/counted/${tool_path##*/}"
+done
+chmod +x "$work/counted"/*
+rm "$work/counted/bash" && ln -s "$(readlink "$work/tools/bash")" "$work/counted/bash"
+# BusyBox reads one link at a time, so there Pi's links do cost programs.
+count_pi=yes
+readlink "$work/tools/awk" "$work/tools/cp" >/dev/null 2>&1 || count_pi=keep
+_count() {
+  : >"$work/count"
+  COUNT_LOG="$work/count" SUPERPOWERS_PI=$count_pi PATH="$work/counted" "$provider" sync
+  wc -l <"$work/count" | tr -d ' '
+}
+_count >/dev/null
+few=$(_count)
+for name in a b c d e f; do _skill "$name"; done
+_count >/dev/null
+_assert_eq "superpowers: more skills start no more programs when nothing changed" "$few" "$(_count)"
+forced=$(DOT_FORCE=1 _count)
+_assert_eq "superpowers: a forced sync builds although nothing changed" yes \
+  "$( ((forced > few)) && printf yes || printf 'no: %s' "$forced")"
+
+for tool in awk basename cp env grep mktemp mv paste sed; do
+  printf '# newer\n' >>"$work/counted/$tool"
+  changed=$(_count)
+  _assert_eq "superpowers: another $tool builds once" "yes $few" \
+    "$( ((changed > few)) && printf yes || printf 'no: %s' "$changed") $(_count)"
+done
 
 echo "=== failures ==="
 _reset
