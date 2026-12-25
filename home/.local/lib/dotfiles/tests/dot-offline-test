@@ -236,6 +236,12 @@ unpack() {
 case $1 in
   version) echo "shdeps $version" ;;
   list)
+    [ ! -e "$HOME/silent" ] || exit 1
+    # This one answers only as long as nothing is being updated.
+    if [ -e "$HOME/silent-later" ] && [ -n "${SHDEPS_RELEASE_DIR:-}" ]; then exit 1; fi
+    # The real one notes what it finds out.
+    notes=${SHDEPS_STATE_DIR:-$HOME/.local/state/shdeps}
+    mkdir -p "$notes" && : >"$notes/note"
     printf 'NAME METHOD STATUS DETAILS\n---- ------ ------ -------\n'
     echo 'jq pkg missing'
     for repo in cgraf78/dot own/tool; do
@@ -419,6 +425,7 @@ _assert_exit 'a dry run succeeds' 0 "$code"
 _assert_contains 'a dry run names the changes' 'own/tool: 1.0 -> 2.0' "$output"
 _assert_eq 'a dry run ends with its own word' 'box: dry run; changes are waiting' "$(last_line)"
 _assert_eq 'a dry run changes nothing on the host' "" "$(snapshot | diff "$fixture/before" -)"
+_assert_eq 'a dry run leaves nothing in the temporary folder' "" "$(ls -A "$fixture/tmp")"
 
 update box
 _assert_exit 'an update succeeds' 0 "$code"
@@ -764,6 +771,12 @@ update box
 refused 'a shdeps that cannot be replaced' 'shdeps could not be updated'
 
 new_host
+touch "$host/silent-later"
+update box
+_assert_eq 'without a list of the versions none is noted' 'no notes' \
+  "$(cat "$host/.local/state/dot-offline/releases" 2>/dev/null || echo no notes)"
+
+new_host
 touch "$host/refuse-tool"
 update box
 _assert_exit 'a program that does not take its release fails the run' 1 "$code"
@@ -896,6 +909,9 @@ new_host
 echo 'dot: something else' >"$host/refuse"
 blocked 'a dot that does not work' 'dot does not work there'
 _assert_contains 'the own words of dot are shown' 'dot: something else' "$output"
+new_host
+touch "$host/silent"
+blocked 'a shdeps that does not answer' 'does not work there, or its temporary folder is full'
 new_host
 rm "$host/.local/bin/dot"
 blocked 'no dotfiles' 'dotfiles are not installed there'

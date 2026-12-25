@@ -544,7 +544,7 @@ version_in() { field "$(awk -v name="$2" '$1 == name { $1 = $2 = $3 = ""; sub(/^
 # ------------------------------------------------------------------------- main
 
 apply() {
-  local started code=0 log usual_umask
+  local started code=0 log usual_umask listed=yes
   usual_umask=$(umask)
   umask 077
   # Not in the run folder, which is gone before the last program starts.
@@ -591,7 +591,7 @@ apply() {
   unpack cgraf78/dot dot "$run/new-dot" --version || stop 'the new dot does not start here'
   RUN_DOT=$run/new-dot/dot
   note_servers
-  list_programs >"$run/versions-before" || true
+  list_programs >"$run/versions-before" || listed=no
   umask "$usual_umask"
 
   # From here on things change. If this process gets no chance to say how it
@@ -615,9 +615,10 @@ apply() {
   run_dot update ${plan_force:+-f} || code=$?
   RUN_DOT=''
   clear_leftovers
-  list_programs >"$run/versions-after" || true
-  # Only after a complete update does an old version mean anything.
-  if judge_update "$code" "$started"; then
+  list_programs >"$run/versions-after" || listed=no
+  # Only after a complete update does an old version mean anything, and only
+  # with both lists does a missing one.
+  if judge_update "$code" "$started" && [[ $listed == yes ]]; then
     note_releases || problem 'the versions could not be noted'
   fi
   check_repos

@@ -37,6 +37,8 @@ def cannot_run(look: Look) -> list[str]:
         return reasons
     if look.shdeps == "-":
         reasons.append("shdeps is not installed there as a release")
+    elif look.shdeps_silent:
+        reasons.append("`shdeps list` does not work there, or its temporary folder is full")
     if numbers(look.bash) < OLDEST_BASH:
         reasons.append(f"its Bash {look.bash} is older than 4.4")
     if numbers(look.git) < OLDEST_GIT:
