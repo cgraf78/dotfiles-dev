@@ -16,6 +16,10 @@
 # checkout, and leaves the rest alone. `uninstall` removes only what this
 # provider made.
 #
+# Every `dot update` runs `sync`, and nearly always nothing changed. So each
+# step first compares whole directories in a few programs, and looks at single
+# skills only when something differs.
+#
 # A missing agent or checkout is a machine without this consumer, not a broken
 # install, so it stays a silent success. A failed list, install, link, or
 # removal is real drift and fails loudly so `dot update` reports it.
@@ -31,6 +35,8 @@ _superpowers_checkout="${SUPERPOWERS_SOURCE_DIR:-${HOME:?}/.local/share/obra/sup
 _superpowers_data="${XDG_DATA_HOME:-$HOME/.local/share}"
 _superpowers_tree="${_superpowers_data%/}/dotfiles/superpowers-skills"
 _superpowers_lock="$_superpowers_tree.lock"
+# What the last complete build read and wrote: see _superpowers_build_needed.
+_superpowers_built="$_superpowers_tree.built"
 # Pi's default directory. One moved by PI_CODING_AGENT_DIR belongs to a single
 # run of Pi.
 _superpowers_pi_dir="$HOME/.pi/agent/skills"
@@ -55,7 +61,7 @@ _superpowers_owner() {
 # the lock and names the owner. Installing into Muse is slow, so wait minutes.
 _superpowers_take_lock() {
   local owner takeover="$_superpowers_lock.takeover" tries=0
-  mkdir -p "${_superpowers_lock%/*}" || return 1
+  [[ -d ${_superpowers_lock%/*} ]] || mkdir -p "${_superpowers_lock%/*}" || return 1
   until ln -s "$$" "$_superpowers_lock" 2>/dev/null; do
     owner=$(_superpowers_owner "$_superpowers_lock")
     if [[ $owner == *[!0-9]* || ! -w ${_superpowers_lock%/*} ]] || ((tries++ >= 1500)); then
@@ -97,6 +103,23 @@ _superpowers_same() {
   right=$(_superpowers_fingerprint "$2") || return 1
   [[ $left == "$right" ]]
 }
+
+# Print the skills below DIR whose names start with PREFIX, their files with
+# checksums, and the executable ones. Equal output means that all of them are
+# the same: the same skills, files, texts, and executable files.
+_superpowers_fingerprint_all() (
+  local prefix=$2 dir
+  cd "$1" 2>/dev/null || exit 1
+  set --
+  # The trailing slash also follows a skill that is a link to a directory.
+  for dir in "$prefix"*/; do
+    [[ ! -d $dir ]] || set -- "$@" "./$dir"
+  done
+  (($# > 0)) || exit 1
+  printf '%s\n' "$@"
+  find "$@" -type f -exec cksum {} + | LC_ALL=C sort || exit 1
+  find "$@" -type f -perm -100 | LC_ALL=C sort
+)
 
 # Print the note that opens the skill NAME.
 #
@@ -199,11 +222,15 @@ _superpowers_generate() {
 }
 
 # Bring the generated tree up to date. An agent may be reading it, so only
-# skills that changed are replaced, each in one step after it is complete.
+# skills that changed are replaced, each in one step after it is complete. Sets
+# _superpowers_generated to the fingerprint of what was generated.
 _superpowers_refresh_tree() {
   local work=$1 dir id
+  _superpowers_generated=''
   mkdir "$work/new" "$work/old" || return 1
   _superpowers_generate "$work/new" || return 1
+  _superpowers_generated=$(_superpowers_fingerprint_all "$work/new" "$_superpowers_prefix") ||
+    _superpowers_generated=''
   for dir in "$_superpowers_tree/$_superpowers_prefix"*; do
     [[ -d $dir ]] || continue
     id=${dir##*/}
@@ -220,6 +247,57 @@ _superpowers_refresh_tree() {
   done
 }
 
+# Set REPLY to what a build depends on: this program, the tools that it runs,
+# the locale they run in, and the upstream skills.
+_superpowers_build_inputs() {
+  local tool programs skills
+  local -a paths=("${BASH_SOURCE[0]}")
+  for tool in awk basename cp env grep mktemp mv paste sed; do
+    tool=$(command -v "$tool") && [[ $tool == /* ]] || return 1
+    paths+=("$tool")
+  done
+  programs=$(cksum "${paths[@]}") || return 1
+  skills=$(_superpowers_fingerprint_all "$_superpowers_checkout/skills" '') || return 1
+  REPLY=$programs$'\n'$BASH_VERSION$'\n'${LC_ALL-}/${LC_CTYPE-}/${LANG-}$'\n'$skills
+}
+
+# Bring the tree up to date and set REPLY to its fingerprint, or to nothing when
+# it has none. The same inputs always give the same tree, so there is nothing to
+# generate when both still are what the last complete build left behind. A tree
+# that somebody edited differs from that record and is built again. `dot update
+# -f` always builds.
+_superpowers_update_tree() {
+  local inputs='' record='' tree='' work
+  _superpowers_build_inputs && inputs=$REPLY
+  for work in "$_superpowers_tree"/.work.*; do
+    # An interrupted run left its working directory behind; a build removes it.
+    [[ ! -e $work && ! -L $work ]] || inputs=''
+  done
+  if [[ -n $inputs && ${DOT_FORCE:-0} != 1 && -f $_superpowers_built ]]; then
+    tree=$(_superpowers_fingerprint_all "$_superpowers_tree" "$_superpowers_prefix") || tree=''
+    record=$(<"$_superpowers_built") || record=''
+    if [[ -n $tree && $record == "$inputs"$'\n\n'"$tree" ]]; then
+      REPLY=$tree
+      return 0
+    fi
+  fi
+  _superpowers_build || return 1
+  tree=$(_superpowers_fingerprint_all "$_superpowers_tree" "$_superpowers_prefix") || tree=''
+  # Somebody may have edited the tree or updated the checkout during the build.
+  # Record only a tree that was generated, from inputs that are still the same.
+  [[ $tree == "$_superpowers_generated" ]] || inputs=''
+  [[ -z $inputs ]] || { _superpowers_build_inputs && [[ $REPLY == "$inputs" ]]; } || inputs=''
+  # Without the record the next run builds again, so failing to write it is
+  # not an error. An old record does no harm: it names the tree it belongs to.
+  if [[ -n $inputs && -n $tree && ! -d $_superpowers_built ]]; then
+    if ! printf '%s\n\n%s\n' "$inputs" "$tree" 2>/dev/null >"$_superpowers_built.$$" ||
+      ! mv -f "$_superpowers_built.$$" "$_superpowers_built" 2>/dev/null; then
+      rm -f "$_superpowers_built.$$"
+    fi
+  fi
+  REPLY=$tree
+}
+
 # Refresh the tree, with its working directory on the same file system.
 _superpowers_build() {
   local work status=0
@@ -232,10 +310,13 @@ _superpowers_build() {
   return "$status"
 }
 
+# Args: $1 = fingerprint of the generated tree, or nothing
 _superpowers_sync_muse() {
-  local store dir id installed
+  local fingerprint=$1 store dir id installed
   store="${XDG_CONFIG_HOME:-$HOME/.config}/muse/skills"
+  installed=$(_superpowers_fingerprint_all "$store" "$_superpowers_prefix") || installed=''
   for dir in "$_superpowers_tree/$_superpowers_prefix"*; do
+    [[ -z $fingerprint || $installed != "$fingerprint" ]] || break
     [[ -d $dir ]] || continue
     id=${dir##*/}
     # The store copy mirrors the source tree, so comparing them detects
@@ -273,8 +354,28 @@ _superpowers_pi_link_is_ours() {
   [[ ${target%/*} == "$_superpowers_tree" || ${target%/*} -ef $_superpowers_tree ]]
 }
 
+# Succeed when Pi has exactly one link of ours for each skill, with the target
+# that this provider writes.
+_superpowers_pi_current() {
+  local dir expected=''
+  local -a links=()
+  for dir in "$_superpowers_tree/$_superpowers_prefix"*; do
+    [[ -d $dir ]] || continue
+    links+=("$_superpowers_pi_dir/${dir##*/}")
+    expected+=${expected:+$'\n'}$dir
+  done
+  ((${#links[@]} > 0)) || return 1
+  for dir in "$_superpowers_pi_dir/$_superpowers_prefix"*; do
+    [[ -L $dir && -d $_superpowers_tree/${dir##*/} ]] || return 1
+  done
+  # Some systems read only one link per call. They fail here or print fewer
+  # lines, and the links are then looked at one by one.
+  [[ $(readlink "${links[@]}" 2>/dev/null) == "$expected" ]]
+}
+
 _superpowers_sync_pi() {
   local dir link target
+  ! _superpowers_pi_current || return 0
   mkdir -p "$_superpowers_pi_dir" || return 1
   for dir in "$_superpowers_tree/$_superpowers_prefix"*; do
     [[ -d $dir ]] || continue
@@ -304,7 +405,7 @@ _superpowers_prune_pi() {
 }
 
 superpowers_sync() {
-  local pi=${SUPERPOWERS_PI:-} muse=no status=0
+  local pi=${SUPERPOWERS_PI:-} muse=no status=0 tree
   ! command -v muse >/dev/null 2>&1 || muse=yes
   if [[ -z $pi ]]; then
     pi=keep
@@ -322,17 +423,18 @@ superpowers_sync() {
   # With `keep`, links from an earlier run may still use the tree.
   [[ $muse == yes || $pi == yes || -d $_superpowers_tree ]] || return 0
   _superpowers_take_lock || return 1
-  _superpowers_build || return 1
+  _superpowers_update_tree || return 1
+  tree=$REPLY
   # A failure of one agent must not cost the other its skills.
   [[ $pi != yes ]] || _superpowers_sync_pi || status=1
-  [[ $muse == no ]] || _superpowers_sync_muse || status=1
+  [[ $muse == no ]] || _superpowers_sync_muse "$tree" || status=1
   return "$status"
 }
 
 _superpowers_remove_tree() {
   [[ -d $_superpowers_tree ]] || return 0
   _superpowers_take_lock || return 1
-  rm -rf "${_superpowers_tree:?}"
+  rm -rf "${_superpowers_tree:?}" "$_superpowers_built"
 }
 
 superpowers_uninstall() {
