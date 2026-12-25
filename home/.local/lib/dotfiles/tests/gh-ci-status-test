@@ -41,7 +41,8 @@ mkdir -p "$sched_dir"
 # A records.N.fail marker makes fetch N's listing fail like a transient API
 # error.
 # Scheduled runs come from $GH_STUB_SCHED_DIR: <repo>.workflows holds the
-# active workflow ids (a missing file means none) and <repo>.workflows.fail
+# active workflow ids, each with its file's path where a case needs that (a
+# missing file means none) and <repo>.workflows.fail
 # fails that call. <repo>.<id> is workflow <id>'s newest run record; per-call
 # files <repo>.<id>.<N> and <repo>.<id>.<N>.fail override the Nth read of it,
 # so --watch can see a run settle or a re-read fail. A <repo>.<id>.json file
@@ -521,7 +522,7 @@ _assert_contains "summary: repository names are sent as string fields" "-f n0=al
 _assert_contains "summary: forks are filtered server-side" "-F isFork=false" "$listing_call"
 _assert_contains "summary: archived repositories are filtered server-side" \
   "-F isArchived=false" "$listing_call"
-_assert_eq "summary: repositories are read in batches of four" "2" \
+_assert_eq "summary: repositories are read in batches of three" "3" \
   "$(grep -c ' -f n0=' "$gh_log")"
 _assert_not_contains "summary: gh never inherits the request semaphore" "FD7-OPEN" "$(cat "$gh_log")"
 _assert_contains "summary: passing branch shows its short commit" \
@@ -574,8 +575,11 @@ _assert_not_contains "scheduled: a passing nightly is counted but not listed" \
   "epsilon/actions/runs/31" "$out"
 _assert_contains "scheduled: an unreadable repository warns" \
   "warning  scheduled runs could not be read" "$out"
-_assert_not_contains "scheduled: a repository without a default branch is not queried" \
-  "repos/stub-user/empty/" "$(cat "$gh_log")"
+# Its workflow listing starts before the branch is known; nothing follows it.
+_assert_not_contains "scheduled: a repository without a default branch is not asked for runs or checks" \
+  "repos/stub-user/empty/actions/workflows/" "$(cat "$gh_log")"
+_assert_not_contains "scheduled: a repository without a default branch has no checks to look up" \
+  "repos/stub-user/empty/branches" "$(cat "$gh_log")"
 _assert_contains "scheduled: runs are read from the default branch" \
   "-f branch=main" "$(grep 'alpha/actions/workflows/11/runs' "$gh_log")"
 _assert_contains "scheduled: each workflow is asked for a few recent runs" \
@@ -1401,6 +1405,144 @@ _assert_eq "errors: a transient batch failure is queried twice" "2" \
   "$(grep -c ' -f n1=beta' "$gh_log")"
 rm -f "$records.batchfail-once.beta" "$records.batchfail-once.beta.tripped"
 
+echo ""
+echo "=== workflows without a schedule ==="
+
+# Repository `mixed` has a workflow of each kind; only those that can have
+# scheduled runs cost a request. All have a failed run, so that a workflow
+# that is asked needlessly, or not asked at all, changes the result.
+plan_records="$fixtures/plan-records"
+{
+  _rec repo mixed main aaaaaaa1111111111111111111111111111111 SUCCESS
+  _rec unscheduled mixed /ci.yml/lint.yml/
+  _rec repo quiet main bbbbbbb2222222222222222222222222222222 ''
+  _rec unscheduled quiet /ci.yml/
+  _rec repo unread main ccccccc3333333333333333333333333333333 SUCCESS
+} >"$plan_records"
+plan_sched=$(_tmpdir)
+printf '%s\n' '1 .github/workflows/ci.yml' '2 .github/workflows/nightly.yml' \
+  '3 dynamic/dependabot/dependabot-updates' '4 .github/workflows/new-lint.yml' 5 \
+  '6 dynamic/github-code-scanning/codeql' '7 dynamic/pages/pages-build-deployment' \
+  >"$plan_sched/mixed.workflows"
+printf '1 .github/workflows/ci.yml\n' >"$plan_sched/quiet.workflows"
+printf '1 .github/workflows/ci.yml\n' >"$plan_sched/unread.workflows"
+for id in 1 2 3 4 5 6 7; do _sched "$plan_sched" mixed "$id" "Run$id" failure "$recent"; done
+_sched "$plan_sched" quiet 1 Run1 failure "$recent"
+_sched "$plan_sched" unread 1 Run1 failure "$recent"
+: >"$gh_log"
+out=$(RECORDS=$plan_records SCHED_DIR=$plan_sched run --porcelain 2>&1)
+_assert_eq "schedules: asks only workflows that can have scheduled runs" \
+  $'mixed 2\nmixed 4\nmixed 5\nmixed 6\nunread 1' \
+  "$(sed -n 's|.*repos/[^/]*/\([^/]*\)/actions/workflows/\([0-9]*\)/runs.*|\1 \2|p' "$gh_log" | sort)"
+_assert_eq "schedules: reports the runs of exactly those" $'Run1\nRun2\nRun4\nRun5\nRun6' \
+  "$(grep "^sched$tab" <<<"$out" | cut -f 4 | sort)"
+out=$(RECORDS=$plan_records SCHED_DIR=$plan_sched run 2>&1)
+_assert_contains "schedules: a workflow without a schedule still counts as active" \
+  "(no required checks found)" "$(grep quiet <<<"$out")"
+_assert_eq "schedules: each repository's workflows are listed once" 1 \
+  "$(
+    : >"$gh_log" && RECORDS=$plan_records SCHED_DIR=$plan_sched run >/dev/null 2>&1
+    grep -c 'mixed/actions/workflows ' "$gh_log"
+  )"
+: >"$gh_log"
+RECORDS=$plan_records SCHED_DIR=$plan_sched run --no-scheduled >/dev/null 2>&1
+_assert_eq "schedules: --no-scheduled reads neither workflow files nor listings" 0 \
+  "$(grep -cE 'files=true|actions/workflows' "$gh_log")"
+
+# A second try of a detail query does without the files: a token may read pull
+# requests but not contents.
+: >"$plan_records.batchfail-once.mixed"
+: >"$gh_log"
+RECORDS=$plan_records SCHED_DIR=$plan_sched run >/dev/null 2>&1
+_assert_eq "schedules: a refused detail query is repeated without the files" $'files=true\nfiles=false' \
+  "$(grep -oE 'files=(true|false)' "$gh_log")"
+rm -f "$plan_records.batchfail-once.mixed"*
+
+# Repository names may end like a marker or listing file. One's answer must
+# not pass for the other's.
+twin_records="$fixtures/twin-records"
+twin_sched=$(_tmpdir)
+for name in twin twin.done; do
+  _rec repo "$name" main aaaaaaa1111111111111111111111111111111 SUCCESS
+  printf '1 .github/workflows/nightly.yml\n' >"$twin_sched/$name.workflows"
+  _sched "$twin_sched" "$name" 1 Nightly failure "$recent"
+done >"$twin_records"
+out=$(RECORDS=$twin_records SCHED_DIR=$twin_sched run --porcelain 2>&1)
+_assert_contains "listings: similar names keep their own answers" "fail=2" "$out"
+: >"$twin_sched/twin.workflows.fail"
+out=$(RECORDS=$twin_records SCHED_DIR=$twin_sched run --porcelain 2>&1)
+_assert_contains "listings: a failed one is reported beside a similar name" "sched_errors=1" "$out"
+
+# An answer that cannot be read back is no answer, and never an empty one.
+broken_cat=$(_mock_bin)
+cat >"$broken_cat/cat" <<'SH'
+#!/usr/bin/env bash
+# shellcheck disable=SC2254 # The variable holds a pattern.
+case ${*: -1} in $BROKEN_CAT) exit 1 ;; esac
+exec "$REAL_CAT" "$@"
+SH
+chmod +x "$broken_cat/cat"
+# run() puts the fake gh first, so a cat beside it is the one that is used.
+run_broken_cat() (
+  export REAL_CAT BROKEN_CAT=$1
+  REAL_CAT=$(type -P cat)
+  export PATH=$broken_cat:$PATH
+  RECORDS=$plan_records SCHED_DIR=$plan_sched run --porcelain 2>&1
+)
+_assert_contains "listings: one that cannot be read back is an error" \
+  "schederror${tab}none${tab}mixed" "$(run_broken_cat '*/listing/mixed')"
+out=$(run_broken_cat '*/fetch/0')
+_assert_exit "records: repositories that cannot be read back fail the run" 1 "$?"
+_assert_not_contains "records: repositories that cannot be read back are never green" "state=pass" "$out"
+_assert_contains "records: scheduled runs that cannot be read back are an error" \
+  "schederror${tab}none${tab}mixed" "$(run_broken_cat '*/sched/0')"
+printf 'Required%s15368\n' "$us" >"$plan_sched/quiet.required"
+printf 'Required%s15368%sfailure%scompleted\n' "$us" "$us" "$us" >"$plan_sched/quiet.checks"
+out=$(RECORDS=$plan_records SCHED_DIR=$plan_sched run --porcelain 2>&1)
+_assert_contains "heads: a failed required check fails the head" "repo${tab}fail${tab}quiet" "$out"
+_assert_contains "heads: required checks that cannot be read back are an error" \
+  "head_errors=1" "$(run_broken_cat '*.head.required')"
+printf 'Required%s15368%ssuccess%scompleted\n' "$us" "$us" "$us" >"$plan_sched/quiet.checks"
+out=$(RECORDS=$plan_records SCHED_DIR=$plan_sched run --porcelain 2>&1)
+_assert_contains "heads: a passed required check passes the head" "repo${tab}pass${tab}quiet" "$out"
+_assert_contains "heads: commit statuses that cannot be read back are an error" \
+  "head_errors=1" "$(run_broken_cat '*.head.statuses')"
+: >"$plan_sched/quiet.statuses.fail"
+out=$(RECORDS=$plan_records SCHED_DIR=$plan_sched run --porcelain 2>&1)
+_assert_contains "heads: refused commit statuses do not pass the head" "repo${tab}none${tab}quiet" "$out"
+_assert_contains "heads: refused commit statuses are an error" "head_errors=1" "$out"
+
+# A re-read of some repositories must not give one the files of the next.
+reread_records="$fixtures/reread-records"
+reread_sched=$(_tmpdir)
+{
+  _rec repo first main aaaaaaa1111111111111111111111111111111 SUCCESS
+  _rec repo second main bbbbbbb2222222222222222222222222222222 SUCCESS
+  _rec unscheduled second /nightly.yml/
+} >"$reread_records"
+printf '1 .github/workflows/nightly.yml\n' | tee "$reread_sched/first.workflows" >"$reread_sched/second.workflows"
+_sched "$reread_sched" first 1 Nightly failure "$recent"
+_sched "$reread_sched" first 1.1 Nightly in_progress "$recent"
+rm -f "$fixtures/counter"
+out=$(RECORDS=$reread_records SCHED_DIR=$reread_sched run --watch --interval 1 --porcelain 2>&1)
+_assert_contains "schedules: a re-read keeps to the repository's own files" \
+  "sched${tab}fail${tab}first${tab}Nightly" "$out"
+
+# A later poll reads no files, and asks for the listing again.
+plan_watch=$(_tmpdir)
+printf '2 .github/workflows/nightly.yml\n' >"$plan_watch/mixed.workflows"
+_sched "$plan_watch" mixed 2 Run2 success "$recent"
+_sched "$plan_watch" mixed 2.1 Run2 in_progress "$recent"
+_rec repo mixed main aaaaaaa1111111111111111111111111111111 SUCCESS >"$fixtures/plan-watch"
+: >"$gh_log"
+rm -f "$fixtures/counter"
+out=$(RECORDS=$fixtures/plan-watch SCHED_DIR=$plan_watch run --watch --interval 1 --porcelain 2>&1)
+_assert_contains "schedules: --watch sees the run finish" "state=pass" "$out"
+_assert_eq "schedules: only the first poll reads the workflow files" $'files=true\nfiles=false' \
+  "$(grep -oE 'files=(true|false)' "$gh_log")"
+_assert_eq "schedules: a re-read lists the workflows again" 2 \
+  "$(grep -c 'mixed/actions/workflows ' "$gh_log")"
+
 out=$(TMPDIR="$fixtures/no-such-dir" run 2>&1)
 _assert_exit "usage: an unusable temporary directory is a local environment error" 2 "$?"
 _assert_contains "usage: an unusable temporary directory is named" \
@@ -1483,6 +1625,25 @@ if command -v jq >/dev/null 2>&1 && [[ -s $jq_capture && -s $list_jq_capture ]];
   _assert_eq "jq program: orders ten or more aliases numerically" "r2 r10" \
     "$(printf '{"data":{"r10":{"name":"r10","pullRequests":{"totalCount":0,"nodes":[]}},"r2":{"name":"r2","pullRequests":{"totalCount":0,"nodes":[]}}}}' |
       jq -r "$(cat "$jq_capture")" | cut -d "$us" -f 2 | paste -sd ' ' -)"
+  # Only a file that was read completely and never says `schedule` rules a
+  # workflow out: cut, binary, linked and unreadable files, and folders, do not.
+  cat >"$fixtures/files.json" <<'JSON'
+{"data":{"r0":{"name":"files","pullRequests":{"totalCount":0,"nodes":[]},"workflows":{"entries":[
+ {"name":"ci.yml","mode":33188,"object":{"text":"on: push\n","isTruncated":false}},
+ {"name":"nightly.yml","object":{"text":"on:\n  schedule:\n    - cron: '0 1 * * *'\n","isTruncated":false}},
+ {"name":"cut.yml","object":{"text":"on: push\n","isTruncated":true}},
+ {"name":"binary.yml","object":{"text":null,"isTruncated":false}},
+ {"name":"link.yml","mode":40960,"object":{"text":"../shared.yml","isTruncated":false}},
+ {"name":"folder","object":{}},
+ {"name":"unread.yml","object":null},
+ {"name":"lint.yml","object":{"text":"","isTruncated":false}}]}},
+ "r1":{"name":"none","pullRequests":{"totalCount":0,"nodes":[]},"workflows":null},
+ "r2":{"name":"all","pullRequests":{"totalCount":0,"nodes":[]},"workflows":{"entries":[
+ {"name":"nightly.yml","object":{"text":"on: {schedule: []}","isTruncated":false}}]}}}}
+JSON
+  _assert_eq "jq program: names only the workflow files without a schedule" \
+    "$(_rec unscheduled files /ci.yml/lint.yml/)" \
+    "$(jq -r "$(cat "$jq_capture")" "$fixtures/files.json" | grep '^unscheduled')"
   _assert_eq "jq program: skips a repository that did not resolve" "" \
     "$(printf '{"data":{"r0":null}}' | jq -r "$(cat "$jq_capture")")"
   printf '%s\n' '{"data":{"viewer":{"login":"me","repositories":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"name":"a"},{"name":"b"}]}}}}' \
@@ -1511,7 +1672,7 @@ JSON
   printf '{"total_count":0}\n' >"$fixtures/no-runs-field.json"
   cat >"$fixtures/workflows.json" <<'JSON'
 {"total_count":3,"workflows":[
- {"id":11,"state":"active"},{"id":12,"state":"disabled_manually"},{"id":13,"state":"active"}
+ {"id":11,"state":"active","path":".github/workflows/ci.yml"},{"id":12,"state":"disabled_manually","path":".github/workflows/off.yml"},{"id":13,"state":"active"}
 ]}
 JSON
   if [[ -s $sched_jq_capture && -s $workflows_jq_capture ]]; then
@@ -1523,7 +1684,8 @@ JSON
       "" "$(jq -r "$(cat "$sched_jq_capture")" "$fixtures/no-runs.json")"
     _assert_eq "jq program: a listing without a runs array renders nothing" \
       "" "$(jq -r "$(cat "$sched_jq_capture")" "$fixtures/no-runs-field.json")"
-    _assert_eq "jq program: only active workflows are queried" $'11\n13' \
+    _assert_eq "jq program: only active workflows are listed, with their files" \
+      $'11 .github/workflows/ci.yml\n13 ' \
       "$(jq -r "$(cat "$workflows_jq_capture")" "$fixtures/workflows.json")"
     cat >"$fixtures/branch.json" <<'JSON'
 {"protected":true,"protection":{"required_status_checks":{"contexts":["Required","cgraf78/actions sync"],"checks":[
