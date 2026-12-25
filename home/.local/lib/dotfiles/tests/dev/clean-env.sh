@@ -56,6 +56,9 @@ _clean_env_names=(
   # Checks that need a caller's own installation or choice.
   DOTSLASH_CACHE DOT_TEST_INSTALLED_CODEX DOT_VSCODE_KEYBINDING_BASE_SHA
   RUSTUP_HOME SHDEPS_BIN
+  # The way to the network, from which schema-coverage-test gets its schemas.
+  ALL_PROXY HTTP_PROXY HTTPS_PROXY NO_PROXY all_proxy http_proxy https_proxy
+  no_proxy
 )
 
 # Collects `NAME=value` arguments for `env -i` in _clean_env.
@@ -73,6 +76,10 @@ _clean_env_collect() {
         ;;
     esac
     [[ "$exported" == *$'\n'"$name"$'\n'* ]] || continue
+    case "$name" in
+      # The address of a proxy can hold a user name and a password.
+      *_PROXY | *_proxy) [[ "${!name}" != *@* ]] || continue ;;
+    esac
     _clean_env[${#_clean_env[@]}]="$name=${!name}"
   done
   # Termux starts programs through this library. Keep it, but no other preload.
@@ -90,6 +97,8 @@ if [[ "${TEST_ENV_CLEAN_PID:-}" != "$$" ]]; then
   # The options of `bash -eux SUITE` belong to the suite.
   _clean_env_options=$-
   _clean_env_options=${_clean_env_options//[!eux]/}
+  # A trace would print the address of a proxy, with its login.
+  { set +x; } 2>/dev/null
   _clean_env_collect || exit 1
   exec env -i "${_clean_env[@]}" "$BASH" \
     ${_clean_env_options:+"-$_clean_env_options"} "$0" "$@" || exit

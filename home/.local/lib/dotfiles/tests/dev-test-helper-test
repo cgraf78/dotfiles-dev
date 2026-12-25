@@ -29,6 +29,7 @@ seen=$(
   export -f planted_function
   env "GH_TOKEN=$planted" "FAKE_API_KEY=$planted" "FAKE_TOKEN_FILE=/$planted" \
     "UNLISTED=$planted" "odd.token=$planted" "TEST_ENV_CLEAN_PID=1" LC_ALL=C \
+    "HTTPS_PROXY=http://user:$planted@proxy.invalid" http_proxy=http://proxy.invalid \
     DOT_OWNED_SESSION_BOUNDARY_V1=kept DOT_OWNED_SESSION_CONTROL_FDS_V1=kept \
     DOT_OWNED_SESSION_LEASE_FDS_V1=kept \
     bash "$probe" one "two  three" 2>&1
@@ -40,13 +41,17 @@ _assert_eq "clean start: a suite keeps its arguments" \
   "arguments:one two  three" "${seen%%$'\n'*}"
 facts=""
 [[ $seen != *$'\nPATH='* ]] || facts+=" listed"
+[[ $seen != *$'\nhttp_proxy=http://proxy.invalid\n'* ]] || facts+=" proxy"
 [[ $seen != *TEST_ENV_CLEAN_PID* ]] || facts+=" mark"
 # `dot test` finds what a suite leaves running by these three.
 [[ $(grep -c '^DOT_OWNED_SESSION_.*=kept$' <<<"$seen") != 6 ]] || facts+=" owner"
-_assert_eq "clean start: listed variables stay and the mark does not" " listed owner" "$facts"
+_assert_eq "clean start: listed variables stay and the mark does not" " listed proxy owner" "$facts"
 printf '. "%s" || exit 1\nprintf "%%s\\n" "$-"\n' "$suites/dev/clean-env.sh" >"$probe.options"
 _assert_eq "clean start: a suite keeps the options of its shell" "e u x" \
   "$("$BASH" -eux "$probe.options" 2>/dev/null | tail -n 1 | sed 's/[^eux]//g; s/./& /g; s/ $//')"
+# A trace must not show the login of a proxy that is left out.
+_assert_eq "clean start: a trace shows no login of a proxy" "" \
+  "$(HTTPS_PROXY=http://user:$planted@proxy.invalid "$BASH" -x "$probe.options" 2>&1 | grep -oF "$planted")"
 # Someone can still put a credential on the list by mistake.
 refused=0
 sed 's/^_clean_env_names=($/&FAKE_API_TOKEN/' "$suites/dev/clean-env.sh" >"$probe.list"
