@@ -7,9 +7,6 @@
 command -v _shell_env_set >/dev/null 2>&1 ||
   _shell_env_set() { export "$1=$2"; }
 
-# The work overlay also sets DS_DEV_CHATBOT; every env.d writer of a
-# helper-managed name must use the helper.
-_shell_env_set DS_DEV_CHATBOT claude
 _shell_env_set LG_CONFIG_FILE "$HOME/.config/lazygit/config.yml"
 _shell_env_set GITHOOK_PRECOMMIT_STRICT_LINT 1
 
