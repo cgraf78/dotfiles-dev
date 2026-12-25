@@ -235,36 +235,36 @@ _dev_profile_state_keep_damaged() {
   dot_hook_warn "    warning: $destination is damaged; its text is kept in $kept, rebuilding"
 }
 
+# Print FORMAT for each PATH. macOS always has BSD `stat` at this path; naming
+# it saves the GNU spelling that fails first there.
+# Args: $1 = GNU format, $2 = BSD format, rest = options and paths
+_dev_profile_state_stat() {
+  local gnu=$1 bsd=$2
+  shift 2
+  if [[ $OSTYPE == darwin* ]]; then
+    /usr/bin/stat -f "$bsd" "$@" 2>/dev/null && return
+  fi
+  stat -c "$gnu" "$@" 2>/dev/null || stat -f "$bsd" "$@" 2>/dev/null
+}
+
 _dev_profile_state_private_directory() {
   local directory=$1 mode
   [[ -d $directory && ! -L $directory && -O $directory ]] || return 1
-  mode=$(stat -c '%a' "$directory" 2>/dev/null || stat -f '%Lp' "$directory") ||
-    return 1
-  [[ $mode != *[!0-7]* ]] || return 1
+  mode=$(_dev_profile_state_stat '%a' '%Lp' "$directory") || return 1
+  [[ -n $mode && $mode != *[!0-7]* ]] || return 1
   (((8#$mode & 077) == 0))
 }
 
 _dev_profile_state_receipt_safe() {
-  local receipt=$1 mode links size
-  [[ -f $receipt && ! -L $receipt && -O $receipt ]] || return 1
-  mode=$(stat -c '%a' "$receipt" 2>/dev/null || stat -f '%Lp' "$receipt") ||
-    return 1
-  links=$(stat -c '%h' "$receipt" 2>/dev/null || stat -f '%l' "$receipt") ||
-    return 1
-  size=$(wc -c <"$receipt" | tr -d '[:space:]') || return 1
-  [[ $mode != *[!0-7]* && $links == 1 && $size =~ ^[0-9]+$ ]] || return 1
-  (((8#$mode & 077) == 0 && size <= 8388608))
+  _dev_profile_state_private_file_safe "$1"
 }
 
 _dev_profile_state_private_file_safe() {
-  local file=$1 mode links size
-  [[ -f $file && ! -L $file && -O $file ]] || return 1
-  mode=$(stat -c '%a' "$file" 2>/dev/null || stat -f '%Lp' "$file") ||
-    return 1
-  links=$(stat -c '%h' "$file" 2>/dev/null || stat -f '%l' "$file") ||
-    return 1
-  size=$(wc -c <"$file" | tr -d '[:space:]') || return 1
-  [[ $mode != *[!0-7]* && $links == 1 && $size =~ ^[0-9]+$ ]] || return 1
+  local file=$1 metadata mode links size
+  [[ -f $file && ! -L $file && -O $file && -r $file ]] || return 1
+  metadata=$(_dev_profile_state_stat '%a %h %s' '%Lp %l %z' "$file") || return 1
+  read -r mode links size <<<"$metadata"
+  [[ -n $mode && $mode != *[!0-7]* && $links == 1 && $size =~ ^[0-9]+$ ]] || return 1
   (((8#$mode & 077) == 0 && size <= 8388608))
 }
 
@@ -731,11 +731,10 @@ dev_profile_state_begin() {
       _dev_profile_state_tempdir_remove "$transaction_dir" || true
       return 1
     }
-    original_mode=$(stat -c '%a' "$destination" 2>/dev/null ||
-      stat -f '%Lp' "$destination") || {
-        _dev_profile_state_tempdir_remove "$transaction_dir" || true
-        return 1
-      }
+    original_mode=$(_dev_profile_state_stat '%a' '%Lp' "$destination") || {
+      _dev_profile_state_tempdir_remove "$transaction_dir" || true
+      return 1
+    }
     [[ $original_mode =~ ^[0-7]{3,4}$ ]] || {
       _dev_profile_state_tempdir_remove "$transaction_dir" || true
       return 1
@@ -1123,6 +1122,175 @@ dev_profile_state_converge() {
   done
   dot_hook_warn "    warning: $destination keeps changing — left as it is"
   return 1
+}
+
+# Skip a merge that cannot change anything.
+#
+# A transaction takes about 150 programs to prove that a config is current, and
+# nearly every update finds it so. This runs MERGE, and once a run has changed
+# nothing and said nothing, it records everything that run depended on. A later
+# update that finds the record still true is done.
+#
+# Record: checksums of the live config, its receipt, every INPUT, the calling
+# hook, all merge libraries, Dot's hook runtime, and the user's jq library; the
+# owner, mode, and link count of the live config, which some merges reset; and
+# the versions of Bash, jq, yq, and Python. So a config or receipt that somebody
+# edited always gets the full merge, which repairs it.
+# Not recorded: a merge that failed, warned, or changed the config, and a config
+# that another program replaced meanwhile. `dot update -f` always merges.
+# The record is only a cache: without it, or with a damaged one, the merge runs.
+#
+# Args: $1 = policy, $2 = format, $3 = destination, $4 = MERGE, a function that
+#   ends with a commit for this destination, rest = its input files. An empty
+#   input stands for one that could not be found; then nothing is skipped.
+#   MERGE runs where errexit has no effect, so it checks each step itself. It
+#   must not call `wait` without arguments, which would wait for `tee` below.
+# Returns: 0 without running MERGE, or its status.
+dev_profile_state_unless_current() {
+  local policy=$1 format=$2 destination=$3 merge=$4 hook=${BASH_SOURCE[1]}
+  local record known='' before after messages shown shown_pid silent=0 status=0
+  local waited
+  # shellcheck disable=SC2034 # Read by dev_profile_state_commit via scope.
+  local DEV_PROFILE_STATE_RECORD_COMMITTED_SUM=1
+  [[ $# -ge 4 ]] || return 2
+  shift 4
+  if ! _dev_profile_state_single_writer || ! command -v tee >/dev/null ||
+    ! _dev_profile_state_record_path "$policy"; then
+    "$merge"
+    return
+  fi
+  record=$REPLY
+  before=''
+  if [[ -f $record && ! -L $record ]]; then
+    # Bash itself warns about a damaged record with a null byte.
+    { known=$(cat "$record") || known=''; } 2>/dev/null
+  fi
+  if _dev_profile_state_dependencies "$known" \
+    "$policy" "$format" "$destination" "$hook" "$@"; then
+    before=$REPLY
+    [[ $known != "$before" || ${DOT_FORCE:-0} == 1 ]] || return 0
+  fi
+
+  # Only a silent merge may be skipped later: the message has to come again. Pass
+  # messages on at once, so that they also appear when the merge is killed.
+  _dev_profile_state_tempdir || return 1
+  messages=$REPLY
+  exec {shown}> >(exec tee -- "$messages/messages" >&2)
+  shown_pid=$!
+  # Without the descriptor's own number: a program that the merge leaves behind
+  # would keep it.
+  eval '"$merge" 2>&'"$shown $shown>&-" || status=$?
+  exec {shown}>&-
+  # `tee` ends at once, unless such a program still holds the merge's stderr. It
+  # may run for days, so do not wait for it: the run is not known to be silent.
+  for waited in 1 2 3 4 5 6 7 8 9 10; do
+    kill -0 "$shown_pid" 2>/dev/null || break
+    # Without fractions of a second there is no waiting, and no record.
+    sleep "0.$waited" 2>/dev/null || break
+  done
+  # Bash before 4.4 cannot ask how it ended; then nothing is recorded either.
+  if ! kill -0 "$shown_pid" 2>/dev/null && wait "$shown_pid" 2>/dev/null &&
+    [[ ! -s $messages/messages ]]; then
+    silent=1
+  fi
+  after=''
+  if ((status == 0 && silent)) && [[ -n $before ]] &&
+    _dev_profile_state_dependencies "$before" \
+      "$policy" "$format" "$destination" "$hook" "$@" &&
+    [[ -n ${DEV_PROFILE_STATE_COMMITTED_SUM:-} &&
+      $(git hash-object --no-filters -- "$destination") == "$DEV_PROFILE_STATE_COMMITTED_SUM" ]]; then
+    after=$REPLY
+  fi
+  _dev_profile_state_tempdir_remove "$messages" || true
+  # Each transaction writes a new receipt, so compare all but that line.
+  if [[ -z $after || $(_dev_profile_state_without_receipt "$before") != "$(_dev_profile_state_without_receipt "$after")" ]]; then
+    rm -f -- "$record" 2>/dev/null || true
+  elif [[ ! -d $record ]] && known=$(mktemp "$record.XXXXXX" 2>/dev/null); then
+    if ! printf '%s\n' "$after" >"$known" ||
+      ! mv -f -- "$known" "$record"; then
+      rm -f -- "$known" || true
+    fi 2>/dev/null
+  fi
+  return "$status"
+}
+
+# Set REPLY to the record file of POLICY, in a directory that exists.
+_dev_profile_state_record_path() {
+  local cache=${XDG_CACHE_HOME:-}
+  [[ $cache == /* ]] || cache=$HOME/.cache
+  cache=$cache/dot
+  [[ -d $cache ]] || mkdir -p -- "$cache" 2>/dev/null || return 1
+  REPLY=$cache/merge-$1-current-v1
+}
+
+_dev_profile_state_without_receipt() {
+  local line root
+  root=$(_dev_profile_state_root) || return 1
+  while IFS= read -r line; do
+    [[ $line == *' '"$root"/* ]] || printf '%s\n' "$line"
+  done <<<"$1"
+}
+
+# Set REPLY to the state that a merge depends on, or fail when it needs a full
+# transaction in any case: an interrupted one is waiting, or a file is missing or
+# is not the plain private file that a transaction accepts.
+# Args: $1 = a record of this config, whose first line saves deriving the receipt
+#   name again, or nothing; $2..$5 = policy, format, destination, and hook; rest =
+#   input files.
+_dev_profile_state_dependencies() {
+  local known=${1%%$'\n'*} policy=$2 format=$3 destination=$4 hook=$5
+  local root key receipt file sums tools identity library=${BASH_SOURCE[0]%/*}
+  local -a files=() hashes=()
+  shift 5
+  identity=$policy$'\t'$format$'\t'$destination
+  # Dot refuses an engine that others can write; the merge has to report that.
+  _dev_profile_state_engine_path || return 1
+  root=$(_dev_profile_state_root) || return 1
+  _dev_profile_state_private_directory "$root" || return 1
+  [[ ! -e $root/.retiring && ! -L $root/.retiring ]] || return 1
+  key=${known#"$identity"$'\t'}
+  key=${key%%$'\t'*}
+  [[ $key =~ ^[0-9a-f]{40,64}$ ]] ||
+    key=$(_dev_profile_state_key "$policy" "$destination") || return 1
+  receipt=$root/$key.json
+  for file in "$root/$key.pending.json" "$root/$key.original"; do
+    [[ ! -e $file && ! -L $file ]] || return 1
+  done
+  _dev_profile_state_receipt_safe "$receipt" || return 1
+  [[ ! -L $destination ]] || return 1
+  files=("$destination" "$receipt" "$hook" "$@" "$library"/*.sh "$library"/*.py)
+  for file in ${DOT_SOURCE_ROOT:+"$DOT_SOURCE_ROOT"/lib/dot/public/*.sh} \
+    ${DOT_SOURCE_ROOT:+"$DOT_SOURCE_ROOT"/lib/dot/public/hook-runtime-v1/*.sh}; do
+    [[ ! -f $file ]] || files+=("$file")
+  done
+  for file in "${files[@]}"; do
+    [[ -f $file && -r $file ]] || return 1
+  done
+  # jq loads this library by itself, from a file or from a directory.
+  [[ ! -d $HOME/.jq ]] || return 1
+  [[ ! -e $HOME/.jq && ! -L $HOME/.jq ]] || files+=("$HOME/.jq")
+  sums=$(git hash-object --no-filters -- "${files[@]}" 2>/dev/null) || return 1
+  mapfile -t hashes <<<"$sums"
+  ((${#hashes[@]} == ${#files[@]})) || return 1
+  sums=''
+  for file in "${!files[@]}"; do
+    sums+="${hashes[file]} ${files[file]}"$'\n'
+  done
+  files=()
+  tools=$BASH_VERSION$'\n'
+  # _merge_hook_mikefarah_yq falls back to the yq below HOME.
+  for file in jq yq python3 "$HOME/.local/bin/yq"; do
+    file=$(command -v "$file" 2>/dev/null) || continue
+    [[ $file == /* ]] || return 1
+    files+=("$file")
+    # A shim stays the same file when the version behind it changes.
+    tools+=$file' '$("$file" --version 2>&1)$'\n' || return 1
+  done
+  ((${#files[@]} > 0)) || return 1
+  tools+=$(_dev_profile_state_stat '%n %a %h %s %Y' '%N %Lp %l %z %m' \
+    -L "${files[@]}") || return 1
+  file=$(_dev_profile_state_stat '%u %a %h' '%u %Lp %l' "$destination") || return 1
+  REPLY=$identity$'\t'$key$'\t'$file$'\n'$sums$tools
 }
 
 _dev_profile_state_recover_all_pending() {
