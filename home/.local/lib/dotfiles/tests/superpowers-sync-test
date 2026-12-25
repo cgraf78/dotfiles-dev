@@ -312,9 +312,12 @@ for tool_path in "$work/tools"/*; do
 done
 chmod +x "$work/counted"/*
 rm "$work/counted/bash" && ln -s "$(readlink "$work/tools/bash")" "$work/counted/bash"
+# BusyBox reads one link at a time, so there Pi's links do cost programs.
+count_pi=yes
+readlink "$work/tools/awk" "$work/tools/cp" >/dev/null 2>&1 || count_pi=keep
 _count() {
   : >"$work/count"
-  COUNT_LOG="$work/count" SUPERPOWERS_PI=yes PATH="$work/counted" "$provider" sync
+  COUNT_LOG="$work/count" SUPERPOWERS_PI=$count_pi PATH="$work/counted" "$provider" sync
   wc -l <"$work/count" | tr -d ' '
 }
 _count >/dev/null
