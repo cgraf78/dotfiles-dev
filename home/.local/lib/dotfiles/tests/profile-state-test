@@ -1240,6 +1240,59 @@ _assert_eq 'an in-place update also starts from the added setting' \
   '{"later":1}' "$(jq -cS . "$deferred_later" 2>/dev/null)"
 dev_profile_state_abort
 
+# A caller can leave the managed document to a command. Only a config without a
+# receipt needs the document, so nothing else may pay for it.
+# shellcheck disable=SC2329 # Called through DEV_PROFILE_STATE_MANAGED_BUILDER.
+_managed_builder() {
+  managed_builds=$((managed_builds + 1))
+  [[ $1 == 'an argument' && ! -e $2 ]] && cp "$deferred_managed" "$2"
+}
+built_destination=$HOME/live/built.json
+built_managed=$fixture/built-managed.json
+printf '%s\n' '{"fresh":"dev","mine":1,"owned":"dev"}' >"$built_destination"
+cp "$built_destination" "$HOME/live/given.json"
+managed_builds=0
+DEV_PROFILE_STATE_MANAGED_BUILDER=(_managed_builder 'an argument')
+dev_profile_state_converge test-object json "$built_destination" "$built_managed" _converge_onto_any
+_assert_eq 'a config without a receipt has its managed document built' \
+  '1|{"fresh":"dev","mine":1,"owned":"dev"}' \
+  "$managed_builds|$(jq -cS . "$built_destination")"
+rm -f "$built_managed"
+jq '.later = 2' "$built_destination" >"$fixture/built.json"
+cp "$fixture/built.json" "$built_destination"
+dev_profile_state_converge test-object json "$built_destination" "$built_managed" _converge_onto_any
+_assert_eq 'a config with a receipt does not need the managed document' \
+  '1|{"fresh":"dev","later":2,"mine":1,"owned":"dev"}' \
+  "$managed_builds|$(jq -cS . "$built_destination")"
+unset DEV_PROFILE_STATE_MANAGED_BUILDER
+
+# The receipt decides what a removal of this overlay gives back.
+_receipt_content() {
+  jq -cS '{before, before_exists, applied}' \
+    "$(_dev_profile_state_root)/$(_dev_profile_state_key test-object "$1").json"
+}
+dev_profile_state_converge test-object json "$HOME/live/given.json" "$deferred_managed" _converge_onto_any
+cp "$fixture/built.json" "$HOME/live/given.json"
+dev_profile_state_converge test-object json "$HOME/live/given.json" "$deferred_managed" _converge_onto_any
+_assert_eq 'a built managed document leads to the same receipt as a given one' \
+  "$(_receipt_content "$HOME/live/given.json")" "$(_receipt_content "$built_destination")"
+
+# shellcheck disable=SC2329 # Called through DEV_PROFILE_STATE_MANAGED_BUILDER.
+_managed_builder_fails() {
+  printf '{}\n' >"$1"
+  return 1
+}
+printf '%s\n' '{"mine":1}' >"$HOME/live/unbuilt.json"
+# shellcheck disable=SC2034 # Read by dev_profile_state_begin.
+DEV_PROFILE_STATE_MANAGED_BUILDER=(_managed_builder_fails)
+converge_status=0
+dev_profile_state_converge test-object json "$HOME/live/unbuilt.json" \
+  "$built_managed" _converge_onto_any 2>/dev/null || converge_status=$?
+unset DEV_PROFILE_STATE_MANAGED_BUILDER
+_assert_eq 'a managed document that cannot be built leaves the config alone' \
+  '1|{"mine":1}|none' \
+  "$converge_status|$(cat "$HOME/live/unbuilt.json")|$([[ -e $(_dev_profile_state_root)/$(_dev_profile_state_key test-object "$HOME/live/unbuilt.json").json ]] && echo receipt || echo none)"
+
 # A rename from another filesystem copies in place, so a reader could see half
 # a file. The renamed file must come from the config's own directory.
 deferred_renames=$fixture/deferred-renames

@@ -63,6 +63,15 @@ MOCK
           return 1
         fi
       }
+      if [[ -n ${CODEX_MERGED_LOG:-} ]]; then
+        eval "_real$(declare -f _codex_converge)"
+        # shellcheck disable=SC2329 # Replaces the function of the hook.
+        _codex_converge() {
+          printf '%s ' "${1##*/}" >>"$CODEX_MERGED_LOG"
+          ${CODEX_MERGE_MEANWHILE:-:}
+          _real_codex_converge "$@"
+        }
+      fi
       PATH="$_CODEX_BIN:$PATH" merge
     )
 
@@ -635,6 +644,154 @@ PY
         'merged|cached' "$(_codex_copy_merge_state)|$(_codex_copy_merge_state)"
     done
     _run_codex_merge >/dev/null 2>&1
+
+    # Each config is merged only when it, one of its layers, or the merge code
+    # changed: Codex saves its main config often, and that says nothing about
+    # the profiles. _codex_merged runs an update and prints what it merged.
+    codex_layers="$TEST_HOME/.config/dot/merge-hooks.d/codex"
+    codex_cache="$CODEX_DIR/.dotfiles-config-merge-cache-v1"
+    codex_profiles=$(cd "$codex_layers/profiles" && LC_ALL=C && printf '%s\n' *.d |
+      sed 's/\.d$/.config.toml/' | tr '\n' ' ')
+    _codex_merged() {
+      : >"$TEST_HOME/codex-merged.log"
+      CODEX_MERGED_LOG="$TEST_HOME/codex-merged.log" _run_codex_merge >/dev/null 2>&1 ||
+        printf 'failed '
+      cat "$TEST_HOME/codex-merged.log"
+    }
+    # _codex_assert_merges NAME EXPECTED: EXPECTED now, and nothing after it.
+    _codex_assert_merges() {
+      _assert_eq "codex hook: $1" "$2|" "$(_codex_merged)|$(_codex_merged)"
+    }
+    codex_main_before=$(cat "$CODEX_CONFIG")
+    codex_layered_before=$(cat "$CODEX_DIR/layered.config.toml")
+    codex_experimental_before=$(cat "$CODEX_DIR/experimental.config.toml")
+
+    printf 'saved_by_codex = 1\n%s\n' "$codex_main_before" >"$CODEX_CONFIG"
+    _codex_assert_merges 'a setting that Codex saves merges the main config only' 'config.toml '
+    _assert_contains 'codex hook: the saved setting stays' 'saved_by_codex = 1' "$(cat "$CODEX_CONFIG")"
+    printf '%s\n' "$codex_main_before" >"$CODEX_CONFIG"
+    _codex_merged >/dev/null
+
+    printf '%s\n' "${codex_layered_before/'"never"'/'"on-request"'}" >"$CODEX_DIR/layered.config.toml"
+    _codex_assert_merges 'an edited profile is repaired alone' 'layered.config.toml '
+    _assert_eq 'codex hook: the edited profile has its managed setting again' \
+      "$codex_layered_before" "$(cat "$CODEX_DIR/layered.config.toml")"
+    rm -f "$CODEX_DIR/experimental.config.toml"
+    _codex_assert_merges 'a removed profile is rendered again, alone' 'experimental.config.toml '
+    _assert_eq 'codex hook: the removed profile is back' \
+      "$codex_experimental_before" "$(cat "$CODEX_DIR/experimental.config.toml")"
+
+    rm -f "$codex_receipt_root/$layered_receipt_key.json"
+    _codex_assert_merges 'a profile without its receipt is merged' 'layered.config.toml '
+    _assert_file_exists 'codex hook: the lost receipt is written again' \
+      "$codex_receipt_root/$layered_receipt_key.json"
+
+    printf '\n# changed\n' >>"$codex_layers/config.d/10-settings.toml"
+    _codex_assert_merges 'a changed main layer merges the main config only' 'config.toml '
+    printf '\n# changed\n' >>"$CODEX_AGENTGUARD_ASSETS/_shared/reconcile-hooks.jq"
+    _codex_assert_merges 'a changed reconciler merges the main config only' 'config.toml '
+    printf 'model_verbosity = "low"\n' >"$codex_layers/profiles/experimental.d/20-more.toml"
+    _codex_assert_merges 'a new profile layer merges that profile only' 'experimental.config.toml '
+    _assert_contains 'codex hook: the new profile layer arrives' 'model_verbosity = "low"' \
+      "$(cat "$CODEX_DIR/experimental.config.toml")"
+    rm -f "$codex_layers/profiles/experimental.d/20-more.toml"
+    _codex_assert_merges 'a removed profile layer merges that profile only' 'experimental.config.toml '
+    _assert_eq 'codex hook: the setting of the removed layer is gone' \
+      "$codex_experimental_before" "$(cat "$CODEX_DIR/experimental.config.toml")"
+
+    # `main` is an ordinary profile name.
+    mkdir -p "$codex_layers/profiles/main.d"
+    printf 'model = "a-profile"\n' >"$codex_layers/profiles/main.d/10-settings.toml"
+    _codex_assert_merges 'a profile called main is a config of its own' 'main.config.toml '
+    _assert_eq 'codex hook: the profile called main does not reach the main config' \
+      "model = \"a-profile\"|$codex_main_before" \
+      "$(cat "$CODEX_DIR/main.config.toml")|$(cat "$CODEX_CONFIG")"
+    rm -rf "$codex_layers/profiles/main.d"
+    _codex_assert_merges 'a retired profile family causes no merge' ''
+    rm -f "$CODEX_DIR/main.config.toml"
+
+    # A cache from another version, or a damaged one, proves nothing.
+    printf 'config\tfile\t%s\t1 2\n' "$CODEX_CONFIG" >"$codex_cache"
+    _codex_assert_merges 'an unknown cache merges everything once' "config.toml $codex_profiles"
+    sed -n 1p "$codex_cache" >"$TEST_HOME/codex-cache-line"
+    cp "$TEST_HOME/codex-cache-line" "$codex_cache"
+    _codex_assert_merges 'a cut cache still covers the lines it has' "$codex_profiles"
+
+    # A layer that changes during the merge may or may not be in the result.
+    # shellcheck disable=SC2329 # Called through CODEX_MERGE_MEANWHILE.
+    _codex_change_layer() {
+      printf '[projects."/meanwhile"]\ntrust_level = "trusted"\n' \
+        >"$codex_layers/config.d/90-meanwhile.toml"
+    }
+    printf '\n# changed\n' >>"$codex_layers/config.d/10-settings.toml"
+    _assert_eq 'codex hook: a layer that appears during a merge causes one more' \
+      'config.toml |config.toml |' \
+      "$(CODEX_MERGE_MEANWHILE=_codex_change_layer _codex_merged)|$(_codex_merged)|$(_codex_merged)"
+    _assert_contains 'codex hook: the layer that appeared during a merge arrives' \
+      '/meanwhile' "$(cat "$CODEX_CONFIG")"
+    rm -f "$codex_layers/config.d/90-meanwhile.toml"
+    _codex_merged >/dev/null
+
+    # One that changes and is back before the next update leaves no trace but the
+    # result: a branch switch during an update does that.
+    cp "$codex_provider" "$TEST_HOME/codex-provider-whole.toml"
+    # shellcheck disable=SC2329 # Called through CODEX_MERGE_MEANWHILE.
+    _codex_cut_provider() {
+      sed 's/provider-pre-shell/provider-of-a-moment/' \
+        "$TEST_HOME/codex-provider-whole.toml" >"$codex_provider"
+    }
+    printf 'saved_by_codex = 2\n%s\n' "$(cat "$CODEX_CONFIG")" >"$CODEX_CONFIG"
+    CODEX_MERGE_MEANWHILE=_codex_cut_provider _codex_merged >/dev/null
+    codex_moment=$(grep -c provider-of-a-moment "$CODEX_CONFIG")
+    cp "$TEST_HOME/codex-provider-whole.toml" "$codex_provider"
+    _codex_assert_merges 'a layer that was another one during a merge causes one more' 'config.toml '
+    _assert_eq 'codex hook: the result of the other layer does not stay' '1|0' \
+      "$codex_moment|$(grep -c provider-of-a-moment "$CODEX_CONFIG")"
+
+    # The same for the merge code. Codex skips a hook with a wrong hash without a
+    # word, so a wrong one must not stay.
+    codex_trust="$TEST_HOME/codex-trust.py"
+    cp "${_CODEX_HOOK%/*}/lib/codex/refresh-trust.py" "$codex_trust"
+    # shellcheck disable=SC2329 # Called through CODEX_MERGE_MEANWHILE.
+    _codex_break_trust() {
+      sed 's/sha256:/sha256:wrong-/' \
+        "${_CODEX_HOOK%/*}/lib/codex/refresh-trust.py" >"$codex_trust"
+    }
+    DOT_CODEX_TRUST_HELPER=$codex_trust CODEX_MERGE_MEANWHILE=_codex_break_trust \
+      _codex_merged >/dev/null
+    codex_moment=$(grep -c 'sha256:wrong-' "$CODEX_CONFIG")
+    cp "${_CODEX_HOOK%/*}/lib/codex/refresh-trust.py" "$codex_trust"
+    _assert_eq 'codex hook: code that was another one during a merge causes one more' \
+      "config.toml $codex_profiles|" \
+      "$(DOT_CODEX_TRUST_HELPER=$codex_trust _codex_merged)|$(DOT_CODEX_TRUST_HELPER=$codex_trust _codex_merged)"
+    _assert_eq 'codex hook: hashes from the other code do not stay' 'written|0' \
+      "$([[ $codex_moment -gt 0 ]] && echo written)|$(grep -c 'sha256:wrong-' "$CODEX_CONFIG")"
+    _codex_merged >/dev/null
+
+    # The list of layers can be cut off, for example by a killed `sort`.
+    codex_no_sort=$(_mock_bin)
+    printf '#!/bin/sh\nkill -KILL $$\n' >"$codex_no_sort/sort"
+    chmod +x "$codex_no_sort/sort"
+    # shellcheck disable=SC2329 # Called through CODEX_MERGE_MEANWHILE.
+    _codex_break_sort() { PATH=$codex_no_sort:$PATH; }
+    codex_layered_before=$(cat "$CODEX_DIR/layered.config.toml")
+    printf 'mine = 1\n%s\n' "$codex_layered_before" >"$CODEX_DIR/layered.config.toml"
+    codex_layered_edited=$(cat "$CODEX_DIR/layered.config.toml")
+    _assert_eq 'codex hook: a profile whose layers cannot be listed fails and stays' \
+      'failed layered.config.toml |same' \
+      "$(CODEX_MERGE_MEANWHILE=_codex_break_sort _codex_merged)|$([[ $(cat "$CODEX_DIR/layered.config.toml") == "$codex_layered_edited" ]] && echo same)"
+    _codex_assert_merges 'the next update merges that profile' 'layered.config.toml '
+    printf '%s\n' "$codex_layered_before" >"$CODEX_DIR/layered.config.toml"
+    _codex_merged >/dev/null
+
+    # A failed merge is not remembered, and leaves the config as it was.
+    codex_layered_before=$(cat "$CODEX_DIR/layered.config.toml")
+    printf 'model = = "broken"\n' >"$codex_layers/profiles/layered.d/99-broken.toml"
+    _assert_eq 'codex hook: a broken profile layer fails every update' \
+      'failed layered.config.toml |failed layered.config.toml |same' \
+      "$(_codex_merged)|$(_codex_merged)|$([[ $(cat "$CODEX_DIR/layered.config.toml") == "$codex_layered_before" ]] && echo same)"
+    rm -f "$codex_layers/profiles/layered.d/99-broken.toml"
+    _codex_assert_merges 'the profile without the broken layer is current again' ''
 
     cat >>"$TEST_HOME/.config/dot/merge-hooks.d/codex/config.d/50-environment.replace/80-work.toml" <<'TOML'
 
