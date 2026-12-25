@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # vscode-sley-test — verify dotfiles' thin Sley extension consumer contract.
 
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
 set -euo pipefail
 
 # shellcheck source=helpers.sh

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Verify reversible semantic ownership for dev-generated configuration.
 
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
 set -euo pipefail
 
 # shellcheck source=helpers.sh

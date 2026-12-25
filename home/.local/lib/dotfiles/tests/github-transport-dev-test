@@ -9,6 +9,7 @@
 # a composed family, so the `default.replace/` precedence is exercised as
 # `dot update` applies it.
 
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
 set -o pipefail
 export NO_COLOR=1
 

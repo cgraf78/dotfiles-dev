@@ -8,6 +8,7 @@
 #
 # Usage: commit-msg-test
 
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
 set -o pipefail
 export NO_COLOR=1
 

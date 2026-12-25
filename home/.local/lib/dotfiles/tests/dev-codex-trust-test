@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # dev-codex-trust-test - Codex project-trust prune hook coverage.
 
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
 set -o pipefail
 export NO_COLOR=1
 

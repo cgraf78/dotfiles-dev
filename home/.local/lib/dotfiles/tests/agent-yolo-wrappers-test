@@ -6,6 +6,7 @@
 # that blindly prepends it breaks `muse skills`, `opencode models`, and friends.
 # These cases pin the argv each invocation shape produces.
 
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
 set -o pipefail
 export NO_COLOR=1
 

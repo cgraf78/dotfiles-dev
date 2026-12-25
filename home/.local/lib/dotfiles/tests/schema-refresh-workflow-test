@@ -2,6 +2,7 @@
 # schema-refresh-workflow-test - scheduled Checkrun schema refresh policy.
 # shellcheck disable=SC2016 # Assertions intentionally match literal workflow expressions.
 
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
 set -euo pipefail
 export NO_COLOR=1
 

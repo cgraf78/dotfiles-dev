@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # dev-shdeps-hooks-test - behavioral coverage for dev-owned Shdeps hooks.
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
 set -o pipefail
 export NO_COLOR=1
 . "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1

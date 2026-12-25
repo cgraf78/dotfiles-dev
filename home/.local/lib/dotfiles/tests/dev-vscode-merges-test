@@ -3,6 +3,7 @@
 # in the `dot test` runner's first worker wave so it overlaps the shorter
 # suites, including its split-out dev-vscode-merges-* siblings.
 # dot-suite-priority: early
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
 set -euo pipefail
 . "${BASH_SOURCE[0]%/*}/dev/vscode-merges.sh"
 dot_dev_vscode_merges_test

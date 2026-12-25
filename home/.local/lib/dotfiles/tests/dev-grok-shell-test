@@ -6,6 +6,7 @@
 # stand in a stub for that helper so they pin this overlay's side of the
 # contract: run the command, then strip.
 
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
 set -uo pipefail
 export NO_COLOR=1
 

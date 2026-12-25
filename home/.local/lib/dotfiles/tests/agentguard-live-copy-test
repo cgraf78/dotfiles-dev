@@ -2,6 +2,7 @@
 # agentguard-live-copy-test - who publishes the copy AgentGuard's guards run
 # from, and the repair text that a refused tool call shows.
 
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
 set -o pipefail
 export NO_COLOR=1
 
