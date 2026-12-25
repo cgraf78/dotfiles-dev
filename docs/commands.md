@@ -4,6 +4,16 @@ Executable files below `home/.local/bin/` are development-facing launchers.
 Reusable implementation remains in each provider repository; this overlay owns
 only activation and user-environment policy.
 
+## `dot-offline`
+
+Updates the dotfiles and their programs on hosts that you reach over ssh but
+that cannot reach GitHub. See [dot-offline.md](dot-offline.md).
+
+```sh
+dot-offline            # every host of ~/.config/dot-offline/hosts
+dot-offline -n box     # show what would happen on one host
+```
+
 ## `gh-ci-status`
 
 Summarizes CI for every repository an owner has on GitHub: each default
