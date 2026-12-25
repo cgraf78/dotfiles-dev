@@ -666,6 +666,11 @@ dev_profile_state_tracked() {
     ' "$receipt" >/dev/null
 }
 
+# MANAGED describes what the managed layers set on their own. Only a config
+# without a receipt needs it, to tell those settings from the user's. A caller
+# that has to build the document sets the array
+# DEV_PROFILE_STATE_MANAGED_BUILDER to a command, which then gets the path of
+# MANAGED as its last argument and runs only when the document is needed.
 dev_profile_state_begin() {
   # The optional sixth argument selects deferred mode: begin stages the
   # baseline in a temp file without touching the live destination, and the
@@ -720,9 +725,18 @@ dev_profile_state_begin() {
   receipt_links=$transaction_dir/receipt-links.json
   baseline=$transaction_dir/baseline.json
   original=$transaction_dir/original
-  if ! _dev_profile_state_json "$format" "$managed" "$managed_json" "$policy"; then
-    _dev_profile_state_tempdir_remove "$transaction_dir" || true
-    return 1
+  # This looks at the receipt after the recovery above, which can remove it.
+  if [[ -z ${DEV_PROFILE_STATE_MANAGED_BUILDER[*]-} ]]; then
+    _dev_profile_state_json "$format" "$managed" "$managed_json" "$policy" || {
+      _dev_profile_state_tempdir_remove "$transaction_dir" || true
+      return 1
+    }
+  elif [[ ! -e $receipt && ! -L $receipt ]]; then
+    if ! "${DEV_PROFILE_STATE_MANAGED_BUILDER[@]}" "$managed" ||
+      ! _dev_profile_state_json "$format" "$managed" "$managed_json" "$policy"; then
+      _dev_profile_state_tempdir_remove "$transaction_dir" || true
+      return 1
+    fi
   fi
 
   _DEV_PROFILE_STATE_ORIGINAL_EXISTS=0

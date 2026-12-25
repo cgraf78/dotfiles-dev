@@ -39,7 +39,7 @@ _codex_profiles() {
 
   for dir in "$hooks_dir"/codex/profiles/*.d; do
     [[ -d "$dir" ]] || continue
-    base="$(basename "$dir")"
+    base=${dir##*/}
     profile="${base%.d}"
     [[ -n "$profile" && "$profile" != "default" ]] || continue
     printf '%s\n' "$profile"
@@ -117,17 +117,6 @@ _codex_yq() {
   _merge_hook_mikefarah_yq
 }
 
-_codex_file_fingerprint() {
-  local path="$1"
-  if [[ -f "$path" ]]; then
-    printf 'file\t%s\t%s\n' "$path" "$(cksum <"$path" 2>/dev/null || printf 'unreadable 0')"
-  elif [[ -e "$path" || -L "$path" ]]; then
-    printf 'other\t%s\n' "$path"
-  else
-    printf 'missing\t%s\n' "$path"
-  fi
-}
-
 _codex_config_cache_file() {
   printf '%s\n' "$HOME/.codex/.dotfiles-config-merge-cache-v1"
 }
@@ -159,54 +148,71 @@ _codex_code_fingerprint() {
   cksum "${code[@]}" 2>/dev/null
 }
 
-_codex_config_signature() {
-  local dst="$1" code reconciler=""
-  # Without the code there is no key: the caller then merges and caches nothing.
-  code=$(_codex_code_fingerprint) || return 1
-  reconciler=$(_codex_agentguard_reconciler 2>/dev/null) || reconciler=""
-
-  {
-    # The merge code, the full source stream and AgentGuard's reconciliation
-    # program are all in the key, so a change to any of them forces one complete
-    # merge before the cache can skip future no-op updates.
-    printf 'code\t%s\n' "$code"
-    local source
-    while IFS= read -r source; do
-      _codex_file_fingerprint "$source"
-    done < <(_codex_config_sources)
-    _codex_file_fingerprint "$reconciler"
-    _codex_file_fingerprint "$dst"
-
-    # Profile source families and their rendered destinations are part of the
-    # same no-op decision: editing a profile fragment should refresh the profile
-    # output even when the main config family and trust helper are unchanged.
-    local profile
-    while IFS= read -r profile; do
-      while IFS= read -r source; do
-        _codex_file_fingerprint "$source"
-      done < <(_codex_profile_sources "$profile")
-      _codex_file_fingerprint "$HOME/.codex/$profile.config.toml"
-    done < <(_codex_profiles)
-  } | cksum | awk '{ print $1 ":" $2 }'
+# Append one line to the array `lines` of the caller for each path in $2..., in
+# this form: PART<TAB>KIND<TAB>PATH<TAB>CHECKSUM, where $1 is the part. One
+# `cksum` reads all of them.
+_codex_fingerprint_files() {
+  local part=$1 path sums index=0
+  local -a files=() read_sums=()
+  shift
+  for path in "$@"; do
+    [[ ! -f $path || ! -r $path ]] || files+=("$path")
+  done
+  if ((${#files[@]} > 0)); then
+    sums=$(cksum "${files[@]}" 2>/dev/null) || return 1
+    mapfile -t read_sums <<<"$sums"
+    ((${#read_sums[@]} == ${#files[@]})) || return 1
+  fi
+  for path in "$@"; do
+    if [[ -n $path && $path == "${files[index]-}" ]]; then
+      sums=${read_sums[index]}
+      lines+=("$part"$'\tfile\t'"$path"$'\t'"${sums%" $path"}")
+      index=$((index + 1))
+    elif [[ -e $path || -L $path ]]; then
+      lines+=("$part"$'\tother\t'"$path"$'\t')
+    else
+      lines+=("$part"$'\tmissing\t'"$path"$'\t')
+    fi
+  done
 }
 
-_codex_config_cache_current() {
-  local dst="$1"
-  local cache signature
-  cache=$(_codex_config_cache_file)
-  [[ -f "$cache" ]] || return 1
-  signature=$(_codex_config_signature "$dst") || return 1
-  [[ "$(cat "$cache" 2>/dev/null || true)" == "$signature" ]]
+# Set REPLY to the record of what the config named $1 is merged from: the merge
+# code and the complete source stream. The main config also depends on
+# AgentGuard's reconciliation program.
+# Args: $1 = profile, or nothing for the main config, $2 = output of _codex_code_fingerprint
+_codex_inputs_record() {
+  local name=$1 program=$2 source sources
+  local -a paths=() lines=()
+  if [[ -z $name ]]; then
+    sources=$(_codex_config_sources) || return 1
+    source=$(_codex_agentguard_reconciler 2>/dev/null) || source=''
+    paths+=("$source")
+  else
+    sources=$(_codex_profile_sources "$name") || return 1
+  fi
+  while IFS= read -r source; do
+    [[ -z $source ]] || paths+=("$source")
+  done <<<"$sources"
+  _codex_fingerprint_files source ${paths[@]+"${paths[@]}"} || return 1
+  REPLY=$(printf '%s\n' "$program" ${lines[@]+"${lines[@]}"} | cksum) || return 1
+}
+
+# Set REPLY to the line for one config in the cache.
+# Args: $1 = profile, or nothing for the main config, $2 = its inputs record, $3 = path
+_codex_cache_line() {
+  local -a lines=()
+  _codex_fingerprint_files config "$3" || return 1
+  REPLY=$1$'\t'$2$'\t'${lines[0]}
 }
 
 _codex_write_config_cache() {
-  local dst="$1"
-  local cache tmp
-  cache=$(_codex_config_cache_file)
+  local cache=$1 line tmp
+  shift
   dot_sibling_tmp_for "$cache" || return 1
   tmp="$REPLY"
-
-  _codex_config_signature "$dst" >"$tmp" || {
+  for line in "$@"; do
+    [[ -z $line ]] || printf '%s\n' "$line"
+  done >"$tmp" || {
     rm -f "$tmp"
     return 1
   }
@@ -484,14 +490,14 @@ _codex_prune_retired_settings() {
   }
 }
 
+# What the layers set on their own. Args: $1 = AgentGuard fragment,
+#   $2 = reconciler, then the dotfiles layers, then the path to write.
 _codex_build_managed_main() {
-  local destination=$1 agentguard_src=$2 agentguard_reconciler=$3
-  shift 3
-  local source
+  local agentguard_src=$1 agentguard_reconciler=$2 destination=${!#} source
   : >"$destination" || return 1
   _merge_codex_agentguard_config \
     "$agentguard_src" "$destination" "$agentguard_reconciler" || return 1
-  for source in "$@"; do
+  for source in "${@:3:$#-3}"; do
     _merge_codex_config "$source" "$destination" || return 1
   done
   _inject_codex_home_trust "$destination"
@@ -512,10 +518,13 @@ _codex_build_live_main() {
 }
 
 _codex_merge_profile_layers() {
-  local profile=$1 destination=$2 source
+  local profile=$1 destination=$2 source sources
+  # A list that is cut off or empty must fail: a merge without layers would take
+  # the managed settings out of the profile.
+  sources=$(_codex_profile_sources "$profile") && [[ -n $sources ]] || return 1
   while IFS= read -r source; do
     _merge_codex_config "$source" "$destination" || return 1
-  done < <(_codex_profile_sources "$profile")
+  done <<<"$sources"
 }
 
 _codex_build_managed_profile() {
@@ -523,13 +532,23 @@ _codex_build_managed_profile() {
   _codex_merge_profile_layers "$1" "$2"
 }
 
-_codex_receipts_current() {
-  local dst=$1 profile
-  dev_profile_state_tracked codex toml "$dst" || return 1
-  while IFS= read -r profile; do
-    dev_profile_state_tracked \
-      codex toml "$HOME/.codex/$profile.config.toml" || return 1
-  done < <(_codex_profiles)
+# Merge one config in a transaction of its own, and append its committed bytes
+# to the caller's `committed`.
+# DEV_PROFILE_STATE_MANAGED_BUILDER of the caller builds the managed document.
+# Args: $1 = path, rest = the command that rebuilds the config
+_codex_converge() {
+  local destination=$1 managed_dir status=0
+  shift
+  _dev_profile_state_tempdir || return 1
+  managed_dir=$REPLY
+  dev_profile_state_converge codex toml "$destination" "$managed_dir/managed.toml" \
+    "$@" || status=1
+  if ((status != 0)); then
+    _dev_profile_state_tempdir_remove "$managed_dir" || true
+    return 1
+  fi
+  committed+=("$DEV_PROFILE_STATE_COMMITTED_SUM $destination")
+  _dev_profile_state_tempdir_remove "$managed_dir"
 }
 
 dot_codex_config_merge() {
@@ -550,75 +569,97 @@ dot_codex_config_merge() {
     return 1
   fi
 
-  local -a config_sources=()
-  local source
-  while IFS= read -r source; do
-    [[ "$source" == "$agentguard_src" ]] && continue
-    config_sources+=("$source")
-  done < <(_codex_config_sources)
-
   # The Codex merge is intentionally heavier than most hooks: yq preserves
   # local CLI-owned state while Python serializes TOML in a shape Codex parses
-  # correctly and refreshes hook trust hashes. Cache only a checksum of the
-  # source layers, merge code, and final destination. Any local Codex state
-  # edit changes the destination checksum and falls back to the full merge, so
-  # this fast path only skips the common no-op update where nothing changed
-  # since the last successful merge+trust pass.
-  if _codex_receipts_current "$dst" &&
-    _codex_config_cache_current "$dst"; then
-    return 0
-  fi
+  # correctly and refreshes hook trust hashes. So the cache has a line for the
+  # main config and for each profile: a checksum of the merge code and source
+  # layers, and one of the config itself. Codex saves its main config often;
+  # that changes the last one and brings back the full merge, of this config
+  # only. A line without a safe receipt does not count either.
+  local cache code name path line stale=0
+  # The main config has the empty name, which no profile can have.
+  local -a names=('') inputs=() lines=()
+  cache=$(_codex_config_cache_file)
+  while IFS= read -r name; do
+    names+=("$name")
+  done < <(_codex_profiles)
+  code=$(_codex_code_fingerprint) || code=''
+  local recorded=$'\n'
+  [[ ! -f $cache ]] || recorded=$'\n'$(cat "$cache" 2>/dev/null)$'\n' || recorded=$'\n'
+  for name in "${names[@]}"; do
+    path=$HOME/.codex/$name.config.toml
+    [[ -n $name ]] || path=$dst
+    REPLY=''
+    line=''
+    [[ -z $code ]] || _codex_inputs_record "$name" "$code" || REPLY=''
+    inputs+=("$REPLY")
+    [[ -z $REPLY ]] || ! _codex_cache_line "$name" "$REPLY" "$path" || line=$REPLY
+    if [[ -n $line && $recorded == *$'\n'"$line"$'\n'* ]] &&
+      dev_profile_state_tracked codex toml "$path"; then
+      lines+=("$line")
+    else
+      lines+=('')
+      stale=$((stale + 1))
+    fi
+  done
+  ((stale > 0)) || return 0
 
   dot_hook_log "  Codex"
 
-  local managed_dir managed
-  _dev_profile_state_tempdir || return 1
-  managed_dir=$REPLY
-  managed=$managed_dir/main.toml
+  # List the layers after the record above: one that appears in between is then
+  # merged without being recorded, and the next update merges again.
+  local -a config_sources=()
+  local source sources
+  sources=$(_codex_config_sources) || return 1
+  while IFS= read -r source; do
+    [[ -z $source || $source == "$agentguard_src" ]] || config_sources+=("$source")
+  done <<<"$sources"
+
   # The live file is published once, with the commands and their trust hashes
   # together: Codex silently skips a hook whose hash does not match, so a
   # session that read the new commands with the old hashes would run unguarded.
-  local entry
+  local index entry
   local -a committed=()
   # shellcheck disable=SC2034 # Read by dev_profile_state_commit via scope.
   local DEV_PROFILE_STATE_RECORD_COMMITTED_SUM=1
-  if ! _codex_build_managed_main "$managed" "$agentguard_src" \
-    "$agentguard_reconciler" "${config_sources[@]}" ||
-    ! dev_profile_state_converge codex toml "$dst" "$managed" \
-      _codex_build_live_main "$dst" "$agentguard_src" "$agentguard_reconciler" \
-      "${config_sources[@]}"; then
-    _dev_profile_state_tempdir_remove "$managed_dir" || true
-    return 1
-  fi
-  committed+=("$DEV_PROFILE_STATE_COMMITTED_SUM $dst")
-  _dev_profile_state_tempdir_remove "$managed_dir" || return 1
-
-  # Render each named profile into its own ~/.codex/<name>.config.toml overlay.
-  # config.toml (built above) had stale [profiles.*] tables and the old selector
-  # stripped by _merge_codex_config; each named profile now lives in a
-  # standalone file loaded via --profile NAME. The same multiply-merge preserves
-  # CLI-owned per-profile state (selected model, [features] toggles).
-  local profile profile_dst
-  while IFS= read -r profile; do
-    profile_dst="$HOME/.codex/$profile.config.toml"
-    _dev_profile_state_tempdir || return 1
-    managed_dir=$REPLY
-    managed=$managed_dir/profile.toml
-    if ! _codex_build_managed_profile "$profile" "$managed" ||
-      ! dev_profile_state_converge codex toml "$profile_dst" "$managed" \
-        _codex_merge_profile_layers "$profile"; then
-      _dev_profile_state_tempdir_remove "$managed_dir" || true
-      return 1
+  # shellcheck disable=SC2034 # Read by dev_profile_state_begin via scope.
+  local -a DEV_PROFILE_STATE_MANAGED_BUILDER=()
+  for index in "${!names[@]}"; do
+    [[ -z ${lines[index]} ]] || continue
+    name=${names[index]}
+    if [[ -z $name ]]; then
+      path=$dst
+      DEV_PROFILE_STATE_MANAGED_BUILDER=(_codex_build_managed_main "$agentguard_src" "$agentguard_reconciler"
+        ${config_sources[@]+"${config_sources[@]}"})
+      _codex_converge "$dst" _codex_build_live_main "$dst" "$agentguard_src" \
+        "$agentguard_reconciler" ${config_sources[@]+"${config_sources[@]}"} || return 1
+    else
+      # Render each named profile into its own ~/.codex/<name>.config.toml.
+      # config.toml had stale [profiles.*] tables and the old selector stripped by
+      # _merge_codex_config; each named profile lives in a standalone file loaded
+      # via --profile NAME. The same multiply-merge preserves CLI-owned
+      # per-profile state (selected model, [features] toggles).
+      path=$HOME/.codex/$name.config.toml
+      # shellcheck disable=SC2034 # As above.
+      DEV_PROFILE_STATE_MANAGED_BUILDER=(_codex_build_managed_profile "$name")
+      _codex_converge "$path" _codex_merge_profile_layers "$name" || return 1
     fi
-    committed+=("$DEV_PROFILE_STATE_COMMITTED_SUM $profile_dst")
-    _dev_profile_state_tempdir_remove "$managed_dir" || return 1
-  done < <(_codex_profiles)
+    # The merge read its layers and code somewhere between the two records.
+    # Unless they agree, nobody knows which version is in the result, and the
+    # next update merges again.
+    if [[ -n ${inputs[index]} ]] &&
+      _codex_inputs_record "$name" "$(_codex_code_fingerprint)" &&
+      [[ $REPLY == "${inputs[index]}" ]] &&
+      _codex_cache_line "$name" "${inputs[index]}" "$path"; then
+      lines[index]=$REPLY
+    fi
+  done
 
   # Never let the cache vouch for a config this merge did not write: Codex may
   # have saved an older one since, and later updates would then skip it.
-  _codex_write_config_cache "$dst" || true
+  _codex_write_config_cache "$cache" "${lines[@]}" || true
   for entry in "${committed[@]}"; do
     [[ $(git hash-object --no-filters -- "${entry#* }") == "${entry%% *}" ]] ||
-      rm -f -- "$(_codex_config_cache_file)"
+      rm -f -- "$cache"
   done
 }
