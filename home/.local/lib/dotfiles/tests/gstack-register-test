@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # gstack-register-test - dotfiles policy and provider activation boundary.
 
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
 set -o pipefail
 export NO_COLOR=1
 

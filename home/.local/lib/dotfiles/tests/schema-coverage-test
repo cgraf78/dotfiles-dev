@@ -13,6 +13,7 @@
 # (public) overlay checkouts on hosts that have them; CI sees only this
 # checkout. Optional private overlays are out of scope, as in the base profile
 # ownership gate.
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
 set -euo pipefail
 export NO_COLOR=1
 . "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1

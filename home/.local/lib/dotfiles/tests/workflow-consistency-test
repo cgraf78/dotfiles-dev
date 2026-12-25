@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # workflow-consistency-test - exact dev-owned editor/workflow projections.
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
 set -euo pipefail
 export NO_COLOR=1
 . "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1

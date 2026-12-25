@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Exercise the fallback spelling policy through typos, including its own
 # built-in hash handling. A regex-only test would miss tokenizer differences.
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
 set -euo pipefail
 . "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
 

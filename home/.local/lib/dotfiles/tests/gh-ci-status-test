@@ -6,6 +6,7 @@
 # gh; where jq exists, they are replayed over equivalent GitHub JSON fixtures
 # to prove they render exactly the records the fixtures assume.
 
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
 set -o pipefail
 export NO_COLOR=1
 # jq 1.6's fromdateiso8601 applies the local zone's DST offset to UTC

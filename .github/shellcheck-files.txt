@@ -92,6 +92,7 @@ program	home/.local/lib/dotfiles/tests/dev-vscode-merges-rerun-test
 program	home/.local/lib/dotfiles/tests/dev-vscode-merges-test
 program	home/.local/lib/dotfiles/tests/dev-vscode-merges-units-test
 program	home/.local/lib/dotfiles/tests/dev-vscode-signature-merges-test
+program	home/.local/lib/dotfiles/tests/dev/clean-env.sh
 program	home/.local/lib/dotfiles/tests/dev/codex-merges.sh
 program	home/.local/lib/dotfiles/tests/dev/doctor.sh
 program	home/.local/lib/dotfiles/tests/dev/helpers.sh

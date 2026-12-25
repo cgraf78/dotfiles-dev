@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # schema-associations-test - pinned Checkrun schema coverage and ownership.
 
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
 set -euo pipefail
 export NO_COLOR=1
 
