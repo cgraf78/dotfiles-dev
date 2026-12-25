@@ -641,12 +641,12 @@
       ]
     },
     "daemon_proxy": {
-      "description": "Hostname label the reverse proxy routes to this daemon, false to opt out, or true to use the daemon's name. Only a daemon with a port is routed. The hostname is `<proxy>.<worktree>.<project>.<tld>` in a linked git worktree and `<proxy>.<project>.<tld>` in the primary checkout.",
+      "description": "Hostname label the reverse proxy routes to this daemon, \"@\" to serve it at its checkout's own address, false to opt out, or true to use the daemon's name. Only a daemon with a port is routed. The hostname is `<proxy>.<worktree>.<project>.<tld>` in a linked git worktree and `<proxy>.<project>.<tld>` in the primary checkout, or `<proxy>.<primary_label>.<project>.<tld>` there when pitchfork's `primary_label` is set. A worktree of a bare repository has no `<worktree>` part. \"@\" leaves out `<proxy>`, and needs pitchfork 2.39.0 or later.",
       "oneOf": [
         {
           "type": "string",
           "maxLength": 63,
-          "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+          "pattern": "^(@|[a-z0-9]([a-z0-9-]*[a-z0-9])?)$"
         },
         {
           "type": "boolean",
@@ -3281,7 +3281,7 @@
         },
         "provenance_api_failures_fatal": {
           "default": true,
-          "description": "Fail an install when a provenance API, such as GitHub's attestation API, cannot be reached or queried.",
+          "description": "Fail an install when a provenance API, such as GitHub's attestation API, cannot be reached or queried, except for a GitHub workflow artifact that mise.lock pins.",
           "type": "boolean"
         },
         "prune": {
@@ -5231,6 +5231,10 @@
           "type": "string",
           "description": "shell command checked before the task runs; if it exits 0, the task is skipped and counts as successful"
         },
+        "mise_env": {
+          "type": "string",
+          "description": "environments whose config files give this task its env, vars and tools, as `mise -E` would"
+        },
         "deny_all": {
           "type": "boolean",
           "description": "block reads, writes, network, and env vars",
@@ -6098,6 +6102,8 @@
             "sz",
             "rar",
             "msi",
+            "dmg",
+            "pkg",
             "raw"
           ]
         },
@@ -6329,6 +6335,18 @@
           "type": "string",
           "description": "api base url, for github enterprise or self-hosted instances"
         },
+        "workflow": {
+          "type": "string",
+          "description": "[experimental] file name of a github actions workflow: install the artifacts of its successful runs instead of releases"
+        },
+        "branch": {
+          "type": "string",
+          "description": "[experimental] branch whose runs of workflow are versions; the repository's default branch when unset"
+        },
+        "artifact_version_regex": {
+          "type": "string",
+          "description": "[experimental] regex reading a run's version from its artifact names (first capture group or whole match); without it a version is the run number and commit"
+        },
         "github_attestations": {
           "description": "verify github artifact attestations when available",
           "$ref": "#/$defs/tool_bool"
@@ -6550,6 +6568,8 @@
             "sz",
             "rar",
             "msi",
+            "dmg",
+            "pkg",
             "raw"
           ]
         },
@@ -7141,11 +7161,11 @@
         },
         "registry_url": {
           "type": "string",
-          "description": "version-listing url containing a {} placeholder for the package name"
+          "description": "url the tool is listed, locked and installed from, with a {} placeholder for the package name"
         },
         "registry_index": {
           "type": "string",
-          "description": "how dependency locking uses registry_url: default replaces PyPI, priority searches it before PyPI",
+          "description": "how locking and installs use registry_url: default replaces PyPI, priority searches it before PyPI",
           "enum": [
             "default",
             "priority"
@@ -7239,6 +7259,8 @@
             "sz",
             "rar",
             "msi",
+            "dmg",
+            "pkg",
             "raw"
           ]
         },
@@ -11081,8 +11103,36 @@
           "type": "object",
           "description": "package manager plugins to install with `mise bootstrap plugins apply`, keyed by manager name",
           "additionalProperties": {
-            "type": "string",
-            "description": "plugin git URL"
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "plugin git URL"
+              },
+              {
+                "type": "object",
+                "description": "[experimental] a plugin installed from the newest git tag `version` selects",
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "description": "plugin git URL, without a ref"
+                  },
+                  "version": {
+                    "type": "string",
+                    "description": "`latest`, or a version or version prefix such as `0.3`, matched against the repository's git tags",
+                    "minLength": 1
+                  },
+                  "version_prefix": {
+                    "type": "string",
+                    "description": "what the tags put before the version, such as `ps5-config-v`"
+                  }
+                },
+                "required": [
+                  "url",
+                  "version"
+                ],
+                "additionalProperties": false
+              }
+            ]
           }
         },
         "packages": {
@@ -13818,20 +13868,20 @@
     },
     "skills": {
       "type": "object",
-      "description": "[experimental] agent skills from a GitHub repository or a local directory, linked with `mise skills sync` and keyed by the name each is linked under",
+      "description": "[experimental] agent skills from a git repository, an installed npm package or a local directory, linked with `mise skills sync` and keyed by the name each is linked under",
       "additionalProperties": {
         "type": "object",
-        "description": "A skill directory, in a GitHub, GitHub Enterprise or other git repository, or on this machine.",
+        "description": "A skill directory, in a GitHub, GitHub Enterprise or other git repository, in an npm package the project has installed, or elsewhere on this machine.",
         "additionalProperties": false,
         "properties": {
           "source": {
             "type": "string",
-            "description": "the repository that holds the skill, as `github:owner/repo` (`github:host/owner/repo` for a host in `github.enterprise_hosts`), or `git::<url>` for any repository git can clone, such as `git::ssh://git@host/org/repo.git`; or the skill's directory as `path:dir`, relative to the config root",
-            "pattern": "^(github:(?![Gg][Ii][Tt][Hh][Uu][Bb]\\.[Cc][Oo][Mm]/)([A-Za-z0-9][A-Za-z0-9-]*(\\.[A-Za-z0-9-]+)+/)?(?!\\.\\.?/)[A-Za-z0-9_.-]+/(?!\\.\\.?$)[A-Za-z0-9_.-]+|git::(ssh://([^/@:?#\\s\\x00-\\x1f\\x7f-\\x9f-][^/@:?#\\s\\x00-\\x1f\\x7f-\\x9f]*@)?[^/@?#\\s\\x00-\\x1f\\x7f-\\x9f-][^/@?#\\s\\x00-\\x1f\\x7f-\\x9f]*/|https?://[^/@?#\\s\\x00-\\x1f\\x7f-\\x9f-][^/@?#\\s\\x00-\\x1f\\x7f-\\x9f]*/|file:///|([^/@:?#\\s\\x00-\\x1f\\x7f-\\x9f-][^/@:?#\\s\\x00-\\x1f\\x7f-\\x9f]*@)?[^/@:?#\\s\\x00-\\x1f\\x7f-\\x9f-][^/@:?#\\s\\x00-\\x1f\\x7f-\\x9f]+:(?!:|//))(?!.*//)[^?#\\s\\x00-\\x1f\\x7f-\\x9f]+|path:[^\\x00-\\x1f\\x7f-\\x9f]+)$"
+            "description": "the repository that holds the skill, as `github:owner/repo` (`github:host/owner/repo` for a host in `github.enterprise_hosts`), or `git::<url>` for any repository git can clone, such as `git::ssh://git@host/org/repo.git`; the npm package that ships it, as `node_modules:package`, found in the project's `node_modules`; or the skill's directory as `path:dir`, relative to the config root",
+            "pattern": "^(github:(?![Gg][Ii][Tt][Hh][Uu][Bb]\\.[Cc][Oo][Mm]/)([A-Za-z0-9][A-Za-z0-9-]*(\\.[A-Za-z0-9-]+)+/)?(?!\\.\\.?/)[A-Za-z0-9_.-]+/(?!\\.\\.?$)[A-Za-z0-9_.-]+|git::(ssh://([^/@:?#\\s\\x00-\\x1f\\x7f-\\x9f-][^/@:?#\\s\\x00-\\x1f\\x7f-\\x9f]*@)?[^/@?#\\s\\x00-\\x1f\\x7f-\\x9f-][^/@?#\\s\\x00-\\x1f\\x7f-\\x9f]*/|https?://[^/@?#\\s\\x00-\\x1f\\x7f-\\x9f-][^/@?#\\s\\x00-\\x1f\\x7f-\\x9f]*/|file:///|([^/@:?#\\s\\x00-\\x1f\\x7f-\\x9f-][^/@:?#\\s\\x00-\\x1f\\x7f-\\x9f]*@)?[^/@:?#\\s\\x00-\\x1f\\x7f-\\x9f-][^/@:?#\\s\\x00-\\x1f\\x7f-\\x9f]+:(?!:|//))(?!.*//)[^?#\\s\\x00-\\x1f\\x7f-\\x9f]+|node_modules:(@[A-Za-z0-9_~-][A-Za-z0-9._~-]*/)?[A-Za-z0-9_~-][A-Za-z0-9._~-]*|path:[^\\x00-\\x1f\\x7f-\\x9f]+)$"
           },
           "path": {
             "type": "string",
-            "description": "the skill's directory in the repository, the one that holds SKILL.md, or `.` for the repository's root; `skills/<name>` when omitted. A directory followed by `/*`, such as `skills/*`, declares every skill in it, each linked under its directory's name",
+            "description": "the skill's directory in the repository or package, the one that holds SKILL.md, or `.` for its root; `skills/<name>` when omitted. A directory followed by `/*`, such as `skills/*`, declares every skill in it, each linked under its directory's name",
             "pattern": "^(\\.|\\*|(?!.*(^|/)\\.{0,2}(/|$))(?!(.*/)?\\*/)[^\\\\:\\x00-\\x1f\\x7f-\\x9f]+)$"
           },
           "ref": {
@@ -13896,7 +13946,7 @@
           "properties": {
             "source": {
               "type": "string",
-              "pattern": "^path:"
+              "pattern": "^(path|node_modules):"
             }
           },
           "required": [
@@ -13905,7 +13955,6 @@
         },
         "then": {
           "properties": {
-            "path": false,
             "ref": false,
             "version": false,
             "exclude": {
@@ -13927,6 +13976,16 @@
           }
         },
         "dependentSchemas": {
+          "path": {
+            "properties": {
+              "source": {
+                "not": {
+                  "type": "string",
+                  "pattern": "^path:"
+                }
+              }
+            }
+          },
           "patches": {
             "anyOf": [
               {
@@ -15506,6 +15565,10 @@
           "type": "boolean",
           "description": "Append a worktree-specific suffix to an explicit namespace when the project root is a linked git worktree.",
           "default": true
+        },
+        "label": {
+          "type": "string",
+          "description": "Project component of this project's proxy hostnames, shared with other projects that set the same label, so their daemons are served as one project. Daemon IDs still use the namespace. Needs pitchfork 2.41.0 or later."
         }
       }
     },
