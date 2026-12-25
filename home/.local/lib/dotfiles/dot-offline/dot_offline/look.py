@@ -131,6 +131,7 @@ class Look:
     # dot names only the first few of each stage and counts the others.
     more_failures: dict[str, int] = field(default_factory=dict)
     shdeps: str = "-"
+    shdeps_silent: bool = False
     deps: dict[str, Dependency] = field(default_factory=dict)
     checkouts: dict[str, Checkout] = field(default_factory=dict)
     noted: dict[str, Noted] = field(default_factory=dict)
@@ -221,6 +222,8 @@ def _take(look: Look, kind: str, f: list[str]) -> bool:
             look.failures.append(Failure(f[1], f[2], _known(f[3])))
     elif kind == "shdeps":
         look.shdeps = f[0]
+    elif kind == "shdeps_silent":
+        look.shdeps_silent = True
     elif kind == "dep":
         look.deps[f[0]] = Dependency(f[1], f[2], _known(f[3]))
     elif kind == "checkout":

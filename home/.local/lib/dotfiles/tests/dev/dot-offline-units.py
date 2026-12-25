@@ -161,6 +161,7 @@ class Limits(unittest.TestCase):
             "flock": {"missing_tools": ["flock"]},
             "not installed": {"dot": "-"},
             "shdeps": {"shdeps": "-"},
+            "shdeps list": {"shdeps_silent": True},
         }
         for words, change in cases.items():
             self.assertIn(words, " ".join(plan.cannot_run(seen(**change))), words)

@@ -110,13 +110,18 @@ look_dot() {
 }
 
 look_programs() {
-  local dir url head branch upstream dep name method status details failures
+  local dir url head branch upstream dep name method status details failures rows
   dir=$(install_dir)/shdeps
   if [[ -x $dir/shdeps ]]; then
     fact shdeps "$(sed -n 's/.*"tag": *"\([^"]*\)".*/\1/p' "$dir/.shdeps-install.json" 2>/dev/null | head -n 1)"
-    while read -r name method status details; do
-      fact dep "$name" "$method" "$status" "$details"
-    done < <(list_programs)
+    if rows=$(list_programs); then
+      while read -r name method status details; do
+        [[ -z $name ]] || fact dep "$name" "$method" "$status" "$details"
+      done < <(printf '%s\n' "$rows")
+    else
+      # Without its answer every program would look as if it were missing.
+      fact shdeps_silent
+    fi
   else
     fact shdeps ''
   fi

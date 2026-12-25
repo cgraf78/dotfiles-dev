@@ -345,15 +345,29 @@ start_of() {
   printf '%s\n' "${20}"
 }
 
-# What shdeps knows about its programs: `NAME METHOD STATUS DETAILS` rows. It
-# would ask GitHub about some of them, and where nothing answers each question
-# takes its time, so it gets a proxy that refuses at once.
-list_programs() {
-  local proxy=http://127.0.0.1:9
+# What shdeps knows about its programs: `NAME METHOD STATUS DETAILS` rows, or a
+# failure. It would ask GitHub about some of them, and where nothing answers
+# each question takes its time, so it gets a proxy that refuses at once. What it
+# finds out it notes in its state folder, so it gets a copy of that: a look at
+# the host must leave nothing behind. The subshell gives the copy its own end.
+list_programs() (
+  proxy=http://127.0.0.1:9
+  copy=$(mktemp -d) || exit
+  trap 'chmod -R u+w -- "$copy" 2>/dev/null; rm -rf -- "$copy"' EXIT
+  trap 'exit 130' HUP INT TERM
+  state=$(shdeps_state)
+  mkdir -- "$copy/state" || exit
+  # An update at work there replaces files, and one can vanish under the copy.
+  tries=5
+  while [[ -d $state ]] && ! cp -R -- "$state/." "$copy/state/" 2>/dev/null; do
+    ((--tries)) || exit 1
+    sleep 0.5
+  done
   env -u no_proxy -u NO_PROXY http_proxy=$proxy https_proxy=$proxy all_proxy=$proxy \
-    HTTPS_PROXY=$proxy ALL_PROXY=$proxy \
-    "$(install_dir)/shdeps/shdeps" list 2>/dev/null </dev/null | tail -n +3
-}
+    HTTPS_PROXY=$proxy ALL_PROXY=$proxy SHDEPS_STATE_DIR="$copy/state" \
+    "$(install_dir)/shdeps/shdeps" list >"$copy/list" 2>/dev/null </dev/null || exit
+  tail -n +3 -- "$copy/list"
+)
 
 # This user's tmux and Herdr servers: `<kind> <pid> <start>`. They are found in
 # the process list, because asking a server needs its socket, and starting a
