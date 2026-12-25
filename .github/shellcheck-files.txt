@@ -32,6 +32,11 @@ program	home/.local/lib/dotfiles/doctor.d/lib/dev-common.sh
 program	home/.local/lib/dotfiles/doctor.d/lib/dev-integrations.sh
 program	home/.local/lib/dotfiles/doctor.d/lib/hive-memory.sh
 program	home/.local/lib/dotfiles/doctor.d/lib/nvim-dev.sh
+program	home/.local/lib/dotfiles/dot-offline/host/apply.sh
+program	home/.local/lib/dotfiles/dot-offline/host/common.sh
+program	home/.local/lib/dotfiles/dot-offline/host/follow.sh
+program	home/.local/lib/dotfiles/dot-offline/host/look.sh
+program	home/.local/lib/dotfiles/dot-offline/host/start.sh
 program	home/.local/lib/dotfiles/git-hooks/commit-msg
 program	home/.local/lib/dotfiles/git-hooks/policy.sh
 program	home/.local/lib/dotfiles/git-hooks/pre-applypatch
@@ -108,6 +113,7 @@ program	home/.local/lib/dotfiles/tests/dev/vscode-merges-rerun.sh
 program	home/.local/lib/dotfiles/tests/dev/vscode-merges-setup.sh
 program	home/.local/lib/dotfiles/tests/dev/vscode-merges-units.sh
 program	home/.local/lib/dotfiles/tests/dev/vscode-signature-merges.sh
+program	home/.local/lib/dotfiles/tests/dot-offline-test
 program	home/.local/lib/dotfiles/tests/gh-ci-status-test
 program	home/.local/lib/dotfiles/tests/git-shell-workflows-test
 program	home/.local/lib/dotfiles/tests/githook-test

@@ -1,0 +1,929 @@
+#!/usr/bin/env bash
+# dot-offline-test - update a host without internet from this side.
+#
+# The host is a scratch home on this machine. Stand-ins for ssh, gh, dot and
+# shdeps make a run need no network and no other program of these dotfiles; the
+# host scripts, Git and the checks in between are the real ones.
+
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
+set -o pipefail
+
+# shellcheck source=dev/helpers.sh
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
+
+root=$(_dev_repo_root)/home/.local
+command_path=$root/bin/dot-offline
+host_scripts=$root/lib/dotfiles/dot-offline/host
+
+echo '=== decisions ==='
+if units=$(python3 "$root/lib/dotfiles/tests/dev/dot-offline-units.py" 2>&1); then
+  _pass "unit tests: $(printf '%s\n' "$units" | sed -n 's/^Ran \([0-9]* tests\).*/\1/p')"
+else
+  printf '%s\n' "$units" >&2
+  _fail 'unit tests'
+fi
+
+# The host's side needs Linux. Other systems only send.
+missing_tool=
+for tool in flock setsid sha256sum tar timeout; do
+  PATH=$DOT_TEST_SYSTEM_PATH command -v "$tool" >/dev/null 2>&1 || missing_tool=$tool
+done
+# BusyBox has them, but without the options that the update needs.
+[[ $(PATH=$DOT_TEST_SYSTEM_PATH ps --version 2>&1) == *procps* ]] || missing_tool=${missing_tool:-procps}
+[[ $(PATH=$DOT_TEST_SYSTEM_PATH sha256sum --version 2>&1) == *coreutils* ]] || missing_tool=${missing_tool:-coreutils}
+if [[ $(uname -s) != Linux || -n $missing_tool ]] || _test_on_termux; then
+  echo "SKIP: a host to update needs Linux with util-linux${missing_tool:+ (no $missing_tool)}"
+  _test_summary
+fi
+
+# The programs of the system for this side too: `test/run` offers fewer.
+export PATH=$DOT_TEST_SYSTEM_PATH
+
+fixture=$(_tmpdir)
+stubs=$fixture/stubs
+github=$fixture/github
+sender=$fixture/sender
+host=$fixture/host
+ssh_log=$fixture/ssh.log
+server=
+mkdir -p "$stubs" "$github" "$sender" "$fixture/release"
+git_as_test=(git -c user.name=test -c user.email=test@example.invalid -c init.defaultBranch=main)
+# A fetch can leave Git tidying up in the background, in a folder that this test
+# deletes. Both sides below get this setting too.
+git config --file "$GIT_CONFIG_GLOBAL" maintenance.auto false
+machine=$(uname -m)
+
+# The command under a name in the test's own folder, by which end_all finds it.
+ln -s "$command_path" "$fixture/dot-offline"
+command_path=$fixture/dot-offline
+
+# Nothing of a test may outlive it: no stand-in for a server, no update that goes
+# on by itself after its connection was cut, and above all not the command: without
+# the stand-ins it would find the real ssh. So this waits for the end of them all.
+end_all() {
+  local signal pids tries
+  # shellcheck disable=SC2046 # One word for each process.
+  kill $(jobs -p) 2>/dev/null
+  for signal in TERM KILL; do
+    for ((tries = 0; tries < 50; tries++)); do
+      pids=$(pgrep -f -- "$fixture/" 2>/dev/null | grep -vx "$$")
+      [[ -n $pids ]] || return 0
+      # shellcheck disable=SC2086 # One word for each process.
+      kill -"$signal" $pids 2>/dev/null
+      sleep 0.1
+    done
+  done
+}
+trap 'set -- "$?"; end_all; _cleanup_on_exit "$1"' EXIT
+
+# ------------------------------------------------------------------ stand-ins
+
+# ssh: one host called `box`, whose home is a scratch folder. The file `break`
+# names the step during which the connection ends.
+cat >"$stubs/ssh" <<EOF
+#!/usr/bin/env bash
+control='' mode=run
+printf '%s\n' "\$*" >>"$ssh_log"
+while ((\$#)); do
+  case \$1 in
+    -o) [[ \$2 != ControlPath=* ]] || control=\${2#ControlPath=}; shift 2 ;;
+    -O) mode=leave; shift 2 ;;
+    -Nf) mode=login; shift ;;
+    -G) echo "hostname \$3"; exit ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+name=\$1; shift
+[[ \$name == box* ]] || { echo "ssh: unknown host \$name" >&2; exit 255; }
+case \$mode in
+  login) : >"\$control"; exit ;;
+  leave) rm -f "\$control"; exit ;;
+esac
+run=($(printf '%q ' "${DOT_TEST_ENV_CLEAN[@]}")HOME="$host" USER=me LOGNAME=me LANG=C TMPDIR="$fixture/tmp" PATH="$host/.local/bin:$DOT_TEST_SYSTEM_PATH"
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false bash -c "\$*")
+# What happens on the host between the plan and the start.
+if [[ -s $fixture/meanwhile && \$* == *"tar -xf"* ]]; then
+  . "$fixture/meanwhile"
+fi
+if [[ -s $fixture/break ]]; then
+  if [[ \$* == *"tar -xf"* ]]; then
+    step=send
+  else
+    input=\$(cat)
+    step=\$(sed -n 's/^# dot-offline.host.\([a-z]*\)\.sh .*/\1/p' <<<"\$input" | tail -n 1)
+  fi
+  if [[ \$step == "\$(<"$fixture/break")" ]]; then
+    : >"$fixture/break"
+    case \$step in
+      send) head -c 4096 | "\${run[@]}" ;;
+      look) ;;
+      *) "\${run[@]}" <<<"\$input" | head -c 60 ;;
+    esac
+    exit 255
+  fi
+  [[ \$step == send ]] || exec "\${run[@]}" <<<"\$input"
+fi
+exec "\${run[@]}"
+EOF
+
+# gh: releases below $github/<owner>/<repo>; a repository with a file
+# `unsigned` has no statement of its build.
+cat >"$stubs/gh" <<EOF
+#!/usr/bin/env python3
+import re, sys
+from pathlib import Path
+root, words = Path("$github"), sys.argv[1:]
+if words[:2] == ["attestation", "verify"]:
+    sys.exit((root / words[4] / "unsigned").exists())
+repo, asset = re.fullmatch(r"repos/([^/]+/[^/]+)/releases(?:[?].*|/assets/(.*))", words[-1]).groups()
+if asset:
+    sys.stdout.buffer.write((root / repo / asset).read_bytes())
+else:
+    try:
+        print((root / repo / "releases.json").read_text())
+    except FileNotFoundError:
+        sys.exit("gh: Not Found (HTTP 404)")
+EOF
+# shellcheck disable=SC2016 # Expanded by the stand-in.
+printf '#!/bin/sh\n[ "$1" = fetch ]\n' >"$stubs/dot"
+chmod +x "$stubs"/*
+
+# publish REPO TAG FILE: a release with one file on the stand-in for GitHub.
+publish() {
+  mkdir -p "$github/$1"
+  cp "$3" "$github/$1/"
+  python3 - "$1" "$2" "$3" >"$github/$1/releases.json" <<'EOF'
+import hashlib, json, sys
+from pathlib import Path
+repo, tag, path = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+data = path.read_bytes()
+asset = {
+    "name": path.name, "size": len(data), "digest": "sha256:" + hashlib.sha256(data).hexdigest(),
+    "url": f"https://api.github.com/repos/{repo}/releases/assets/{path.name}",
+}
+print(json.dumps([{"tag_name": tag, "draft": False, "prerelease": False, "assets": [asset]}]))
+EOF
+}
+
+# pack REPO VERSION FOLDER: publish a folder as the build for this system.
+pack() {
+  local archive=$fixture/release/${1#*/}-$2-linux-$machine.tar.gz
+  tar -czf "$archive" -C "$3" .
+  publish "$1" "$2" "$archive"
+}
+
+# The program dot: enough of it for an update, in the order of a real one. It
+# keeps the environment it gets.
+make_dot() {
+  local version=$1 folder=$2 installer=$3
+  mkdir -p "$folder/support"
+  printf 'install_sha256=%s\n' "$installer" >"$folder/support/shdeps.lock"
+  printf '#!/usr/bin/env bash\nversion=%s\n' "$version" >"$folder/dot"
+  cat >>"$folder/dot" <<'EOF'
+state=$HOME/.local/state/dot shdeps=$HOME/.local/share/shdeps/shdeps
+case "$*" in
+  --version) echo "dot $version (config 1)" ;;
+  'init --status')
+    [ ! -e "$HOME/refuse" ] || { cat "$HOME/refuse" >&2; exit 1; }
+    if grep -qs stale "$state/init/completed" ||
+      { [ ! -e "$state/init/completed" ] && grep -qs stale "$state/init/transaction/record"; }; then
+      echo 'dot: client Git directory no longer matches initialization identity' >&2
+      echo 'dot: ~/.dotfiles was replaced or recreated since dot init' >&2
+      exit 1
+    fi ;;
+  'init --yes --branch main https://github.com/cgraf78/dotfiles')
+    [ ! -e "$HOME/no-adopt" ] || exit 1
+    echo fresh >"$state/init/completed" ;;
+  doctor) [ ! -e "$HOME/sick" ] ;;
+  update | 'update -f')
+    env | grep -E '^(TMUX_TMPDIR|DOTFILES_KEEP_SESSIONS|SHDEPS_RELEASE_DIR|DOT_SHDEPS_PRUNE)=' >"$HOME/seen-env"
+    if [ -e "$HOME/locked" ]; then . "$HOME/locked"; rm "$HOME/locked"; exit 75; fi
+    printf 'steer \033[2J the terminal\n'
+    if [ -e "$HOME/hang" ]; then echo hanging; while [ -e "$HOME/hang" ]; do sleep 0.1; done; fi
+    outcome=ok
+    : >"$state/failure"
+    git --git-dir="$HOME/.dotfiles" --work-tree="$HOME" pull -q --ff-only ||
+      { outcome=fail; printf 'item\trepos\tbase\tpull failed\n' >>"$state/failure"; }
+    git -C "$HOME/.dotfiles-extra" pull -q --ff-only || outcome=fail
+    if ! "$shdeps" update >"$state/tools"; then
+      [ $outcome = fail ] || outcome=degraded
+      cat "$state/tools" >>"$state/failure"
+    fi
+    now=$(date +%s)
+    { echo "$now $outcome manual"; cat "$state/failure"; } >"$state/update.last-failure"
+    echo "$now $outcome manual$([ $outcome != degraded ] || echo ' tools')" >"$state/update.last-run"
+    [ $outcome = ok ] ;;
+  *) echo "unexpected: $*" >&2; exit 2 ;;
+esac
+EOF
+  chmod +x "$folder/dot"
+}
+
+# The program shdeps: installs every release of the folder that it is given.
+make_shdeps() {
+  local version=$1 folder=$2
+  mkdir -p "$folder"
+  printf 'installer\n' >"$folder/install.sh"
+  printf '{\n  "tag": "%s"\n}\n' "$version" >"$folder/.shdeps-install.json"
+  printf '#!/usr/bin/env bash\nversion=%s\n' "$version" >"$folder/shdeps"
+  cat >>"$folder/shdeps" <<'EOF'
+share=$HOME/.local/share
+unpack() {
+  rm -rf "$2.new"
+  mkdir -p "$2.new" && tar -xzf "$1" -C "$2.new" && rm -rf "$2" && mv "$2.new" "$2"
+}
+case $1 in
+  version) echo "shdeps $version" ;;
+  list)
+    printf 'NAME METHOD STATUS DETAILS\n---- ------ ------ -------\n'
+    echo 'jq pkg missing'
+    for repo in cgraf78/dot own/tool; do
+      if [ -x "$share/$repo/${repo#*/}" ]; then
+        echo "$repo github:release installed $("$share/$repo/${repo#*/}" --version | cut -d' ' -f2)"
+      else
+        echo "$repo github:release missing"
+      fi
+    done
+    echo "own/tree github:repo $([ -e "$share/own/tree/.git" ] && echo installed || echo missing)" ;;
+  self-update)
+    [ ! -e "$HOME/keep-shdeps" ] || exit 1
+    unpack "$(echo "$SHDEPS_RELEASE_DIR"/cgraf78/shdeps/*/shdeps-*.tar.gz)" "$SHDEPS_DIR" ;;
+  update)
+    (cd "$SHDEPS_RELEASE_DIR" && sha256sum --check --quiet SHA256SUMS) || exit 1
+    for repo in cgraf78/dot own/tool; do
+      for archive in "$SHDEPS_RELEASE_DIR/$repo"/*/*.tar.gz; do
+        [ -f "$archive" ] && [ ! -e "$HOME/refuse-${repo#*/}" ] && unpack "$archive" "$share/$repo"
+      done
+    done
+    if [ -e "$share/own/tree/.git" ]; then
+      git -C "$share/own/tree" pull -q --ff-only
+    else
+      git clone -q https://github.com/own/tree "$share/own/tree"
+    fi || printf 'item\ttools\town/tree\tfailed\n'
+    if [ -e "$HOME/no-setup" ]; then
+      mkdir -p "$HOME/.local/state/shdeps/.pending-posts/own" && : >"$HOME/.local/state/shdeps/.pending-posts/own/tool"
+    fi
+    printf 'item\ttools\tjq\tneeds a package manager\n'
+    exit 1 ;;
+esac
+EOF
+  chmod +x "$folder/shdeps"
+}
+
+make_tool() {
+  mkdir -p "$2"
+  printf '#!/bin/sh\necho "tool %s"\n' "$1" >"$2/tool"
+  chmod +x "$2/tool"
+}
+
+# ------------------------------------------------------------------ both sides
+
+# The repositories as GitHub has them, first as old as the host.
+upstream=$fixture/upstream
+repos=(cgraf78/dotfiles cgraf78/dotfiles-extra own/tree)
+commit() {
+  "${git_as_test[@]}" -C "$1" add -A
+  "${git_as_test[@]}" -C "$1" commit -qm "$2"
+}
+for repo in "${repos[@]}"; do
+  "${git_as_test[@]}" init -q "$upstream/$repo"
+  printf 'old\n' >"$upstream/$repo/content-${repo##*/}"
+done
+mkdir -p "$upstream/cgraf78/dotfiles/.config/shdeps"
+cat >"$upstream/cgraf78/dotfiles/.config/shdeps/10.conf" <<'EOF'
+cgraf78/dot github:release dot
+own/tool    github:release tool
+own/tree    github:repo
+jq          pkg
+EOF
+for repo in "${repos[@]}"; do commit "$upstream/$repo" old; done
+installer=$(printf 'installer\n' | sha256sum | cut -d' ' -f1)
+
+build_host() {
+  local home=$fixture/host-master base
+  base=(git --git-dir="$home/.dotfiles")
+  mkdir -p "$home/.local/bin" "$home/.local/state/dot" "$home/.local/share/own"
+  git clone -q --bare "$upstream/cgraf78/dotfiles" "$home/.dotfiles"
+  git clone -q "$upstream/cgraf78/dotfiles-extra" "$home/.dotfiles-extra"
+  git clone -q --depth 1 "file://$upstream/own/tree" "$home/.local/share/own/tree"
+  "${base[@]}" config core.bare false
+  "${base[@]}" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+  "${base[@]}" fetch -q origin
+  "${base[@]}" branch -q --set-upstream-to=origin/main main
+  "${base[@]}" --work-tree="$home" checkout -q -f
+  "${base[@]}" config core.worktree "$host"
+  "${base[@]}" config remote.origin.url https://github.com/cgraf78/dotfiles
+  git -C "$home/.dotfiles-extra" config remote.origin.url git@github.com:cgraf78/dotfiles-extra.git
+  git -C "$home/.local/share/own/tree" config remote.origin.url https://github.com/own/tree
+  make_dot 1.0 "$home/.local/share/cgraf78/dot" "$installer"
+  make_shdeps 1.0 "$home/.local/share/shdeps"
+  make_tool 1.0 "$home/.local/share/own/tool"
+  ln -s "$host/.local/share/cgraf78/dot/dot" "$home/.local/bin/dot"
+  printf 'x\textra\n' >"$home/.local/state/dot/overlay-links"
+  printf '100 ok manual\n' >"$home/.local/state/dot/update.last-run"
+}
+build_host
+cp "$GIT_CONFIG_GLOBAL" "$sender/.gitconfig"
+
+# The host's own process list: all of this machine, except for servers of
+# whoever runs this test.
+cat >"$fixture/host-master/.local/bin/ps" <<EOF
+#!/bin/sh
+PATH=$DOT_TEST_SYSTEM_PATH ps "\$@" | grep -v -e 'tmux: server' -e herdr
+case "\$*" in *comm=*) cat "$fixture/servers" ;; esac
+EOF
+chmod +x "$fixture/host-master/.local/bin/ps"
+# shellcheck disable=SC2016 # For the host's shell.
+echo 'PATH=$HOME/.local/bin:$PATH' >"$fixture/host-master/.bash_profile"
+
+# A fresh copy of that host.
+new_host() {
+  rm -rf "${host:?}" "${fixture:?}/tmp"
+  cp -a "$fixture/host-master" "$host"
+  mkdir -p "$fixture/tmp"
+  : >"$fixture/break"
+  : >"$fixture/meanwhile"
+  : >"$fixture/servers"
+  : >"$ssh_log"
+}
+
+for repo in "${repos[@]}"; do
+  printf 'new\n' >"$upstream/$repo/content-${repo##*/}"
+  commit "$upstream/$repo" new
+done
+make_dot 2.0 "$fixture/new/dot" "$installer"
+make_shdeps 2.0 "$fixture/new/shdeps"
+make_tool 2.0 "$fixture/new/tool"
+pack cgraf78/dot 2.0 "$fixture/new/dot"
+pack cgraf78/shdeps 2.0 "$fixture/new/shdeps"
+pack own/tool 2.0 "$fixture/new/tool"
+
+git clone -q --bare "$upstream/cgraf78/dotfiles" "$sender/.dotfiles"
+git clone -q "$upstream/cgraf78/dotfiles-extra" "$sender/.dotfiles-extra"
+for repo in dotfiles dotfiles-extra; do
+  git -C "$sender/.$repo" config remote.origin.url "https://github.com/cgraf78/$repo"
+  git -C "$sender/.$repo" update-ref refs/remotes/origin/main refs/heads/main
+done
+
+# update ARGUMENT...: run the command as its user; sets $output and $code. With
+# $answer set, it runs on a terminal, and that is the answer to its question.
+update() {
+  local -a terminal=()
+  [[ -z ${answer+x} ]] || terminal=(python3 "$fixture/answer.py" "$answer")
+  code=0
+  output=$("${DOT_TEST_ENV_CLEAN[@]}" HOME="$sender" LANG=C.UTF-8 PATH="$stubs:$PATH" TMPDIR="$fixture" \
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$upstream/.insteadOf" GIT_CONFIG_VALUE_0=https://github.com/ \
+    ${terminal[@]+"${terminal[@]}"} "$command_path" "$@" 2>&1 </dev/null) || code=$?
+}
+cat >"$fixture/answer.py" <<'EOF'
+import os, pty, sys
+seen, answer = b"", sys.argv[1].encode() + b"\n"
+def read(fd):
+    global seen, answer
+    data = os.read(fd, 4096)
+    seen += data
+    if answer and b"[y/N]" in seen:
+        os.write(fd, answer)
+        answer = b""
+    return data
+status = pty.spawn(sys.argv[2:], read, lambda fd: b"")
+sys.exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 1)
+EOF
+last_line() { printf '%s\n' "$output" | tail -n 1 | tr -d '\r'; }
+
+# Every file and link of the host, to see any change. A login shell may write
+# files into the home, and those say nothing about this tool.
+new_host
+"${DOT_TEST_ENV_CLEAN[@]}" HOME="$host" PATH="$DOT_TEST_SYSTEM_PATH" bash -lc true </dev/null >/dev/null 2>&1
+login_files=$(diff -rq "$fixture/host-master" "$host" | sed -n "s|^Only in $host: ||p")
+snapshot() {
+  (cd "$host" && find . \( -type f -exec cksum {} + \) -o \( -type l -exec readlink {} + \) | sort) |
+    grep -v -F -e '/nothing/' ${login_files:+-e "$login_files"}
+}
+version_of() { "$host/.local/share/$1" "$2" | cut -d' ' -f2; }
+versions() {
+  printf '%s ' "$(<"$host/content-dotfiles")" "$(<"$host/.dotfiles-extra/content-dotfiles-extra")" \
+    "$(<"$host/.local/share/own/tree/content-tree")" "$(version_of cgraf78/dot/dot --version)" \
+    "$(version_of shdeps/shdeps version)"
+  version_of own/tool/tool --version
+}
+old='old old old 1.0 1.0 1.0'
+new='new new new 2.0 2.0 2.0'
+
+echo '=== a normal update ==='
+new_host
+snapshot >"$fixture/before"
+update -n box
+_assert_exit 'a dry run succeeds' 0 "$code"
+_assert_contains 'a dry run names the changes' 'own/tool: 1.0 -> 2.0' "$output"
+_assert_eq 'a dry run ends with its own word' 'box: dry run; changes are waiting' "$(last_line)"
+_assert_eq 'a dry run changes nothing on the host' "" "$(snapshot | diff "$fixture/before" -)"
+
+update box
+_assert_exit 'an update succeeds' 0 "$code"
+_assert_eq 'an update says what still waits' 'box: updated; waiting: jq' "$(last_line)"
+_assert_eq 'everything is new' "$new" "$(versions)"
+seen_env=$(<"$host/seen-env")
+_assert_contains 'no program of the update can reach a tmux server' 'TMUX_TMPDIR=/dev/null' "$seen_env"
+_assert_contains 'the configuration is not loaded into servers' 'DOTFILES_KEEP_SESSIONS=1' "$seen_env"
+_assert_not_contains 'without a server, cleaning up is left to dot' 'DOT_SHDEPS_PRUNE' "$seen_env"
+_assert_eq 'the run folder is gone' lock "$(ls -A "$host/.cache/dot-offline")"
+_assert_not_contains 'no redirect stays in a Git config' insteadof \
+  "$(git --git-dir="$host/.dotfiles" config --list)"
+_assert_contains 'the connection carries no tunnel of the user' 'ClearAllForwardings=yes' "$(<"$ssh_log")"
+_assert_contains 'without a terminal ssh asks nothing' 'BatchMode=yes' "$(<"$ssh_log")"
+_assert_contains 'the last thing is to log out' '-O exit' "$(tail -n 1 "$ssh_log")"
+_assert_contains 'the host cannot steer the terminal' 'steer ?[2J the terminal' "$output"
+
+snapshot >"$fixture/before"
+update box
+_assert_exit 'a second run succeeds' 0 "$code"
+_assert_eq 'a second run has nothing to do' 'box: nothing to do; waiting: jq' "$(last_line)"
+_assert_contains 'a second run says how the last one ended' 'was complete.' "$output"
+_assert_eq 'a second run changes nothing' "" "$(snapshot | diff "$fixture/before" -)"
+
+new_host
+touch "$host/locked"
+# The login shell of the host makes the pause between two tries short.
+echo 'sleep() { command sleep 0.1; }; export -f sleep' >>"$host/.bash_profile"
+update box
+_assert_contains 'an update that finds dot locked says so' 'another dot update is running here' "$output"
+_assert_eq 'an update that finds dot locked tries again' "$new" "$(versions)"
+
+# While it waits, somebody can start a server.
+new_host
+echo "echo '$$ tmux: server' >'$fixture/servers'" >"$host/locked"
+echo 'sleep() { command sleep 0.1; }; export -f sleep' >>"$host/.bash_profile"
+update box
+_assert_contains 'nothing is cleaned up beside a server that is new' 'DOT_SHDEPS_PRUNE=never' "$(<"$host/seen-env")"
+
+# One that never gets its turn has learned nothing about the programs.
+new_host
+touch "$host/locked"
+echo 'export DOT_OFFLINE_LOCK_WAIT=0' >>"$host/.bash_profile"
+update box
+_assert_contains 'an update that dot never let in fails' 'dot update did not run (exit 75)' "$output"
+update box
+_assert_eq 'after that all programs are sent again' "$new" "$(versions)"
+
+# What the origin of a current repository has must not change by a fetch: no
+# branch of the user turns up there, and none that nobody asked about goes.
+new_host
+update box
+for dir in "$host/.dotfiles-extra" "$host/.local/share/own/tree"; do
+  git -C "$dir" branch unpushed
+  git -C "$dir" update-ref refs/remotes/origin/other HEAD
+  git -C "$dir" config fetch.prune true
+done
+make_tool 3.0 "$fixture/newer"
+pack own/tool 3.0 "$fixture/newer"
+update box
+_assert_eq 'one program alone is updated' 'new new new 2.0 2.0 3.0' "$(versions)"
+for dir in "$host/.dotfiles-extra" "$host/.local/share/own/tree"; do
+  _assert_eq "the branches of the origin stay: ${dir##*/}" 'origin/main origin/other' \
+    "$(git -C "$dir" for-each-ref --format='%(refname:short)' refs/remotes | grep / | sort | xargs)"
+done
+pack own/tool 2.0 "$fixture/new/tool"
+
+# A program that a login leaves behind keeps its output open. TMUX_TMPDIR tells
+# the logins that the update tries from those of the connection.
+# shellcheck disable=SC2016 # For the host's shell.
+in_check='[[ ${TMUX_TMPDIR:-} == /dev/null ]]'
+new_host
+echo "! $in_check || sleep 300 &" >>"$host/.bash_profile"
+SECONDS=0
+update box
+_assert_exit 'an update does not wait for what a login leaves behind' 0 "$code"
+if ((SECONDS < 200)); then
+  _pass 'the update ended before what the login left behind'
+else
+  _fail "the update waited for what a login left behind (${SECONDS}s)"
+fi
+new_host
+echo "! $in_check || exit 3" >>"$host/.bash_profile"
+update box
+_assert_exit 'a login that fails after the update fails the run' 1 "$code"
+_assert_contains 'the failed login is named' 'a new bash login shell fails' "$output"
+
+new_host
+sed -i '1i printf "a greeting without an end "' "$host/.bash_profile"
+update box
+_assert_exit 'a greeting does not get in the way' 0 "$code"
+
+new_host
+touch "$host/no-setup"
+update box
+_assert_eq 'a program whose setup failed is named' 'box: updated; waiting: jq, own/tool' "$(last_line)"
+_assert_contains 'and what to do about it' 'own/tool: its setup is not complete' "$(
+  update box
+  echo "$output"
+)"
+
+# Only an update that looks at everything again can tell that a problem is gone.
+new_host
+touch "$host/sick"
+update box
+update box
+_assert_exit 'a problem that is still there is no success' 1 "$code"
+# One that stops before it begins does not make the problem go away.
+echo "echo '$$ tmux: server' >'$fixture/servers'" >"$fixture/meanwhile"
+update box
+_assert_exit 'an update stops because of a new server' 3 "$code"
+: >"$fixture/meanwhile"
+: >"$fixture/servers"
+update box
+_assert_exit 'the problem is still known after that' 1 "$code"
+rm "$host/sick"
+update box
+_assert_exit 'the update after that succeeds' 0 "$code"
+_assert_contains 'the problem is what it tries again' 'tried again: dot doctor reports problems' "$output"
+update box
+_assert_eq 'and then there is nothing to do' 'box: nothing to do; waiting: jq' "$(last_line)"
+
+echo '=== more than one host ==='
+new_host
+mkdir -p "$sender/.config/dot-offline"
+hosts_file=$sender/.config/dot-offline/hosts
+printf '# my hosts\nunknown\nbox\n' >"$hosts_file"
+update
+_assert_exit 'one failed host makes the command fail' 1 "$code"
+_assert_contains 'the failed host is named' 'unknown: FAILED; cannot log in to unknown' "$output"
+_assert_eq 'the next host is updated all the same' "$new" "$(versions)"
+rm "$hosts_file"
+update
+_assert_exit 'without a host and a list the command explains itself' 2 "$code"
+
+echo '=== questions ==='
+new_host
+printf 'box  Check it first.\n' >"$hosts_file"
+snapshot >"$fixture/before"
+update
+_assert_exit 'a host with a note needs a terminal' 3 "$code"
+_assert_contains 'the note is shown' 'Your note for box: Check it first.' "$output"
+for answer in n '' yesterday; do
+  update
+  _assert_exit "the answer '$answer' means no" 3 "$code"
+done
+_assert_eq 'nothing has changed after that' "" "$(snapshot | diff "$fixture/before" -)"
+answer=y
+update
+_assert_exit 'yes means yes' 0 "$code"
+_assert_contains 'on a terminal ssh may ask' 'BatchMode=no' "$(<"$ssh_log")"
+_assert_eq 'the host is updated after the answer' "$new" "$(versions)"
+unset answer
+# A name that only DNS knows says nothing about the list; the host itself does.
+printf '%s  Check it first.\n' "$(uname -n)" >"$hosts_file"
+new_host
+update box.elsewhere
+_assert_exit 'a note is found by what the host calls itself' 3 "$code"
+rm "$hosts_file"
+
+# Any process will do as a server, if the process list calls it one.
+new_host
+sleep 300 &
+server=$!
+echo "$server tmux: server tmux new-session" >"$fixture/servers"
+update box
+_assert_exit 'a running server needs a terminal' 3 "$code"
+_assert_contains 'the server is shown' "tmux server $server:" "$output"
+answer=y
+update box
+_assert_exit 'an update beside a server succeeds' 0 "$code"
+_assert_contains 'nothing is cleaned up while a server runs' 'DOT_SHDEPS_PRUNE=never' "$(<"$host/seen-env")"
+_assert_exit 'the server still runs' 0 "$(
+  kill -0 "$server"
+  echo $?
+)"
+kill "$server"
+# A pane ends during the update, and the update has a session of its own.
+new_host
+bash -c 'sleep 300 & echo $! >"$0"; sleep 301 & wait; wait' "$fixture/pane" &
+server=$!
+until [[ -s $fixture/pane ]]; do sleep 0.1; done
+echo "$server tmux: server tmux new-session" >"$fixture/servers"
+touch "$host/hang"
+(
+  for _ in {1..300}; do
+    grep -qs hanging "$host/.local/state/dot-offline"/log.* && break
+    sleep 0.1
+  done
+  pid=$(pgrep -o -f "$host/.cache/dot-offline/run[.][^/]*/apply.sh")
+  ps -o pid=,sid= -p "$pid" | awk '{ print $1 == $2 ? "own" : "shared" }' >"$fixture/session"
+  kill "$(<"$fixture/pane")"
+  rm "$host/hang"
+) &
+watcher=$!
+update box
+_assert_exit 'a pane that ends during the update fails the run' 1 "$code"
+_assert_contains 'the ended pane is named' "a pane of server $server ended" "$output"
+wait "$watcher"
+_assert_eq 'the update does not depend on the connection' own "$(<"$fixture/session")"
+pkill -P "$server"
+wait "$server" 2>/dev/null
+sleep 300 &
+server=$!
+# The server ends during the update: that must not go by unnoticed.
+new_host
+echo "$server tmux: server tmux new-session" >"$fixture/servers"
+touch "$host/hang"
+(
+  for _ in {1..300}; do
+    grep -qs hanging "$host/.local/state/dot-offline"/log.* && break
+    sleep 0.1
+  done
+  kill "$server"
+  rm "$host/hang"
+) &
+update box
+_assert_exit 'a server that ends during the update fails the run' 1 "$code"
+_assert_contains 'the ended server is named' "the tmux server $server no longer runs" "$output"
+wait
+server=
+unset answer
+
+echo '=== changes after the plan ==='
+# meanwhile NAME REASON COMMANDS: something happens there before the files arrive.
+meanwhile() {
+  new_host
+  printf 'host=%q\n%s\n' "$host" "$3" >"$fixture/meanwhile"
+  update box
+  _assert_exit "$1: the update stops" 3 "$code"
+  _assert_contains "$1: the reason is given" "$2" "$output"
+  _assert_not_contains "$1: nothing was installed" 2.0 "$(versions)"
+}
+# shellcheck disable=SC2016 # For the stand-in for ssh.
+meanwhile 'a new edit' 'the base repository has new edits' 'echo edit >>"$host/content-dotfiles"'
+# shellcheck disable=SC2016
+meanwhile 'a new commit' 'the extra repository moved' \
+  'git -C "$host/.dotfiles-extra" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m own'
+meanwhile 'a new server' 'a tmux server was started' "echo '$$ tmux: server' >'$fixture/servers'"
+
+echo '=== repairs ==='
+# A home whose record names another ~/.dotfiles than the one that is there.
+replaced_host() {
+  new_host
+  mkdir -p "$(dirname "$host/.local/state/dot/init/$1")"
+  printf '%s\n' stale "phase=complete" "git_dir=$host/.dotfiles" git_dev=1 git_ino=1 branch=main \
+    origin=https://github.com/cgraf78/dotfiles >"$host/.local/state/dot/init/$1"
+}
+records() { compgen -G "$host/.local/state/dot-offline/init-*"; }
+for repair in adopt:completed reinit:transaction/record; do
+  option=--${repair%:*} record=${repair#*:}
+  replaced_host "$record"
+  snapshot >"$fixture/before"
+  update box
+  _assert_exit "$option is not used unasked" 3 "$code"
+  _assert_contains "$option is offered" "it needs $option" "$output"
+  _assert_eq "without $option nothing changes" "" "$(snapshot | diff "$fixture/before" -)"
+  update "$option" box
+  _assert_exit "$option brings the host up to date" 0 "$code"
+  _assert_eq "after $option everything is new" "$new" "$(versions)"
+  _assert_contains "$option keeps the old record" "init-${record%/*}." "$(records)"
+done
+# The update is told to end while the records are out of their place.
+replaced_host completed
+cat >"$host/.local/bin/mv" <<EOF
+#!/bin/sh
+PATH=$DOT_TEST_SYSTEM_PATH
+mv "\$@"
+case "\$*" in *init-completed*) kill -TERM "\$PPID" ;; esac
+EOF
+chmod +x "$host/.local/bin/mv"
+update --adopt box
+rm "$host/.local/bin/mv"
+_assert_exit 'an update that ends in the middle of a repair fails' 1 "$code"
+_assert_contains 'the record is back' stale "$(<"$host/.local/state/dot/init/completed")"
+replaced_host completed
+touch "$host/no-adopt"
+update --adopt box
+_assert_exit 'a host that dot does not adopt fails' 1 "$code"
+_assert_contains 'its old record is back' stale "$(<"$host/.local/state/dot/init/completed")"
+_assert_eq 'and nothing says that it was kept' "" "$(records)"
+
+echo '=== limits of a host ==='
+new_host
+printf '#!/bin/sh\necho x; echo "x x x 1000 x x"\n' >"$host/.local/bin/df"
+chmod +x "$host/.local/bin/df"
+update box
+_assert_exit 'a host without space is left alone' 3 "$code"
+_assert_contains 'the needed space is named' 'it has 1.0 MB of free space, and the update needs' "$output"
+new_host
+printf '#!/bin/sh\nexit 1\n' >"$host/.local/bin/ps"
+update box
+_assert_exit 'a host whose servers cannot be listed is left alone' 3 "$code"
+_assert_contains 'what it lacks is named' 'it lacks procps' "$output"
+new_host
+printf '#!/bin/sh\necho b true\n' >"$host/.local/bin/busctl"
+chmod +x "$host/.local/bin/busctl"
+echo follow >"$fixture/break"
+update box
+_assert_contains 'a host that ends programs at logout is named' 'keep this connection open' "$output"
+
+echo '=== damaged or missing pieces ==='
+refused() {
+  _assert_exit "$1: the host is left alone" 3 "$code"
+  _assert_contains "$1: the reason is given" "$2" "$output"
+  _assert_eq "$1: the old programs stay" "$old" "$(versions)"
+}
+
+new_host
+touch "$github/cgraf78/dot/unsigned"
+rm -rf "$sender/.cache"
+update box
+refused 'dot without a statement of its build' 'no valid build statement'
+rm "$github/cgraf78/dot/unsigned"
+
+new_host
+tool_archive=tool-2.0-linux-$machine.tar.gz
+echo x >>"$github/own/tool/$tool_archive"
+rm -rf "$sender/.cache"
+update box
+_assert_exit 'a damaged program does not stop the others' 0 "$code"
+_assert_contains 'a damaged program is named' "own/tool: stays at 1.0; $tool_archive does not match" "$output"
+_assert_eq 'a damaged program stays old' 'new new new 2.0 2.0 1.0' "$(versions)"
+pack own/tool 2.0 "$fixture/new/tool"
+
+new_host
+make_dot 2.0 "$fixture/other" 0000
+pack cgraf78/dot 2.0 "$fixture/other"
+update box
+refused 'dot and shdeps that do not fit' 'do not fit together'
+
+new_host
+cp -R "$fixture/new/dot" "$fixture/dead"
+printf '#!/bin/sh\nexit 1\n' >"$fixture/dead/dot"
+pack cgraf78/dot 2.0 "$fixture/dead"
+update box
+refused 'a new dot that does not start' 'the new dot does not start here'
+pack cgraf78/dot 2.0 "$fixture/new/dot"
+
+new_host
+touch "$host/keep-shdeps"
+update box
+refused 'a shdeps that cannot be replaced' 'shdeps could not be updated'
+
+new_host
+touch "$host/refuse-tool"
+update box
+_assert_exit 'a program that does not take its release fails the run' 1 "$code"
+_assert_contains 'that program is named' 'own/tool did not get 2.0; it is 1.0' "$output"
+update box
+_assert_contains 'it gets a second chance' 'own/tool did not get 2.0; it is 1.0' "$output"
+update box
+_assert_eq 'after that its release is not sent again' 'box: nothing to do; waiting: own/tool, jq' "$(last_line)"
+
+new_host
+touch "$host/sick"
+update box
+_assert_exit 'problems of dot doctor fail the run' 1 "$code"
+_assert_contains 'dot doctor is named' 'dot doctor reports problems' "$output"
+
+echo '=== interruptions ==='
+for step in look send start; do
+  new_host
+  echo "$step" >"$fixture/break"
+  update box
+  _assert_exit "a connection lost during $step fails" 1 "$code"
+  # What was started goes on by itself, and removes its files at its end.
+  for _ in {1..600}; do
+    [[ $step == start && -n $(compgen -G "$host/.cache/dot-offline/run.*") ]] || break
+    sleep 0.1
+  done
+  update box
+  _assert_exit "after a connection lost during $step the next run succeeds" 0 "$code"
+  _assert_eq "after a connection lost during $step everything is new" "$new" "$(versions)"
+  _assert_not_contains "after a connection lost during $step nothing is left" run. \
+    "$(ls -A "$host/.cache/dot-offline")"
+done
+new_host
+echo follow >"$fixture/break"
+update box
+_assert_exit 'a connection lost while watching is taken up again' 0 "$code"
+_assert_contains 'the interruption is mentioned' 'connection lost; trying again' "$output"
+_assert_contains 'the end of the log is shown' '==> Done: ok' "$output"
+_assert_eq 'no line of the log is shown twice' 1 "$(grep -c '==> dot update' <<<"$output")"
+
+# The machine goes down when everything is installed but dot is not done yet.
+new_host
+update box
+make_tool 3.0 "$fixture/newer"
+pack own/tool 3.0 "$fixture/newer"
+touch "$host/hang"
+(
+  for _ in {1..600}; do
+    grep -qs hanging "$host/.local/state/dot-offline"/log.* && break
+    sleep 0.1
+  done
+  pkill -KILL -f "$host/.cache/dot-offline/run[.]"
+) &
+update box
+wait
+rm -f "$host/hang"
+_assert_exit 'an update that was killed fails' 1 "$code"
+rm -rf "$host/.local/share/own/tool"
+cp -R "$fixture/newer" "$host/.local/share/own/tool"
+update box
+_assert_contains 'the next run knows that it was cut off' 'tried again: the update was cut off' "$output"
+_assert_exit 'and completes it' 0 "$code"
+pack own/tool 2.0 "$fixture/new/tool"
+
+# This side is told to end while the host works.
+new_host
+touch "$host/hang"
+(
+  for _ in {1..600}; do
+    grep -qs hanging "$host/.local/state/dot-offline"/log.* && break
+    sleep 0.1
+  done
+  pkill -TERM -f "$command_path box"
+  sleep 1
+  rm "$host/hang"
+) &
+update box
+_assert_exit 'a polite kill ends the command' 130 "$code"
+_assert_contains 'it says that the update goes on' 'goes on by itself' "$output"
+_assert_contains 'and logs out' '-O exit' "$(tail -n 1 "$ssh_log")"
+wait
+for _ in {1..600}; do
+  [[ -n $(compgen -G "$host/.cache/dot-offline/run.*") ]] || break
+  sleep 0.1
+done
+update box
+_assert_eq 'the update did go on' 'box: nothing to do; waiting: jq' "$(last_line)"
+
+# A pull that was cut off by a full disk leaves this behind.
+new_host
+mkdir "$host/.dotfiles/rebase-merge"
+touch -d '1 hour ago' "$host/.dotfiles/rebase-merge"
+update box
+_assert_exit 'the remains of a pull are removed' 0 "$code"
+_assert_eq 'after that everything is new' "$new" "$(versions)"
+
+echo '=== a host in the middle of something ==='
+blocked() {
+  snapshot >"$fixture/before"
+  update box
+  _assert_exit "$1: the host is left alone" 3 "$code"
+  _assert_contains "$1: the reason is given" "$2" "$output"
+  _assert_eq "$1: nothing has changed" "" "$(snapshot | diff "$fixture/before" -)"
+}
+new_host
+echo edit >>"$host/content-dotfiles"
+blocked 'an edited file' 'its base repository has uncommitted changes'
+new_host
+# One that was killed early can hold edits that nothing else names.
+mkdir "$host/.dotfiles/rebase-merge"
+git --git-dir="$host/.dotfiles" rev-parse HEAD >"$host/.dotfiles/rebase-merge/autostash"
+blocked 'a rebase that put edits aside' 'its base repository is in the middle of a rebase'
+new_host
+echo damaged >"$host/.dotfiles-extra/.git/HEAD"
+blocked 'a repository that Git cannot read' 'Git cannot read its extra repository'
+new_host
+echo damaged >"$host/.dotfiles-extra/.git/index"
+blocked 'a repository whose edits cannot be told' 'Git cannot read its extra repository'
+new_host
+touch "$host/.dotfiles/MERGE_HEAD"
+blocked 'a merge' 'its base repository is in the middle of a merge'
+new_host
+"${git_as_test[@]}" -C "$host/.dotfiles-extra" commit -q --allow-empty -m own
+blocked 'a commit of its own' 'its extra repository has commits of its own'
+new_host
+printf 'x\textra\ny\tsecret\n' >"$host/.local/state/dot/overlay-links"
+git clone -q "$upstream/cgraf78/dotfiles-extra" "$host/.dotfiles-secret"
+blocked 'an overlay that is not here' 'is not installed here'
+new_host
+echo 'dot: something else' >"$host/refuse"
+blocked 'a dot that does not work' 'dot does not work there'
+_assert_contains 'the own words of dot are shown' 'dot: something else' "$output"
+new_host
+rm "$host/.local/bin/dot"
+blocked 'no dotfiles' 'dotfiles are not installed there'
+new_host
+mkdir -p "$host/.cache/dot-offline"
+exec 8>>"$host/.cache/dot-offline/lock"
+flock 8
+blocked 'another run' 'another dot-offline update is at work there'
+exec 8>&-
+
+echo '=== the host checks what arrived ==='
+new_host
+arrived=$host/.cache/dot-offline/run.x
+mkdir -p "$arrived"
+echo "touch '$host/started'" >"$arrived/apply.sh"
+(cd "$arrived" && sha256sum apply.sh) >"$fixture/SUMS"
+mv "$fixture/SUMS" "$arrived/SUMS"
+start() {
+  "${DOT_TEST_ENV_CLEAN[@]}" HOME="$host" PATH="$DOT_TEST_SYSTEM_PATH" \
+    bash -c "$(cat "$host_scripts/common.sh" "$host_scripts/start.sh")" start x "$1" 2>&1
+}
+sums=$(sha256sum <"$arrived/SUMS" | cut -d' ' -f1)
+_assert_contains 'a wrong list is refused' 'the list of checksums arrived damaged' "$(start 0000)"
+touch "$arrived/extra"
+_assert_contains 'a file that is not in the list is refused' 'more files arrived than were sent' "$(start "$sums")"
+rm "$arrived/extra"
+echo x >>"$arrived/apply.sh"
+_assert_contains 'a damaged file is refused' 'some files arrived damaged' "$(start "$sums")"
+_assert_file_missing 'none of these started an update' "$host/started"
+
+_test_summary
