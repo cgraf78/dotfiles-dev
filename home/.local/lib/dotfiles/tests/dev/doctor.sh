@@ -29,7 +29,7 @@ dot_dev_doctor_test() {
   local grok_compat_path reg_home reg_bin reg_path reg_count python_bin hook
   local pi_extensions pi_file pi_case pi_expected pi_bin
   local oc_config oc_deny oc_data oc_file oc_project
-  local hooks_home nvim_dev_home module_path
+  local hooks_home nvim_dev_home module_path nvim_ask nvim_ask_bin answer
   local registration_def real_nvim nvim_head
   local nvim_home nvim_calls started real_home real_bin real_tmp git_log
   local before_snapshot
@@ -1245,6 +1245,39 @@ LUA
     'configured' "$result"
   _assert_contains 'Nvim dev doctor skips the policy query without nvim' \
     $'skip\tnvim LSP fallback policy\tnvim not installed' "$result"
+  # A Mac can refuse to start Neovim, and shows a dialog when somebody tries. The
+  # editor overlay asks first.
+  nvim_ask=$nvim_dev_home/.config/shdeps/hooks.d/neovim/start.sh
+  nvim_ask_bin=$(_tmpdir)
+  mkdir -p "${nvim_ask%/*}"
+  printf '#!/bin/sh\necho started >>%q\nexit 1\n' "$nvim_ask_bin/started" >"$nvim_ask_bin/nvim"
+  printf '#!/bin/sh\nshift 3\nexec "$@"\n' >"$nvim_ask_bin/timeout"
+  chmod +x "$nvim_ask_bin/nvim" "$nvim_ask_bin/timeout"
+  mkdir -p "$nvim_dev_home/.local/share/nvim/lazy/lazy.nvim"
+  for answer in 'return 2' 'return 3' 'return 0' older; do
+    if [[ $answer == older ]]; then
+      echo : >"$nvim_ask"
+    else
+      echo "_neovim_may_launch() { $answer; }" >"$nvim_ask"
+    fi
+    rm -f "$nvim_ask_bin/started"
+    result=$(
+      unset XDG_DATA_HOME
+      OSTYPE=darwin25 HOME="$nvim_dev_home" PATH="$nvim_ask_bin:$PATH" _doctor_records _dr_check_nvim_dev
+    )
+    case $answer in
+      'return 0' | older)
+        _assert_contains "Nvim dev doctor queries a Neovim that may start: $answer" started \
+          "$(cat "$nvim_ask_bin/started" 2>/dev/null)"
+        ;;
+      *)
+        _assert_contains "Nvim dev doctor leaves out one that may not: $answer" \
+          $'skip\tnvim LSP fallback policy\tnvim may not start yet' "$result"
+        _assert_eq 'Nvim dev doctor does not start it' '' "$(cat "$nvim_ask_bin/started" 2>/dev/null)"
+        ;;
+    esac
+  done
+  rm "$nvim_ask"
   rm "$nvim_dev_home/.config/nvim/lua/plugins/linting.lua"
   result=$(HOME="$nvim_dev_home" PATH="$reg_bin" _doctor_records _dr_check_nvim_dev)
   _assert_contains 'Nvim dev doctor warns about a missing module, as core does' \
