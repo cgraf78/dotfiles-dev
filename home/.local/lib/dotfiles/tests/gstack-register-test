@@ -30,7 +30,7 @@ dot_hook_source() {
 agent_state=''
 _dot_agent_load() {
   REPLY=clobbered
-  [[ $agent_state != unreadable ]]
+  [[ $agent_state != unreadable* ]]
 }
 _dot_agent_presence() {
   case " $agent_state " in
@@ -76,7 +76,7 @@ mkdir -p "$fixture_home/.local/share/garrytan/gstack" "$mock_bin"
 cat >"$mock_bin/gstack-register" <<'SH'
 #!/usr/bin/env bash
 : "${DOT_TEST_GSTACK_REGISTER_LOG:?}"
-printf '%s\n' "$*${GSTACK_REGISTER_CLAUDE:+ claude=$GSTACK_REGISTER_CLAUDE}" \
+printf '%s\n' "$*${GSTACK_REGISTER_CLAUDE:+ claude=$GSTACK_REGISTER_CLAUDE}${GSTACK_REGISTER_GONE:+ gone=$GSTACK_REGISTER_GONE}" \
   >>"$DOT_TEST_GSTACK_REGISTER_LOG"
 exit "${DOT_TEST_GSTACK_REGISTER_STATUS:-0}"
 SH
@@ -153,6 +153,27 @@ ln -s "$readers/nowhere" "$readers/80-other.txt"
 _claude_case 'an unreadable list keeps it' 'claude=gone' keep
 _claude_case 'a present reader wins over an unreadable list' 'claude=present' yes
 rm -f "$readers/80-other.txt"
+
+# Only an agent that is gone for good loses its skills.
+_gone_case() {
+  agent_state=$2
+  : >"$call_log"
+  merge
+  _assert_file_content "gstack gone agents: $1" "sync claude=keep$3" "$call_log"
+}
+for agent in codex grok muse opencode pi; do
+  _gone_case "$agent is named when it is gone" "$agent=gone" " gone=$agent"
+  _gone_case "$agent is not named after one miss" "$agent=missing" ''
+  _gone_case "$agent is not named while it is present" "$agent=present" ''
+done
+_gone_case 'every gone agent is named' 'codex=gone muse=missing pi=gone' ' gone=codex pi'
+_gone_case 'other agents are not named' 'other=gone' ''
+_gone_case 'an unsure answer names nobody' '' ''
+agent_state='unreadable codex=gone'
+: >"$call_log"
+merge
+_assert_file_content "gstack gone agents: an unreadable agent table names nobody" \
+  "sync claude=keep" "$call_log"
 
 # Partial installs and isolated merge-hook runs may not have exposed the
 # provider command. The upstream post hook remains the authoritative first
