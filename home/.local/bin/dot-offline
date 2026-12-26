@@ -7,9 +7,7 @@ from pathlib import Path
 # The library is found through the real file, because this one is a link. Its
 # folder is a repository, where compiled files would be litter.
 sys.dont_write_bytecode = True
-sys.path.insert(
-    0, str(Path(__file__).resolve().parent.parent / "lib" / "dotfiles" / "dot-offline")
-)
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib" / "dotfiles" / "dot-offline"))
 
 from dot_offline.cli import main  # noqa: E402
 
