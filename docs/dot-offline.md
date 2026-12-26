@@ -61,6 +61,10 @@ Downloads stay in `~/.cache/dot-offline` until no run has used them for 30 days,
 so the next host needs none. A release that had no effect twice is not sent
 again; the next one is. A program that is newer there stays.
 
+Neovim and eza come from the newest release too, but through hooks that install
+them only where they are missing. A working one is not sent again and keeps its
+version, as with `dot update` on a host with internet.
+
 ## Running sessions
 
 With a tmux or Herdr server of yours on the host, the command shows what runs in
