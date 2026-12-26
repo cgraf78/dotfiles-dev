@@ -112,6 +112,7 @@ return {
           },
         },
       },
+      setup = { bashls = require("config.bash-server").setup },
     },
   },
 }

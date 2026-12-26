@@ -865,7 +865,10 @@ output=$(_nvim_lua '
   for _, spec in ipairs(specs) do
     if spec[1] == "nvim-treesitter/nvim-treesitter" then treesitter = spec end
     if spec[1] == "saghen/blink.cmp" then blink = spec end
-    if spec[1] == "neovim/nvim-lspconfig" then servers = spec.opts.servers end
+    if spec[1] == "neovim/nvim-lspconfig" then
+      servers = spec.opts.servers
+      assert(spec.opts.setup.bashls == require("config.bash-server").setup)
+    end
   end
   assert(table.concat(treesitter.opts.ensure_installed, ",") == "bash,cpp,lua,rust")
   assert(blink.version == "1.*")
@@ -878,6 +881,38 @@ output=$(_nvim_lua '
 ')
 _assert_eq 'Language policy configures parsers, completion, and LSP servers' \
   'language-lsp-ok' "$output"
+
+# Start the Bash server as Neovim would: $1 is the version of node, $2 the first line
+# of the server.
+_bash_server_case() {
+  local label=$1 want=$2 version=$3 first=$4 bin
+  bin=$(_tmpdir)
+  # The fake server prints how it was started, by itself or through node.
+  printf '%s\necho "server $*"\n' "$first" >"$bin/bash-language-server"
+  cat >"$bin/node" <<EOF
+#!/bin/sh
+case \$1 in
+  --version) echo $version ;;
+  --*) echo "node \$1 \${2##*/} \$3" ;;
+  *) shift; echo "server \$*" ;;
+esac
+EOF
+  chmod +x "$bin/node" "$bin/bash-language-server"
+  [[ -n $first ]] || rm "$bin/bash-language-server"
+  output=$(BIN=$bin SYSTEM_PATH=$DOT_TEST_SYSTEM_PATH _nvim_lua '
+    vim.env.PATH = vim.env.BIN .. ":" .. vim.env.SYSTEM_PATH
+    local config = {}
+    -- LazyVim skips its own setup when this returns something.
+    assert(require("config.bash-server").setup("bashls", config) == nil)
+    print(config.cmd and vim.trim(vim.system(config.cmd, { text = true }):wait().stdout) or "as before")
+  ')
+  _assert_eq "$label" "$want" "$output"
+}
+_bash_server_case 'the Bash server gets its option on node 16' \
+  'node --experimental-wasm-reftypes bash-language-server start' v16.20.2 '#!/usr/bin/env node'
+_bash_server_case 'and none on a later one' 'server start' v22.1.0 '#!/usr/bin/env node'
+_bash_server_case 'another launcher stays as it is' 'as before' v16.20.2 '#!/usr/bin/env bash'
+_bash_server_case 'without a server, nothing changes' 'as before' v16.20.2 ''
 
 echo '=== Mason fallback policy ==='
 output=$(_nvim_lua '
