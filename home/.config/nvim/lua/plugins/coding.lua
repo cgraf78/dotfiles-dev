@@ -1,4 +1,5 @@
 local language_policy = require("config.language-policy")
+local live_lint = require("config.live-lint")
 local schema_policy = require("config.schema-policy")
 
 language_policy.add_filetypes()
@@ -8,6 +9,11 @@ local function docker_cmd()
     return { "docker-language-server", "--stdio" }
   end
   return nil
+end
+
+-- Checkrun's rules for a linter, for where a project has none of its own.
+local function fallback(policy)
+  return require("config.checkrun-nvim").config_fallback(policy)
 end
 
 return {
@@ -40,15 +46,33 @@ return {
     "neovim/nvim-lspconfig",
     opts = {
       servers = {
-        bashls = {
-          before_init = function(...)
-            return require("nvim_workspace.shell").before_init(...)
+        bashls = live_lint.server({
+          before_init = function(params, config)
+            require("nvim_workspace.shell").before_init(params, config)
+            -- The server gives ShellCheck the text without its place, so that it
+            -- would look for the project's rules in Neovim's working directory.
+            local project = vim.fs.root(config.root_dir or vim.uv.cwd(), ".shellcheckrc")
+            local rules = project and project .. "/.shellcheckrc" or fallback("shellcheck")
+            config.settings.bashIde.shellcheckArguments = rules and { "--rcfile=" .. rules }
           end,
           root_dir = function(...)
             return require("nvim_workspace.shell").root_dir(...)
           end,
           root_markers = nil,
-        },
+        }),
+        ruff = live_lint.server({
+          before_init = function(params)
+            local settings = {
+              configuration = fallback("ruff-lint"),
+              configurationPreference = "filesystemFirst",
+            }
+            params.initializationOptions = vim.tbl_deep_extend(
+              "force",
+              params.initializationOptions or {},
+              { settings = settings }
+            )
+          end,
+        }),
         -- Biome's upstream root detector only attaches inside projects with a
         -- Biome config, so enabling it here improves JS/TS/CSS/JSON projects
         -- that opt in without competing with generic language servers.
