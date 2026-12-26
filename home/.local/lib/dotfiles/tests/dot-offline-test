@@ -131,14 +131,19 @@ EOF
 # `unsigned` has no statement of its build.
 cat >"$stubs/gh" <<EOF
 #!/usr/bin/env python3
-import re, sys
+import json, re, sys
 from pathlib import Path
 root, words = Path("$github"), sys.argv[1:]
 if words[:2] == ["attestation", "verify"]:
     sys.exit((root / words[4] / "unsigned").exists())
-repo, asset = re.fullmatch(r"repos/([^/]+/[^/]+)/releases(?:[?].*|/assets/(.*))", words[-1]).groups()
+repo, asset, tag = re.fullmatch(
+    r"repos/([^/]+/[^/]+)/releases(?:[?].*|/assets/(.*)|/tags/(.*))", words[-1]
+).groups()
 if asset:
     sys.stdout.buffer.write((root / repo / asset).read_bytes())
+elif tag:
+    releases = json.loads((root / repo / "releases.json").read_text())
+    print(json.dumps(next(release for release in releases if release["tag_name"] == tag)))
 else:
     try:
         print((root / repo / "releases.json").read_text())
@@ -228,7 +233,7 @@ make_shdeps() {
   printf '{\n  "tag": "%s"\n}\n' "$version" >"$folder/.shdeps-install.json"
   printf '#!/usr/bin/env bash\nversion=%s\n' "$version" >"$folder/shdeps"
   cat >>"$folder/shdeps" <<'EOF'
-share=$HOME/.local/share
+share=$HOME/.local/share lock=$HOME/.config/shdeps/hooks.d/neovim-build.lock
 unpack() {
   rm -rf "$2.new"
   mkdir -p "$2.new" && tar -xzf "$1" -C "$2.new" && rm -rf "$2" && mv "$2.new" "$2"
@@ -258,6 +263,18 @@ case $1 in
     else
       echo 'own/editor custom missing'
     fi
+    # A hook that installs one version calls any other one missing, except while
+    # an update has no file for it.
+    if [ -x "$share/neovim/neovim/tool" ]; then
+      found=$("$share/neovim/neovim/tool" --version | cut -d' ' -f2) wanted=
+      [ ! -e "$lock" ] || wanted=$(cut -d' ' -f1 "$lock" | head -n 1)
+      if [ "${wanted:-$found}" = "$found" ] ||
+        { [ -n "${SHDEPS_RELEASE_DIR:-}" ] && [ ! -e "$SHDEPS_RELEASE_DIR/neovim/neovim/$wanted" ]; }; then
+        echo "neovim/neovim custom installed $found"
+      else
+        echo 'neovim/neovim custom missing'
+      fi
+    fi
     echo "own/tree github:repo $([ -e "$share/own/tree/.git" ] && echo installed || echo missing)" ;;
   self-update)
     [ ! -e "$HOME/keep-shdeps" ] || exit 1
@@ -273,6 +290,14 @@ case $1 in
       unpack "$(echo "$SHDEPS_RELEASE_DIR"/own/editor/*/*.tar.gz)" "$share/own/editor" ||
         printf 'item\ttools\town/editor\tcustom install failed\n'
     fi
+    if [ -f "$lock" ]; then
+      read -r _ repo tag <"$lock"
+      for archive in "$SHDEPS_RELEASE_DIR/$repo/$tag"/nvim-linux-*.tar.gz; do
+        [ -f "$archive" ] && [ ! -e "$HOME/refuse-neovim" ] && unpack "$archive" "$share/neovim/neovim"
+      done
+    fi
+    # As the setup of Neovim does while no editor is open.
+    rm -f "$share/neovim/versions/next"
     if [ -e "$share/own/tree/.git" ]; then
       git -C "$share/own/tree" pull -q --ff-only
     else
@@ -351,11 +376,11 @@ build_host() {
 build_host
 cp "$GIT_CONFIG_GLOBAL" "$sender/.gitconfig"
 
-# The host's own process list: all of this machine, except for servers of
-# whoever runs this test.
+# The host's own process list: all of this machine, except for servers and
+# editors of whoever runs this test.
 cat >"$fixture/host-master/.local/bin/ps" <<EOF
 #!/bin/sh
-PATH=$DOT_TEST_SYSTEM_PATH ps "\$@" | grep -v -e 'tmux: server' -e herdr
+PATH=$DOT_TEST_SYSTEM_PATH ps "\$@" | grep -v -e 'tmux: server' -e herdr -e nvim
 case "\$*" in *comm=*) cat "$fixture/servers" ;; esac
 EOF
 chmod +x "$fixture/host-master/.local/bin/ps"
@@ -982,6 +1007,98 @@ exec 8>>"$host/.cache/dot-offline/lock"
 flock 8
 blocked 'another run' 'another dot-offline update is at work there'
 exec 8>&-
+
+echo '=== a program whose version the dotfiles name ==='
+case $machine in aarch64) label=linux-arm64 ;; *) label=linux-$machine ;; esac
+for version in v0.2.0 v0.3.0; do
+  make_tool "$version" "$fixture/named-$version"
+  mkdir -p "$fixture/release/$version"
+  tar -czf "$fixture/release/$version/nvim-$label.tar.gz" -C "$fixture/named-$version" .
+done
+# The newest release is v0.3.0. Both files have one name, so each gets its own
+# place on the stand-in for GitHub.
+mkdir -p "$github/neovim/neovim"
+python3 - "$fixture/release" "nvim-$label.tar.gz" "$github/neovim/neovim" <<'EOF'
+import hashlib, json, sys
+from pathlib import Path
+source, name, target = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
+releases = []
+for tag in ("v0.3.0", "v0.2.0"):
+    data = (source / tag / name).read_bytes()
+    (target / tag).write_bytes(data)
+    url = f"https://api.github.com/repos/neovim/neovim/releases/assets/{tag}"
+    digest = "sha256:" + hashlib.sha256(data).hexdigest()
+    asset = {"name": name, "size": len(data), "digest": digest, "url": url}
+    releases.append({"tag_name": tag, "draft": False, "prerelease": False, "assets": [asset]})
+(target / "releases.json").write_text(json.dumps(releases))
+EOF
+# name TAG [CHECKSUM]: let the dotfiles name this version.
+name() {
+  local sum=${2:-$(sha256sum <"$fixture/release/$1/nvim-$label.tar.gz" | cut -d' ' -f1)}
+  printf '%s neovim/neovim %s\n%s %s\n' "$1" "$1" "$label" "$sum" \
+    >"$upstream/cgraf78/dotfiles/.config/shdeps/hooks.d/neovim-build.lock"
+  commit "$upstream/cgraf78/dotfiles" "Name $1"
+  "${git_as_test[@]}" --git-dir="$sender/.dotfiles" fetch -q "$upstream/cgraf78/dotfiles" \
+    +main:refs/heads/main +main:refs/remotes/origin/main
+}
+installed() { version_of neovim/neovim/tool --version; }
+echo 'neovim/neovim custom nvim' >>"$upstream/cgraf78/dotfiles/.config/shdeps/10.conf"
+name v0.2.0
+new_host
+make_tool v0.1.0 "$host/.local/share/neovim/neovim"
+update -n box
+_assert_contains 'the named version is planned, not the newest' 'neovim/neovim: v0.1.0 -> v0.2.0' "$output"
+update box
+_assert_eq 'an update to it ends well' 'box: updated; waiting: jq' "$(last_line)"
+_assert_eq 'it is installed' v0.2.0 "$(installed)"
+update box
+_assert_eq 'after that there is nothing to do' 'box: nothing to do; waiting: jq' "$(last_line)"
+rm -r "$host/.local/share/neovim"
+update box
+_assert_eq 'a missing one is installed' v0.2.0 "$(installed)"
+
+# The name changes, and the installation fails in the same run.
+name v0.3.0
+touch "$host/refuse-neovim"
+update box
+_assert_exit 'one that did not take is a failure' 1 "$code"
+_assert_contains 'it is named' 'neovim/neovim did not get v0.3.0; it is missing' "$(last_line)"
+rm "$host/refuse-neovim"
+update box
+_assert_exit 'the next run tries again' 0 "$code"
+_assert_eq 'and installs it' v0.3.0 "$(installed)"
+
+name v0.2.0
+update -n box
+_assert_contains 'the name can go back' 'neovim/neovim: v0.3.0 -> v0.2.0' "$output"
+update box
+_assert_eq 'and the older version is installed' v0.2.0 "$(installed)"
+
+# Installed while an editor was open.
+mkdir -p "$host/.local/share/neovim/versions/v0.2.0"
+ln -s v0.2.0 "$host/.local/share/neovim/versions/next"
+echo 'S nvim' >"$fixture/servers"
+update box
+_assert_eq 'a version waits as long as an editor is open' 'box: nothing to do; waiting: neovim/neovim, jq' "$(last_line)"
+_assert_contains 'it says for what' 'v0.2.0 is installed and takes over in an update' "$output"
+printf 'Z nvim\nS nvimdiff\n' >"$fixture/servers"
+update -n box
+_assert_contains 'after that it takes over' 'neovim/neovim: v0.2.0, already installed, takes over' "$output"
+update box
+_assert_eq 'by one more update' 'box: updated; waiting: jq' "$(last_line)"
+update box
+_assert_eq 'and that was all' 'box: nothing to do; waiting: jq' "$(last_line)"
+ln -s v0.1.0 "$host/.local/share/neovim/versions/next"
+update box
+_assert_eq 'a link to a version that is gone means nothing' 'box: nothing to do; waiting: jq' "$(last_line)"
+rm "$host/.local/share/neovim/versions/next"
+
+name v0.3.0 "$(printf '%064d' 0)"
+update box
+_assert_eq 'a file that is not the named one is not sent' v0.2.0 "$(installed)"
+_assert_contains 'it says so' \
+  "neovim/neovim: stays at v0.2.0; nvim-$label.tar.gz is not the pinned file" "$output"
+_assert_exit 'that is no failure of the host' 0 "$code"
 
 echo '=== the host checks what arrived ==='
 new_host

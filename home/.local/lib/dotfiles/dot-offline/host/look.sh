@@ -141,6 +141,12 @@ look_programs() {
     fact old_command "${name%%/.git/*}"
   done < <(find -H "$(bin_dir)" -maxdepth 1 -type l -lname '*/.git/shdeps-previous/*' \
     -exec readlink {} + 2>/dev/null)
+  # A new Neovim waits as `next` until an update finds no editor open.
+  url=$(readlink -- "$(install_dir)/neovim/versions/next" 2>/dev/null) || url=
+  if [[ -n $url && -d $(install_dir)/neovim/versions/$url ]]; then
+    status=$(ps -u "$(id -u)" -o stat=,comm= 2>/dev/null | awk '$2 == "nvim" && $1 !~ /^Z/ { print "runs"; exit }')
+    fact next neovim/neovim "$url" "${status:-closed}"
+  fi
   for dir in "$(install_dir)"/*/*/; do
     dir=${dir%/}
     [[ -e $dir/.git && ! -L $dir ]] || continue

@@ -52,18 +52,22 @@ on the host are never touched. They are named, and the host is left alone.
 - Commits of the base repository and the active overlays, as Git bundles.
 - The newest release of each program that the host has or that the new
   configuration brings. Each file must have the SHA-256 that GitHub publishes.
-  Releases of `cgraf78/*` also need the signed statement of their build, and the
-  tmux and Herdr builds the checksum that the dotfiles pin. A program without
-  such a proof is not sent and keeps its version.
+  Releases of `cgraf78/*` also need the signed statement of their build. A program
+  without such a proof is not sent and keeps its version.
+- Of tmux, Herdr and Neovim the one version that the dotfiles name, with the
+  checksum that stands beside it. It replaces a newer one too.
 - Commits of programs that are Git checkouts.
 
 Downloads stay in `~/.cache/dot-offline` until no run has used them for 30 days,
 so the next host needs none. A release that had no effect twice is not sent
-again; the next one is. A program that is newer there stays.
+again; the next one is. Any other program that is newer there stays.
 
-Neovim and eza come from the newest release too, but through hooks that install
-them only where they are missing. A working one is not sent again and keeps its
-version, as with `dot update` on a host with internet.
+eza can come from the newest release too, but through a hook that installs it only
+where it is missing. A working one is not sent again and keeps its version, as with
+`dot update` on a host with internet.
+
+An editor that is open keeps its version of Neovim. The new one takes over in the
+first update that finds no editor open; run `dot-offline` once more for that.
 
 ## Running sessions
 

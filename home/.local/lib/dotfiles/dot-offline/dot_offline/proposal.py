@@ -79,6 +79,8 @@ class ReleaseStep:
     name: str
     installed: str
     files: Files
+    # What the program shows, if the dotfiles name its version: no other will do.
+    shown: str = ""
 
 
 @dataclass
@@ -99,6 +101,8 @@ class Proposal:
     retry: list[str] = field(default_factory=list)
     # Checkouts whose commands an update has to lead back to the current version.
     old_commands: list[str] = field(default_factory=list)
+    # Versions that are installed, and that an update lets take over.
+    next_versions: list[tuple[str, str]] = field(default_factory=list)
     servers: list[Server] = field(default_factory=list)
 
     @property
@@ -113,6 +117,7 @@ class Proposal:
             or self.stale
             or self.retry
             or self.old_commands
+            or self.next_versions
         )
 
     @property
@@ -121,6 +126,13 @@ class Proposal:
         return {step.name for step in self.releases} | {
             step.name for step in self.checkouts if step.mirror
         }
+
+
+def takes_over_later(name: str, version: str) -> str:
+    """Say that an installed version waits for the end of the old one."""
+    return (
+        f"{name}: {version} is installed and takes over in an update while the old one does not run"
+    )
 
 
 class Survey:
@@ -196,6 +208,14 @@ class Survey:
         # there. Any other would make every run a complete one, for nothing.
         installs = {name for name, row in look.deps.items() if row.status != "skipped"}
         proposal.old_commands = sorted(installs.intersection(look.old_commands))
+        for name, version, in_use in look.next_versions:
+            # Without the program's own setup, no update would ever finish this.
+            if name not in installs or name in proposal.sent:
+                continue
+            if in_use:
+                proposal.left_out.append(takes_over_later(name, version))
+            else:
+                proposal.next_versions.append((name, version))
         return proposal
 
     def _repos(self, look: Look, proposal: Proposal) -> None:
@@ -263,8 +283,10 @@ class Survey:
             pinned = declared.pinned[name]
             row = look.deps.get(name)
             details = row.details if row else ""
-            standing = plan.standing(details, pinned.shown, look.noted.get(name))
-            if standing == "current":
+            standing = plan.standing(details, pinned.tag, look.noted.get(name), pinned.shown)
+            # A hook calls a working program missing when it is not the named one.
+            missing = row is None or row.status != "installed"
+            if standing == "current" and not missing:
                 continue
             if name in running:
                 proposal.left_out.append(f"{name}: {pinned.shown} waits; its server is running")
@@ -319,7 +341,7 @@ class Survey:
         except Unusable as error:
             proposal.left_out.append(f"{name}: stays at {details or 'its version'}; {error}")
             return
-        proposal.releases.append(ReleaseStep(name, details, files))
+        proposal.releases.append(ReleaseStep(name, details, files, pinned.shown))
 
     def _checkout(self, name: str, look: Look, declared: bool) -> CheckoutStep | str:
         there = look.checkouts.get(name)

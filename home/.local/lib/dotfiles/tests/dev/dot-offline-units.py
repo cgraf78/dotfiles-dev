@@ -264,6 +264,24 @@ class Versions(unittest.TestCase):
             self.assertEqual(plan.standing(details, tag, None), "behind", details)
         self.assertFalse(plan.newer("1.2.0", "1.2"))
 
+    def test_a_named_version_counts_its_tries_by_the_tag(self) -> None:
+        noted = look.Noted("v3-1", "3-0+me", "3-0+me", 2)
+        self.assertEqual(plan.standing("3-0+me", "v3-1", noted, "3-1+me"), "held")
+        self.assertEqual(plan.standing("3-1+me", "v3-1", noted, "3-1+me"), "current")
+
+    def test_only_the_version_that_the_dotfiles_name_will_do(self) -> None:
+        for details, expected in (
+            ("v0.13.0", "current"),
+            ("v0.12.6", "behind"),
+            ("v0.13.1", "behind"),
+            ("v0.13.0-dev", "behind"),
+            ("", "behind"),
+        ):
+            found = plan.standing(details, "v0.13.0", None, "v0.13.0")
+            self.assertEqual(found, expected, details)
+        noted = look.Noted("v0.13.0", "v0.13.1", "v0.13.1", 2)
+        self.assertEqual(plan.standing("v0.13.1", "v0.13.0", noted, "v0.13.0"), "held")
+
 
 class Failures(unittest.TestCase):
     def test_a_missing_package_waits_but_nothing_else_does(self) -> None:
@@ -356,6 +374,23 @@ class Needs(unittest.TestCase):
             found = self.needs("neovim/neovim custom nvim\n", rows, hook_repos=repos)
             self.assertEqual([want.name for want in found.releases], sent, status)
 
+    def test_a_named_version_goes_before_what_the_hook_would_get(self) -> None:
+        # The host may still know the program by another method.
+        config = "neovim/neovim custom nvim - os:macos\nneovim/neovim custom nvim - os:!macos\n"
+        pin = declared.Pinned("neovim/neovim", "neovim/neovim", "v2", "nvim.tar.gz", "c" * 64, "v2")
+        for method, status in (
+            ("custom", "installed"),
+            ("github:release", "installed"),
+            ("custom", "missing"),
+        ):
+            found = self.needs(
+                config,
+                {"neovim/neovim": look.Dependency(method, status, "v1")},
+                hook_repos={"neovim/neovim": "neovim/neovim"},
+                pinned={"neovim/neovim": pin},
+            )
+            self.assertEqual((found.pinned, found.releases), (["neovim/neovim"], []), method)
+
     def test_a_program_that_changes_to_its_own_hook_is_sent(self) -> None:
         rows = {"neovim/neovim": look.Dependency("github:release", "installed", "v0.12.6")}
         repos = {"neovim/neovim": "neovim/neovim"}
@@ -390,8 +425,30 @@ class Locks(unittest.TestCase):
             ),
         )
 
+    def test_reads_the_lock_of_neovim(self) -> None:
+        text = (
+            f"v0.13.0 neovim/neovim v0.13.0\n\nlinux-x86_64 {self.SUM}\n"
+            f"linux-arm64 {'d' * 64}\nmacos-arm64 {'e' * 64}\n"
+        )
+        for machine, label, checksum in (
+            ("x86_64", "linux-x86_64", self.SUM),
+            ("aarch64", "linux-arm64", "d" * 64),
+        ):
+            self.assertEqual(
+                declared.neovim_lock(text, machine),
+                declared.Pinned(
+                    "neovim/neovim",
+                    "neovim/neovim",
+                    "v0.13.0",
+                    f"nvim-{label}.tar.gz",
+                    checksum,
+                    "v0.13.0",
+                ),
+            )
+
     def test_a_lock_without_this_system_pins_nothing(self) -> None:
         self.assertIsNone(declared.herdr_lock("v1 o/builds v1\n", "x86_64"))
+        self.assertIsNone(declared.neovim_lock("v1 o/builds v1\n", "x86_64"))
         self.assertIsNone(
             declared.tmux_lock("TMUX_BUILD_VERSION=1\nTMUX_BUILD_RELEASE=2\n", "x86_64")
         )
@@ -402,6 +459,12 @@ class Locks(unittest.TestCase):
         broken = "TMUX_BUILD_VERSION=1\nTMUX_BUILD_RELEASE=2\nTMUX_BUILD_LINUX_X86_64=zz\n"
         for read, text in (
             (declared.herdr_lock, ""),
+            (declared.herdr_lock, "v1 o/builds v1\nlinux-x86_64 zz\n"),
+            (declared.neovim_lock, "v1 o/builds\n"),
+            (declared.neovim_lock, "v1 o/builds v1\nlinux-x86_64 zz\n"),
+            (declared.neovim_lock, "v1 o/builds v1\nlinux-x86_64\n"),
+            (declared.neovim_lock, f"v1 o/builds v1\nlinux-x86_64 {'c' * 32} {'c' * 32}\n"),
+            (declared.neovim_lock, "v1 o/builds v1\n" + f"linux-x86_64 {self.SUM}\n" * 2),
             (declared.tmux_lock, ""),
             (declared.tmux_lock, broken),
         ):
@@ -657,6 +720,118 @@ class Checkouts(unittest.TestCase):
         # No answer is not the same as no release.
         result = self.programs(self.survey(releases.Unusable("no answer")), "o/r github\n", found)
         self.assertEqual(result.left_out, ["o/r: is missing; no answer"])
+
+
+class NamedVersions(unittest.TestCase):
+    """What becomes of programs whose version the dotfiles name."""
+
+    PIN = declared.Pinned("tmux", "me/builds", "v3-1", "tmux.tar.gz", "c" * 64, "3-1+me")
+
+    def programs(self, status: str, details: str, *noted: Any) -> proposal.Proposal:
+        asked = declared.Declared(pinned={"tmux": self.PIN})
+        asked._add_config("tmux custom\n")
+        found = seen(
+            deps={"tmux": look.Dependency("custom", status, details)},
+            noted={"tmux": look.Noted(*noted)} if noted else {},
+            servers=[],
+        )
+        result = proposal.Proposal()
+        with mock.patch.object(proposal, "collect_pinned"):
+            proposal.Survey({}, mock.Mock(), mock.Mock())._programs(found, asked, result)
+        return result
+
+    def test_one_that_never_takes_is_not_sent_for_ever(self) -> None:
+        result = self.programs("installed", "3-0+me", "v3-1", "3-0+me", "3-0+me", 2)
+        self.assertEqual(result.releases, [])
+        self.assertEqual(result.left_out, ["tmux: 3-1+me did not install there before"])
+
+    def test_a_missing_one_is_sent_although_its_state_changed(self) -> None:
+        for status, sent in (("missing", ["tmux"]), ("installed", [])):
+            result = self.programs(status, "", "v3-1", "3-0+me", "-", 0)
+            self.assertEqual([step.name for step in result.releases], sent, status)
+
+    def propose(self, *waits: tuple[str, str, bool], sent: str = "") -> proposal.Proposal:
+        rows = {
+            "me/on": look.Dependency("custom", "missing", ""),
+            "me/off": look.Dependency("custom", "skipped", ""),
+        }
+
+        def programs(_look: Any, _declared: Any, result: proposal.Proposal) -> None:
+            if sent:
+                result.releases.append(proposal.ReleaseStep(sent, "", mock.Mock()))
+
+        survey = proposal.Survey({}, mock.Mock(), mock.Mock())
+        nothing = mock.Mock()
+        with (
+            mock.patch.multiple(
+                survey, _repos=nothing, _hooks=nothing, _own_tools=nothing, _programs=programs
+            ),
+            mock.patch.object(plan, "cannot_run", return_value=[]),
+            mock.patch.object(plan, "judge_records", return_value=plan.Records()),
+        ):
+            found = seen(deps=rows, failures=[], next_versions=list(waits))
+            return survey.propose(found)
+
+    def test_an_installed_version_takes_over_when_the_old_one_has_ended(self) -> None:
+        result = self.propose(("me/on", "v2", False))
+        self.assertEqual((result.next_versions, result.left_out), ([("me/on", "v2")], []))
+        self.assertTrue(result.pending)
+
+    def test_it_waits_while_the_old_one_runs(self) -> None:
+        result = self.propose(("me/on", "v2", True))
+        self.assertEqual((result.next_versions, len(result.left_out)), ([], 1))
+        self.assertFalse(result.pending)
+
+    def test_it_does_not_matter_when_another_one_is_sent(self) -> None:
+        for runs in (True, False):
+            result = self.propose(("me/on", "v2", runs), sent="me/on")
+            self.assertEqual((result.next_versions, result.left_out), ([], []))
+
+    def test_what_the_host_no_longer_installs_is_no_reason_for_an_update(self) -> None:
+        for name in ("me/off", "me/gone"):
+            result = self.propose((name, "v2", False), (name, "v2", True))
+            self.assertFalse(result.pending or result.left_out, name)
+
+    def judge(
+        self, status: str, details: str, after: proposal.Proposal, **planned: Any
+    ) -> cli.Result:
+        step = proposal.ReleaseStep("tmux", "3-0+me", mock.Mock(), "3-1+me")
+        step.files.release.tag = "v3-1"
+        found = seen(
+            deps={"tmux": look.Dependency("custom", status, details)},
+            noted={"tmux": look.Noted("v3-1", "3-0+me", details or "-", 0)},
+            failures=[],
+            result=[("run", "r"), ("status", "ok")],
+        )
+        update = cli.Update(hosts.Host("box"), mock.Mock(), mock.Mock())
+        update.survey.propose.return_value = after  # type: ignore[attr-defined]
+        with (
+            mock.patch.object(look, "parse", return_value=found),
+            mock.patch.object(cli, "listing"),
+        ):
+            return update._judge(mock.Mock(), proposal.Proposal(releases=[step], **planned), "r")
+
+    def test_the_result_names_what_did_not_take(self) -> None:
+        for status, details, outcome in (
+            ("installed", "3-1+me", cli.Outcome.UPDATED),
+            ("missing", "", cli.Outcome.FAILED),
+            # The new configuration can leave a program out on this host.
+            ("skipped", "(platform)", cli.Outcome.UPDATED),
+        ):
+            result = self.judge(status, details, proposal.Proposal())
+            self.assertEqual(result.outcome, outcome, status)
+
+    def test_an_editor_that_ends_during_the_checks_is_no_failure(self) -> None:
+        after = proposal.Proposal(next_versions=[("me/on", "v2")], left_out=["me/on: stays"])
+        result = self.judge("installed", "3-1+me", after)
+        self.assertEqual((result.outcome, result.text), (cli.Outcome.UPDATED, "waiting: me/on"))
+
+    def test_a_version_that_should_have_taken_over_and_did_not_is_a_failure(self) -> None:
+        waits = [("me/on", "v2")]
+        after = proposal.Proposal(next_versions=list(waits))
+        result = self.judge("installed", "3-1+me", after, next_versions=waits)
+        self.assertEqual(result.outcome, cli.Outcome.FAILED)
+        self.assertIn("still to do: me/on: v2", result.text)
 
 
 class Bundles(unittest.TestCase):

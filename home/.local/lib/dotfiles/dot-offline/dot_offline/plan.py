@@ -157,14 +157,16 @@ def _parts(version: str) -> list[int]:
 TRIES = 2
 
 
-def standing(details: str, tag: str, noted: Noted | None) -> str:
+def standing(details: str, tag: str, noted: Noted | None, shown: str = "") -> str:
     """Compare an installed program with a release: `current`, `behind` or `held`.
 
     Version texts do not always resemble the name of the release, so what an
     earlier run noted counts too. `held` is a release that was sent twice and
-    did not take, for example because it does not start there.
+    did not take, for example because it does not start there. `shown` is what a
+    program shows whose version the dotfiles name; then a newer one is not
+    current either.
     """
-    if shows(details, tag) or newer(details, tag):
+    if shows(details, shown or tag) or (not shown and newer(details, tag)):
         return "current"
     if noted and noted.tag == tag and noted.after == (details or "-"):
         if noted.before != noted.after:

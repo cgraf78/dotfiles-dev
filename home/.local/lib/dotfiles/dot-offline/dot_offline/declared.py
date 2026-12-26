@@ -87,6 +87,8 @@ class Declared:
                     self._pin(tmux_lock(git(directory, "show", f"{commit}:{name}"), machine))
                 elif name.endswith("/herdr-build.lock"):
                     self._pin(herdr_lock(git(directory, "show", f"{commit}:{name}"), machine))
+                elif name.endswith("/neovim-build.lock"):
+                    self._pin(neovim_lock(git(directory, "show", f"{commit}:{name}"), machine))
 
     def _pin(self, pinned: Pinned | None) -> None:
         if pinned:
@@ -101,16 +103,35 @@ class Declared:
 
 
 def herdr_lock(text: str, machine: str) -> Pinned | None:
-    """Read `<version> <repo> <tag>` and then `<label> <sha256>` lines."""
-    rows = [line.split() for line in text.splitlines() if line.strip()]
-    if not rows or len(rows[0]) != 3:
-        raise CommandError("the Herdr build lock of the dotfiles is not readable")
-    _, repo, tag = rows[0]
+    """Read the lock of Herdr, whose release has the bare program for each system."""
     label = f"linux-{machine}"
-    sums = {row[0]: row[1] for row in rows[1:] if len(row) == 2}
-    if not SHA256.fullmatch(sums.get(label, "")):
-        return None
-    return Pinned("herdr", repo, tag, f"herdr-{label}", sums[label], tag)
+    found = _build_lock(text, label, "Herdr")
+    return found and Pinned("herdr", *found[:2], f"herdr-{label}", found[2], found[1])
+
+
+def neovim_lock(text: str, machine: str) -> Pinned | None:
+    """Read the lock of Neovim, whose own releases it names."""
+    label = "linux-arm64" if machine == "aarch64" else f"linux-{machine}"
+    found = _build_lock(text, label, "Neovim")
+    return found and Pinned("neovim/neovim", *found[:2], f"nvim-{label}.tar.gz", found[2], found[1])
+
+
+def _build_lock(text: str, label: str, program: str) -> tuple[str, str, str] | None:
+    """Read `<version> <repo> <tag>` and then `<label> <sha256>` lines.
+
+    Return repository, tag and checksum, or None without a build for this system.
+    """
+    rows = [line.split() for line in text.splitlines() if line.strip()]
+    builds = [row[1:] for row in rows[1:] if row[0] == label]
+    if (
+        not rows
+        or len(rows[0]) != 3
+        or len(builds) > 1
+        or not all(len(build) == 1 and SHA256.fullmatch(build[0]) for build in builds)
+    ):
+        raise CommandError(f"the {program} build lock of the dotfiles is not readable")
+    _, repo, tag = rows[0]
+    return (repo, tag, builds[0][0]) if builds else None
 
 
 def tmux_lock(text: str, machine: str) -> Pinned | None:
