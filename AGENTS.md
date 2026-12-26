@@ -39,6 +39,10 @@ here defines or changes profile selection.
   `cgraf78/<repo>` origin, an absolute `DOT_TEST_WATCHEXEC_BIN`,
   `CAPABILITY_TEST_{YQ,NODE,NVIM}`, and Neovim 0.11.2 or newer.
 - `test/workflow-test` (`--remote` also checks GitHub and needs `gh`).
+- Before merging a change to the Neovim setup, run `dot test editor-surfaces` on a
+  machine with the plugins, because CI skips it. For a worktree, set
+  `DOT_TEST_DEV_REPO_ROOT` to it and `DOT_TEST_HOST_HOME` to `$HOME`, and start the
+  suite's file there.
 - Locally, the `nvim-dev` suite is skipped when Neovim is older than 0.11.2.
 
 ## Test isolation
