@@ -276,6 +276,7 @@ output=$(_nvim_lua '
   formatter.command = "no-such-formatter"
   assert(not formatting.formatters.sley.condition())
   assert(linting.linters.sley == linter)
+  assert(#vim.api.nvim_get_autocmds({ group = "LiveLint" }) > 0)
   assert(formatting.formatters_by_ft.lua[1] == "sley")
   assert(linting.linters_by_ft.bash[1] == "sley")
   assert(table.concat(linting.events, ",") == "BufReadPost,BufWritePost")
@@ -284,6 +285,191 @@ output=$(_nvim_lua '
   print("sley-policy-ok")
 ')
 _assert_eq 'Sley format and lint policy follows Checkrun metadata' 'sley-policy-ok' "$output"
+
+echo '=== Live lint ==='
+# Sley and language servers inside Neovim report findings, each written as
+# SOURCE:CODE:LINE. What shows is written the same way.
+# shellcheck disable=SC2016 # Lua, not shell.
+live_prelude='
+  local ns = vim.api.nvim_create_namespace("sley")
+  package.loaded["lint"] = { get_namespace = function() return ns end }
+  local live = require("config.live-lint")
+  local file = vim.env.XDG_STATE_HOME .. "/live.py"
+  local buf, uri = nil, vim.uri_from_fname(file)
+  local function open()
+    vim.cmd.edit(file)
+    buf = vim.api.nvim_get_current_buf()
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "1", "2", "3" })
+    vim.bo.modified = false
+  end
+  open()
+  local linter = live.behind_servers({ condition = function() return true end })
+  local function parts(finding) return unpack(vim.split(finding, ":")) end
+  -- As nvim-lint does it.
+  local function sley_starts() assert(linter.condition()) end
+  local function sley_ends(...)
+    vim.diagnostic.set(ns, buf, vim.tbl_map(function(finding)
+      local source, code, line = parts(finding)
+      return { lnum = line - 1, col = 0, message = finding, source = source, code = code ~= "" and code or nil }
+    end, { ... }))
+  end
+  local function sley(...) sley_starts(); sley_ends(...) end
+  local function shown()
+    local all = vim.tbl_map(function(d)
+      return ("%s:%s:%d"):format(d.source, d.code or "", d.lnum + 1)
+    end, vim.diagnostic.get(buf))
+    table.sort(all)
+    return table.concat(all, " ")
+  end
+  local function until_shown(want)
+    assert(vim.wait(20000, function() return shown() == want end, 5), "shown: " .. shown())
+  end
+  local function messages(...)
+    return vim.tbl_map(function(finding)
+      local source, code, line = parts(finding)
+      local at = { line = line - 1, character = 0 }
+      return { range = { start = at, ["end"] = at }, message = finding, source = source, code = code ~= "" and code or nil }
+    end, { ... })
+  end
+  -- With `pull`, the server answers with these messages when it is asked.
+  local function serve(name, pull)
+    local say
+    local id = vim.lsp.start(live.server({
+      name = name,
+      cmd = function(dispatchers)
+        local closing = false
+        say = function(...)
+          dispatchers.notification("textDocument/publishDiagnostics", { uri = uri, diagnostics = messages(...) })
+        end
+        local function stop() closing = true; dispatchers.on_exit(0, 0) end
+        return {
+          request = function(method, _, reply)
+            local result
+            if method == "initialize" then
+              result = { capabilities = {
+                textDocumentSync = { openClose = true, change = 1 },
+                diagnosticProvider = pull and { interFileDependencies = false, workspaceDiagnostics = false },
+              } }
+            elseif method == "textDocument/diagnostic" then
+              result = { kind = "full", items = pull }
+            end
+            vim.schedule(function() reply(nil, result) end)
+            return true, 1
+          end,
+          notify = function(method)
+            if method == "exit" then stop() end
+            return true
+          end,
+          is_closing = function() return closing end,
+          terminate = stop,
+        }
+      end,
+    }), { bufnr = buf })
+    local client = vim.lsp.get_client_by_id(id)
+    assert(vim.wait(20000, function() return client.initialized end, 5), "not started")
+    local function stop()
+      client:stop(true)
+      assert(vim.wait(20000, function() return not vim.lsp.get_client_by_id(id) end, 5), "not stopped")
+    end
+    return say, stop
+  end
+'
+_live_case() {
+  _assert_eq "Live lint: $1" "$2" "$(_nvim_lua "$live_prelude$3
+  io.stdout:write(shown())")"
+}
+_live_case 'without a server, everything of Sley shows' 'ruff:F401:1 typos:word:2' '
+  sley("ruff:F401:1", "typos:word:2")'
+_live_case 'a server that has not answered hides nothing' 'ruff:F401:1' '
+  sley("ruff:F401:1"); serve("ruff")'
+_live_case 'what a server reports too shows once' 'Ruff:F401:1 typos:word:2' '
+  sley("ruff:F401:1", "typos:word:2"); local say = serve("ruff"); say("Ruff:F401:1"); until_shown("Ruff:F401:1 typos:word:2")'
+_live_case 'the order does not matter' 'Ruff:F401:1 typos:word:2' '
+  local say = serve("ruff"); say("Ruff:F401:1"); until_shown("Ruff:F401:1"); sley("ruff:F401:1", "typos:word:2")'
+_live_case 'a server that is asked counts too' 'Ruff:F401:1 typos:word:2' '
+  sley("ruff:F401:1", "typos:word:2"); serve("ruff", messages("Ruff:F401:1")); until_shown("Ruff:F401:1 typos:word:2")'
+_live_case 'what only Sley finds shows' \
+  'ruff:F401:2 shellcheck:SC2086:1 shellcheck:SC2148:1' '
+  sley("shellcheck:SC2148:1", "shellcheck:SC2086:1", "ruff:F401:2")
+  local say = serve("bashls"); say("shellcheck:SC2086:1", "ruff:F401:1")
+  until_shown("ruff:F401:1 ruff:F401:2 shellcheck:SC2086:1 shellcheck:SC2148:1")
+  say("shellcheck:SC2086:1")'
+_live_case 'findings without a code are not compared' 'a::1 a::1' '
+  sley("a::1"); local say = serve("a"); say("a::1"); until_shown("a::1 a::1")'
+_live_case 'a finding that the user fixes does not come back from Sley' 'typos:word:2' '
+  sley("ruff:F401:1", "typos:word:2"); local say = serve("ruff"); say("Ruff:F401:1"); until_shown("Ruff:F401:1 typos:word:2")
+  say(); until_shown("typos:word:2")'
+_live_case 'a finding that the user fixes while Sley runs does not come back' '' '
+  local say = serve("ruff"); say("Ruff:F401:1"); until_shown("Ruff:F401:1")
+  sley_starts(); say(); until_shown(""); sley_ends("ruff:F401:1")'
+_live_case 'what shows once stays so when the lines move' 'Ruff:F401:2 ruff:E501:1' '
+  sley("ruff:F401:1", "ruff:E501:1"); local say = serve("ruff")
+  vim.api.nvim_buf_set_lines(buf, 0, 0, false, { "new" }); say("Ruff:F401:2"); until_shown("Ruff:F401:2 ruff:E501:1")'
+_live_case 'the findings come back when the server ends' 'ruff:F401:1 typos:word:2' '
+  sley("ruff:F401:1", "typos:word:2"); local say, stop = serve("ruff"); say("Ruff:F401:1"); until_shown("Ruff:F401:1 typos:word:2")
+  stop(); until_shown("ruff:F401:1 typos:word:2")'
+_live_case 'they do not when Sley found nothing since' '' '
+  sley("ruff:F401:1"); local say, stop = serve("ruff"); say("Ruff:F401:1"); until_shown("Ruff:F401:1")
+  say(); until_shown(""); sley(); stop()'
+_live_case 'they stay hidden behind another server' 'Ruff:F401:1' '
+  sley("ruff:F401:1"); local say = serve("ruff"); local also, stop = serve("other")
+  say("Ruff:F401:1"); also("Ruff:F401:1"); until_shown("Ruff:F401:1 Ruff:F401:1"); stop(); until_shown("Ruff:F401:1")'
+_live_case 'a closed file starts anew' 'ruff:F401:1' '
+  sley("ruff:F401:1"); local say, stop = serve("ruff"); say("Ruff:F401:1"); until_shown("Ruff:F401:1")
+  vim.cmd("bwipeout!"); stop(); open(); sley("ruff:F401:1")'
+_live_case 'an answer for a closed file reaches Neovim as it is' 'Ruff:F401:1' '
+  local method, passed = "textDocument/diagnostic", nil
+  vim.lsp.handlers[method] = function(_, result) passed = result.items end
+  vim.api.nvim_buf_delete(buf, { force = true })
+  live.server({}).handlers[method](nil, { kind = "full", items = messages("Ruff:F401:1") }, { bufnr = buf })
+  io.stdout:write(passed[1].message); buf = 0'
+_live_case 'a server is silent where linting belongs to another tool' '' '
+  vim.b.autolint_disabled = true
+  local answers = 0
+  vim.api.nvim_create_autocmd("DiagnosticChanged", { callback = function() answers = answers + 1 end })
+  local say = serve("ruff", messages("Ruff:F401:1")); say("Ruff:F401:2")
+  assert(vim.wait(20000, function() return answers >= 2 end, 5), "answers: " .. answers)'
+
+# The servers follow the rules of Checkrun where a project has none.
+live_rules=$(_tmpdir)
+mkdir -p "$live_rules/own/sub" "$live_rules/none"
+: >"$live_rules/own/.shellcheckrc"
+_live_rules() {
+  LIVE_RULES=$live_rules _nvim_lua '
+  local rules = '"$1"'
+  package.loaded["config.language-policy"] = {
+    add_filetypes = function() end,
+    critical_treesitter_parsers = function() return {} end,
+  }
+  package.loaded["config.schema-policy"] = setmetatable({}, { __index = function() return function() return {} end end })
+  package.loaded["config.checkrun-nvim"] = { config_fallback = function(policy) return rules[policy] end }
+  package.loaded["nvim_workspace.shell"] = {
+    before_init = function(_, config) config.settings = { bashIde = {} } end,
+  }
+  local servers
+  for _, spec in ipairs(dofile(vim.fn.expand("~/.config/nvim/lua/plugins/coding.lua"))) do
+    if spec[1] == "neovim/nvim-lspconfig" then servers = spec.opts.servers end
+  end
+  local function bash(root)
+    local config = { root_dir = vim.env.LIVE_RULES .. "/" .. root }
+    servers.bashls.before_init({}, config)
+    local arguments = table.concat(config.settings.bashIde.shellcheckArguments or { "-" }, " ")
+    return (arguments:gsub(vim.pesc(vim.env.LIVE_RULES .. "/own/.shellcheckrc"), "OWN"))
+  end
+  for _, name in ipairs({ "bashls", "ruff" }) do
+    assert(servers[name].handlers["textDocument/publishDiagnostics"], name .. " is not silenced")
+  end
+  local params = { initializationOptions = { settings = { logLevel = "error" } } }
+  servers.ruff.before_init(params)
+  local ruff = params.initializationOptions.settings
+  io.stdout:write(ruff.logLevel, " ", tostring(ruff.configuration), " ", ruff.configurationPreference, " ", bash("none"), " ", bash("own"), " ", bash("own/sub"))
+'
+}
+_assert_eq 'Live lint: the servers get the rules of Checkrun, and those of a project win' \
+  'error /r/ruff.toml filesystemFirst --rcfile=/r/shell check --rcfile=OWN --rcfile=OWN' \
+  "$(_live_rules '{ ["ruff-lint"] = "/r/ruff.toml", shellcheck = "/r/shell check" }')"
+_assert_eq 'Live lint: without rules of Checkrun the servers keep their own' \
+  'error nil filesystemFirst - --rcfile=OWN --rcfile=OWN' "$(_live_rules '{}')"
 
 echo '=== Format time limit ==='
 # Each case formats a file with a small shell program in place of the formatter,
