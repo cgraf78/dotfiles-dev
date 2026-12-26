@@ -61,9 +61,9 @@ Downloads stay in `~/.cache/dot-offline` until no run has used them for 30 days,
 so the next host needs none. A release that had no effect twice is not sent
 again; the next one is. A program that is newer there stays.
 
-A program that shdeps installs through a hook of its own (`custom`, such as
-Neovim) is sent only where it is missing. `dot update` does not replace a
-working one either, with or without internet.
+Neovim and eza come from the newest release too, but through hooks that install
+them only where they are missing. A working one is not sent again and keeps its
+version, as with `dot update` on a host with internet.
 
 ## Running sessions
 

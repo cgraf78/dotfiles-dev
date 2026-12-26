@@ -356,6 +356,12 @@ class Needs(unittest.TestCase):
             found = self.needs("neovim/neovim custom nvim\n", rows, hook_repos=repos)
             self.assertEqual([want.name for want in found.releases], sent, status)
 
+    def test_a_program_that_changes_to_its_own_hook_is_sent(self) -> None:
+        rows = {"neovim/neovim": look.Dependency("github:release", "installed", "v0.12.6")}
+        repos = {"neovim/neovim": "neovim/neovim"}
+        found = self.needs("neovim/neovim custom nvim\n", rows, hook_repos=repos)
+        self.assertEqual([want.installed for want in found.releases], ["v0.12.6"])
+
 
 class Locks(unittest.TestCase):
     SUM = "c" * 64

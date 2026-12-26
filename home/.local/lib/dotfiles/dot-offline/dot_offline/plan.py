@@ -227,7 +227,9 @@ def needs(look: Look, declared: Declared, short_name: str) -> Needs:
             # shdeps installs such a program only while its hook says that it is
             # missing, and never replaces a working one. A release for an
             # installed one would be sent for nothing and then reported missing.
-            if missing:
+            # Only a program that comes to its hook from another method is
+            # installed again in any case.
+            if missing or (row and row.method != "custom"):
                 found.releases.append(Wanted(name, declared.hook_repos[name], installed, missing))
         elif dep.method == "github:release":
             found.releases.append(Wanted(name, name, installed, missing))
