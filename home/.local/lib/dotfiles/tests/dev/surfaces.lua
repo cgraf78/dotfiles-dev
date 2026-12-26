@@ -1,0 +1,142 @@
+-- Open files in the user's Neovim, note what it reports, save them, and quit.
+--
+-- SURFACES_TASK is a JSON file with the `files`, each with its `path` and the
+-- `expected` findings, and `out`, where the result goes.
+
+local task = vim.json.decode(table.concat(vim.fn.readfile(vim.env.SURFACES_TASK), "\n"))
+local limit_ms = 30000
+-- A linter starts 100 ms after its file opens, and a server can report again later.
+local start_ms, quiet_ms = 400, 3000
+-- config/format-limit.lua stops a formatter after 2.5 seconds.
+local slow_ms = 2400
+local result = { files = {} }
+
+-- Run `callback` later. An error in it would otherwise end in a wait for nothing.
+local function later(ms, callback)
+  vim.defer_fn(function()
+    local ok, err = xpcall(callback, debug.traceback)
+    if not ok then
+      vim.fn.writefile({ err }, task.out .. ".error")
+      vim.cmd("cquit 1")
+    end
+  end, ms)
+end
+
+-- The rule of a finding, as `checkrun lint --json` names it.
+local function key(line, source, code)
+  return table.concat({ line, (source or "?"):lower(), tostring(code or "?") }, "\t")
+end
+
+local function findings(buf)
+  local found = {}
+  for _, item in ipairs(vim.diagnostic.get(buf)) do
+    -- A hint is an offer, not a fault.
+    if item.severity < vim.diagnostic.severity.HINT then
+      found[#found + 1] = key(item.lnum + 1, item.source, item.code)
+    end
+  end
+  table.sort(found)
+  return found
+end
+
+-- Whether a linter runs, or a language server still starts or loads the project. A
+-- server that is late is no less wrong. Neovim lists one that starts only on request.
+local function is_busy()
+  local loaded, lint = pcall(require, "lint")
+  if loaded and #lint.get_running() > 0 then
+    return true
+  end
+  for _, client in ipairs(vim.lsp.get_clients({ _uninitialized = true })) do
+    if not client.initialized or next(client.progress.pending or {}) then
+      return true
+    end
+  end
+  return false
+end
+
+-- Call back when `state` returns the same text for `quiet` ms, or at the limit.
+-- Without a text, there is something to wait for.
+local function settle(quiet, state, callback)
+  local start, last, before = vim.uv.now(), vim.uv.now(), nil
+  local function look()
+    local now, text = vim.uv.now(), not is_busy() and state() or nil
+    if text == nil or text ~= before then
+      before, last = text, now
+    end
+    if (text and now - last >= quiet) or now - start > limit_ms then
+      callback()
+    else
+      later(100, look)
+    end
+  end
+  look()
+end
+
+local function has_expected(file)
+  local found = findings(file.buf)
+  return vim.iter(file.expected):all(function(expected)
+    return vim.tbl_contains(found, expected)
+  end)
+end
+
+-- Save as the user does. A formatter that was too slow leaves the file as it was,
+-- and the user saves again.
+local function save(buf)
+  vim.cmd.buffer(buf)
+  for _ = 1, 4 do
+    local start = vim.uv.now()
+    local ok, err = pcall(vim.cmd.write)
+    if not ok then
+      return tostring(err)
+    elseif vim.uv.now() - start < slow_ms then
+      return nil
+    end
+  end
+  return "the formatter was too slow"
+end
+
+local function finish()
+  for index, file in ipairs(task.files) do
+    result.files[index] = {
+      path = file.path,
+      found = findings(file.buf),
+      filetype = vim.bo[file.buf].filetype,
+      servers = #vim.lsp.get_clients({ bufnr = file.buf }),
+    }
+  end
+  for index, file in ipairs(task.files) do
+    result.files[index].write_error = save(file.buf)
+  end
+  vim.fn.writefile({ vim.json.encode(result) }, task.out)
+  vim.cmd("qall!")
+end
+
+-- Open one file after the other: only the linter of the current one starts. What
+-- they show counts at the end, when every server had its time.
+local function open(index)
+  local file = task.files[index]
+  if not file then
+    return settle(quiet_ms, function()
+      return vim.json.encode(vim.tbl_map(function(each)
+        return findings(each.buf)
+      end, task.files))
+    end, finish)
+  end
+  vim.cmd.edit(vim.fn.fnameescape(file.path))
+  file.buf = vim.api.nvim_get_current_buf()
+  settle(start_ms, function()
+    return has_expected(file) and "ready" or nil
+  end, function()
+    open(index + 1)
+  end)
+end
+
+vim.api.nvim_create_autocmd("User", {
+  pattern = "VeryLazy",
+  once = true,
+  callback = function()
+    later(200, function()
+      open(1)
+    end)
+  end,
+})
