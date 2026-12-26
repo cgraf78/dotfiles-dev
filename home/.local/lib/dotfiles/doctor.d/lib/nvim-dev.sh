@@ -244,6 +244,17 @@ LUA
   fi
 }
 
+# Whether the Neovim behind the launcher may start. A Mac with Santa refuses one that is
+# not approved, and shows a dialog. The editor overlay knows how to ask; without it, or
+# with an older one, there is no such version.
+_dr_dev_nvim_may_launch() (
+  start=$HOME/.config/shdeps/hooks.d/neovim/start.sh
+  [[ ${OSTYPE:-} == darwin* && -r $start ]] || return 0
+  # shellcheck source=/dev/null
+  . "$start" || return 0
+  ! declare -F _neovim_may_launch >/dev/null || _neovim_may_launch
+)
+
 _dr_check_nvim_dev() {
   local missing=0 module_path
   _dr_section 'Nvim development tooling'
@@ -268,6 +279,10 @@ _dr_check_nvim_dev() {
   ((missing == 0)) || return 0
   if ! command -v nvim >/dev/null 2>&1; then
     _dr_skip 'nvim LSP fallback policy' 'nvim not installed'
+    return 0
+  fi
+  if ! _dr_dev_nvim_may_launch; then
+    _dr_skip 'nvim LSP fallback policy' 'nvim may not start yet'
     return 0
   fi
   _dr_check_nvim_lsp_policy
