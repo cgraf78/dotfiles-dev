@@ -1069,6 +1069,9 @@ JSON
 
     _assert_contains "vscode settings: bash LSP indexes shell-like files" \
       '"bashIde.globPattern":"**/*@(.sh|.inc|.bash|.zsh|.command)"' "$vscode_settings"
+    # Sley reports ShellCheck's findings, and only for shells that it can read.
+    _assert_contains "vscode settings: bash LSP leaves ShellCheck to Sley" \
+      '"bashIde.shellcheckPath":""' "$vscode_settings"
     _assert_contains "vscode settings: bash LSP uses PATH shfmt" \
       '"bashIde.shfmt.path":""' "$vscode_settings"
     _assert_contains "vscode settings: unchanged diff regions stay collapsed" \
