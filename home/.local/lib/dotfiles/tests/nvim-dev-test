@@ -929,8 +929,12 @@ esac
 EOF
   chmod +x "$bin/node" "$bin/bash-language-server"
   [[ -n $first ]] || rm "$bin/bash-language-server"
-  output=$(BIN=$bin SYSTEM_PATH=$DOT_TEST_SYSTEM_PATH _nvim_lua '
-    vim.env.PATH = vim.env.BIN .. ":" .. vim.env.SYSTEM_PATH
+  # The fixture bin is the whole PATH, with only sh linked in for the start
+  # command: a system PATH would let a host-installed server stand in for the
+  # one a case removed, so "without a server" would still find one.
+  ln -s "$(type -P sh)" "$bin/sh"
+  output=$(BIN=$bin _nvim_lua '
+    vim.env.PATH = vim.env.BIN
     local config = {}
     -- LazyVim skips its own setup when this returns something.
     assert(require("config.bash-server").setup("bashls", config) == nil)
