@@ -31,4 +31,21 @@ function M.toml_schema_associations()
   return mod and mod.toml_schema_associations(checkrun().schema_opts()) or {}
 end
 
+--- Let a JSON or YAML language server read the schemas that `checkrun lint` reads,
+--- instead of what their public addresses serve.
+---
+--- @param kind string "json" or "yaml".
+--- @param name string Name of the server.
+--- @param config table Its settings, which are changed.
+function M.serve_schemas(kind, name, config)
+  local mod = adapter()
+  -- A Checkrun from before 2026-12-26 cannot do this.
+  if not (mod and mod.serve_schemas) then
+    return
+  end
+  -- A new list would replace what nvim-lspconfig does when this server starts.
+  config.on_init = config.on_init or vim.lsp.config[name].on_init
+  mod.serve_schemas(kind, config)
+end
+
 return M

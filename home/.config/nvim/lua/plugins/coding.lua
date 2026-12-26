@@ -99,6 +99,15 @@ return {
           settings = {
             yaml = {
               schemas = schema_policy.yaml_schemas(),
+              -- Docker Compose has these two, as Checkrun knows. The server cannot
+              -- take them for some files only.
+              customTags = {
+                "!override mapping",
+                "!override sequence",
+                "!reset mapping",
+                "!reset scalar",
+                "!reset sequence",
+              },
             },
           },
         },
@@ -112,7 +121,15 @@ return {
           },
         },
       },
-      setup = { bashls = require("config.bash-server").setup },
+      setup = {
+        bashls = require("config.bash-server").setup,
+        jsonls = function(name, config)
+          schema_policy.serve_schemas("json", name, config)
+        end,
+        yamlls = function(name, config)
+          schema_policy.serve_schemas("yaml", name, config)
+        end,
+      },
     },
   },
 }
