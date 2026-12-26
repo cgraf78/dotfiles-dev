@@ -244,6 +244,7 @@ case $1 in
     mkdir -p "$notes" && : >"$notes/note"
     printf 'NAME METHOD STATUS DETAILS\n---- ------ ------ -------\n'
     echo 'jq pkg missing'
+    echo 'own/filtered github:repo skipped filtered out here'
     for repo in cgraf78/dot own/tool; do
       if [ -x "$share/$repo/${repo#*/}" ]; then
         echo "$repo github:release installed $("$share/$repo/${repo#*/}" --version | cut -d' ' -f2)"
@@ -267,6 +268,9 @@ case $1 in
     else
       git clone -q https://github.com/own/tree "$share/own/tree"
     fi || printf 'item\ttools\town/tree\tfailed\n'
+    if [ -L "$HOME/.local/bin/tree" ] && [ ! -e "$HOME/keep-links" ]; then
+      ln -sfn "$share/own/tree/bin/tree" "$HOME/.local/bin/tree"
+    fi
     if [ -e "$HOME/no-setup" ]; then
       mkdir -p "$HOME/.local/state/shdeps/.pending-posts/own" && : >"$HOME/.local/state/shdeps/.pending-posts/own/tool"
     fi
@@ -449,6 +453,36 @@ _assert_exit 'a second run succeeds' 0 "$code"
 _assert_eq 'a second run has nothing to do' 'box: nothing to do; waiting: jq' "$(last_line)"
 _assert_contains 'a second run says how the last one ended' 'was complete.' "$output"
 _assert_eq 'a second run changes nothing' "" "$(snapshot | diff "$fixture/before" -)"
+
+# An update of the host itself that was killed beside a checkout.
+for command in tree leaf; do
+  ln -s "$host/.local/share/own/tree/.git/shdeps-previous/bin/$command" "$host/.local/bin/$command"
+done
+update -n box
+_assert_eq 'a command that was left at its old version is work' 'box: dry run; changes are waiting' "$(last_line)"
+_assert_eq 'it is named once for each checkout' 1 "$(grep -c 'own/tree: its commands still lead' <<<"$output")"
+rm "$host/.local/bin/leaf"
+touch "$host/keep-links"
+update box
+_assert_exit 'a command that stays old after the update fails the run' 1 "$code"
+_assert_contains 'the command that stays old is named' 'still to do: own/tree: its commands' "$(last_line)"
+rm "$host/keep-links"
+mv "$host/.local/bin" "$host/commands"
+ln -s ../commands "$host/.local/bin"
+update box
+_assert_eq 'an update brings the command back, also in a linked folder' 'box: updated; waiting: jq' "$(last_line)"
+_assert_eq 'the command leads to the checkout again' "$host/.local/share/own/tree/bin/tree" \
+  "$(readlink "$host/.local/bin/tree")"
+update box
+_assert_eq 'then nothing is left to do' 'box: nothing to do; waiting: jq' "$(last_line)"
+# No update repairs the commands of a checkout that is not declared any more,
+# that is filtered out on this host, or that shdeps never had.
+for repo in gone filtered; do
+  ln -s "$host/.local/share/own/$repo/.git/shdeps-previous/bin/$repo" "$host/.local/bin/$repo"
+done
+ln -s "$fixture/own/tree/.git/shdeps-previous/bin/other" "$host/.local/bin/other"
+update box
+_assert_eq 'commands that no update repairs are no work' 'box: nothing to do; waiting: jq' "$(last_line)"
 
 new_host
 touch "$host/locked"

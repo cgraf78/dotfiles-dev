@@ -97,6 +97,8 @@ class Proposal:
     waiting: list[str] = field(default_factory=list)
     stale: list[tuple[str, str]] = field(default_factory=list)
     retry: list[str] = field(default_factory=list)
+    # Checkouts whose commands an update has to lead back to the current version.
+    old_commands: list[str] = field(default_factory=list)
     servers: list[Server] = field(default_factory=list)
 
     @property
@@ -110,6 +112,7 @@ class Proposal:
             or self.shdeps
             or self.stale
             or self.retry
+            or self.old_commands
         )
 
     @property
@@ -189,6 +192,10 @@ class Survey:
         kind = {"failed": "problem", "stopped": "earlier"}.get(dict(look.result).get("status", ""))
         real += [value for key, value in look.result if key == kind]
         proposal.retry = real
+        # An update leads back only the commands of what shdeps still installs
+        # there. Any other would make every run a complete one, for nothing.
+        installs = {name for name, row in look.deps.items() if row.status != "skipped"}
+        proposal.old_commands = sorted(installs.intersection(look.old_commands))
         return proposal
 
     def _repos(self, look: Look, proposal: Proposal) -> None:

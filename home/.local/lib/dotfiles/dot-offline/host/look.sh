@@ -133,6 +133,14 @@ look_programs() {
       fact pending "${name#"$dir"/}"
     done < <(find "$dir" -type f ! -name '*|*' 2>/dev/null)
   fi
+  # While shdeps updates a checkout, its commands lead to a copy of the old
+  # version. They still do when that update was killed.
+  while IFS= read -r url; do
+    [[ $url == "$(install_dir)"/* ]] || continue
+    name=${url#"$(install_dir)"/}
+    fact old_command "${name%%/.git/*}"
+  done < <(find -H "$(bin_dir)" -maxdepth 1 -type l -lname '*/.git/shdeps-previous/*' \
+    -exec readlink {} + 2>/dev/null)
   for dir in "$(install_dir)"/*/*/; do
     dir=${dir%/}
     [[ -e $dir/.git && ! -L $dir ]] || continue

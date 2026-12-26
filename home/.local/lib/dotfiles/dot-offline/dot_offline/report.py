@@ -63,6 +63,8 @@ def changes(proposal: Proposal) -> list[str]:
         if checkout.mirror and checkout.remote:
             old = checkout.have[:8] or "missing"
             lines.append(f"{checkout.name}: {old} -> {checkout.remote.commit[:8]}")
+    for name in proposal.old_commands:
+        lines.append(f"{name}: its commands still lead to the version before an update")
     for failure in proposal.retry:
         # What is sent stands above already.
         if not any(failure.startswith(f"tools: {name}:") for name in proposal.sent):
