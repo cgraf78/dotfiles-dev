@@ -190,10 +190,15 @@ lint = subprocess.run(
     capture_output=True, text=True,
     # Required mode turns "validator unavailable" (no jsonschema, no uv) into
     # exit 2 instead of a notice and a pass, so this check cannot go vacuous.
+    # The download bound is raised past its edit-hook default: this validates
+    # every associated file in one run, and on a cold uv cache under parallel
+    # suite load the first download alone can outlast that default, which
+    # would fail the suite for the cache's temperature, not for a schema.
     env={
         **os.environ,
         "CHECKRUN_SCHEMA_ASSOCIATIONS": str(validation_policy),
         "CHECKRUN_SCHEMA_POLICY_REQUIRED": "1",
+        "CHECKRUN_SCHEMA_LINT_UV_FETCH_TIMEOUT_SECONDS": "120",
     },
 )
 if lint.returncode != 0:
