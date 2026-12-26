@@ -5,15 +5,44 @@ set -euo pipefail
 
 echo '=== Development tool init adapter ==='
 work=$(_tmpdir)
-mkdir -p "$work/provider/share/example"
-printf 'export DEV_TOOL_INIT_PROBE=loaded\n' >"$work/provider/share/example/shell.sh"
-dot_shdeps_dep_file() { printf '%s\n' "$work/provider/$2"; }
-export -f dot_shdeps_dep_file
-printf '%s\n' '# test shim' >"$work/shdeps-assets.sh"
-SHDEPS_ASSETS_TEST=$work/shdeps-assets.sh
-content=$(sed "s#\$HOME/.local/lib/dotfiles/shdeps-assets.sh#$SHDEPS_ASSETS_TEST#" \
-  "$HOME/.config/shell/interactive.d/70-dev-tool-init.sh")
-eval "$content"
-output=$(_tool_shdeps_source_emit example share/example/shell.sh)
-_assert_eq 'Tool init reads the provider asset' 'export DEV_TOOL_INIT_PROBE=loaded' "$output"
+mkdir -p "$work/provider/share/example" "$work/.local/lib/dotfiles"
+asset=$work/provider/share/example/shell.sh
+# An asset that, like Sley's, looks for a file beside itself.
+# shellcheck disable=SC2016 # expands when a shell loads the asset
+printf '%s\n' 'DEV_TOOL_INIT_PROBE=first' \
+  'DEV_TOOL_INIT_FROM=${BASH_SOURCE[0]:-${(%):-%x}}' >"$asset"
+# Stand-in for base's lookup, which the setup code loads if it is not there yet.
+cat >"$work/.local/lib/dotfiles/shdeps-assets.sh" <<'ASSETS'
+dot_shdeps_dep_file() { printf '%s\n' "$HOME/provider/$2"; }
+dot_shdeps_dep_source() { . "$HOME/provider/$2"; }
+ASSETS
+adapter=$(_dev_repo_root)/home/.config/shell/interactive.d/70-dev-tool-init.sh
+
+shells=(bash)
+command -v zsh >/dev/null 2>&1 && shells+=(zsh)
+for shell in "${shells[@]}"; do
+  # shellcheck disable=SC2016 # expands in the shell under test
+  emit='. "$1"; _tool_shdeps_source_emit "$2" "$3"'
+  setup=$work/setup.$shell
+  HOME=$work "$shell" -c "$emit" "$shell" "$adapter" example share/example/shell.sh \
+    >"$setup"
+  # A new shell has no lookup function; one that loaded Termnav has it.
+  load=". \"\$1\"; echo \"\$DEV_TOOL_INIT_PROBE|\$DEV_TOOL_INIT_FROM\""
+  _assert_eq "Tool init $shell: the setup loads the asset where it is installed" \
+    "first|$asset" "$(HOME=$work "$shell" -c "$load" "$shell" "$setup")"
+  sed -i.bak 's/PROBE=first/PROBE=second/' "$asset"
+  _assert_eq "Tool init $shell: a stored setup loads the updated asset" \
+    "second|$asset" "$(HOME=$work "$shell" -c "$load" "$shell" "$setup")"
+  mv "$asset.bak" "$asset"
+
+  mv "$asset" "$work/gone"
+  _assert_eq "Tool init $shell: a removed asset leaves the shell usable and quiet" '|' \
+    "$(HOME=$work "$shell" -c "set -e; $load" "$shell" "$setup" 2>&1)"
+  status=0
+  output=$(HOME=$work "$shell" -c "$emit" "$shell" "$adapter" example \
+    share/example/shell.sh) || status=$?
+  _assert_eq "Tool init $shell: nothing is stored for a missing asset" '1|' \
+    "$status|$output"
+  mv "$work/gone" "$asset"
+done
 _test_summary
