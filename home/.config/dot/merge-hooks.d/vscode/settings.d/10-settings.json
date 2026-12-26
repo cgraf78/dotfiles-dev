@@ -10,6 +10,7 @@
   },
   "bashIde.globPattern": "**/*@(.sh|.inc|.bash|.zsh|.command)",
   "bashIde.includeAllWorkspaceSymbols": true,
+  "bashIde.shellcheckPath": "",
   "bashIde.shfmt.path": "",
   "cSpell.diagnosticLevel": "Hint",
   "debug.saveBeforeStart": "nonUntitledEditorsInActiveGroup",
