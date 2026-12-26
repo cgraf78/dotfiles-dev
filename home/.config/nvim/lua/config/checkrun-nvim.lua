@@ -74,6 +74,15 @@ function M.capability_opts()
   return { capabilities = vim.deepcopy(editor_metadata().capabilities) }
 end
 
+--- The config file that Checkrun uses for a tool where a project has none.
+---
+--- @param policy string Name of the config policy in Checkrun's registry.
+--- @return string|nil path Nil also with a Checkrun that does not tell.
+function M.config_fallback(policy)
+  local fallbacks = editor_metadata().config_fallbacks
+  return fallbacks and fallbacks[policy]
+end
+
 function M.schema_opts()
   return { config = vim.deepcopy(editor_metadata().schemas) }
 end

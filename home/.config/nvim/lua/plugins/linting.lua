@@ -10,11 +10,11 @@ return {
       -- The configured linters read saved files, so InsertLeave repeats stale work.
       events = { "BufReadPost", "BufWritePost" },
       linters = {
-        sley = sley_nvim.nvim_lint_linter({
+        sley = require("config.live-lint").behind_servers(sley_nvim.nvim_lint_linter({
           condition = function()
             return not vim.b.autolint_disabled
           end,
-        }),
+        })),
       },
       linters_by_ft = require("config.language-policy").sley_linters_by_ft(),
     },
