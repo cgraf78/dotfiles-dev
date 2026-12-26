@@ -130,6 +130,7 @@ program	home/.local/lib/dotfiles/tests/schema-associations-test
 program	home/.local/lib/dotfiles/tests/schema-coverage-test
 program	home/.local/lib/dotfiles/tests/schema-refresh-workflow-test
 program	home/.local/lib/dotfiles/tests/superpowers-sync-test
+program	home/.local/lib/dotfiles/tests/surfaces-test
 program	home/.local/lib/dotfiles/tests/typos-config-test
 program	home/.local/lib/dotfiles/tests/validate-commit-msg-test
 program	home/.local/lib/dotfiles/tests/vscode-extensions-test

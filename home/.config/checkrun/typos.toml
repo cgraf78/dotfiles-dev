@@ -1,5 +1,6 @@
-# Global typos fallback. Applied via `--config` when no per-repo
-# `.typos.toml` or `typos.toml` is found.
+# Global typos config. Checkrun passes it via `--config` for every repo, and typos
+# adds it to the repo's own `.typos.toml` or `typos.toml`. For a word that is in
+# both, this one wins.
 #
 # Keep this intentionally small. Repo-specific dictionaries and ignore rules
 # belong in the repo so spelling policy travels with the code.

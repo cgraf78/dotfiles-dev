@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# surfaces-test - edit hooks and the commit gate treat a file as Checkrun does.
+#
+# Checkrun has samples of files that got another format or other findings
+# depending on what called it. This suite sends them through AgentGuard's edit
+# hook, with the name and the kind of message of each agent, and through the
+# commit gate, with the shared rules of this checkout, and compares with
+# `checkrun format` and `checkrun lint`. It does not start the agents or their
+# adapters. The editor has its own suite.
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
+set -euo pipefail
+export NO_COLOR=1
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
+
+root=$(_dev_repo_root)/home
+host_home=${DOT_TEST_HOST_HOME:-$HOME}
+work=$(cd -- "$(_tmpdir)" && pwd -P)
+
+# Print the checkout of provider $1, which has program $3: the one under test in
+# compatibility runs, whose folder is $2, or the installed one.
+provider() {
+  local folder=$2 program
+  if [[ -z $folder ]]; then
+    program=$(HOME=$host_home shdeps dep-file "cgraf78/$1" "$3" 2>/dev/null) || return
+    folder=${program%"/$3"}
+  fi
+  [[ -x $folder/$3 ]] && printf '%s\n' "$folder"
+}
+if ! checkrun_root=$(provider checkrun "${DOT_TEST_CHECKRUN_ROOT:-}" bin/checkrun) ||
+  ! sley_root=$(provider sley "${DOT_TEST_SLEY_ROOT:-}" bin/sley) ||
+  ! agentguard_root=$(provider agentguard "${DOT_TEST_AGENTGUARD_ROOT:-}" bin/agent-hook-post-edit); then
+  _test_skip_suite 'surfaces need Checkrun, Sley and AgentGuard (installed or provider checkouts)'
+fi
+[[ -x $checkrun_root/test/fixtures/surfaces.sh ]] ||
+  _test_skip_suite 'this Checkrun has no samples for surfaces'
+# The provider run in CI keeps linters away from its suites. This one needs those
+# of the system.
+export PATH=$PATH:$DOT_TEST_SYSTEM_PATH
+for name in yq jq diff; do
+  command -v "$name" >/dev/null 2>&1 || _test_skip_suite "surfaces need $name"
+done
+"$checkrun_root/test/fixtures/surfaces.sh" "$work" >/dev/null
+repo=$work/repo
+files=()
+while IFS= read -r file; do files+=("$file"); done < <(cd -- "$repo" && git ls-files --others)
+
+# The programs come from the machine, everything that they could read or write
+# from a scratch home. The shims of mise would not find its settings there, so
+# ask it once where the programs are, without the network.
+mkdir -p "$work/home" "$work/tmp"
+tool_paths=
+if [[ $PATH == */shims* ]]; then
+  tool_paths=$(cd / && HOME=$host_home MISE_OFFLINE=1 MISE_CACHE_DIR=$work/mise-cache \
+    MISE_STATE_DIR=$work/mise-state mise bin-paths 2>/dev/null | paste -sd: -) || tool_paths=
+fi
+unset "${!XDG_@}" "${!MISE_@}"
+export HOME=$work/home TMPDIR=$work/tmp
+export PATH=${tool_paths:+$tool_paths:}$checkrun_root/bin:$sley_root/bin:$agentguard_root/bin:$PATH
+export CHECKRUN_CONFIG_DIR=$root/.config/checkrun
+# Schemas have a suite of their own, and can need the network.
+CHECKRUN_SCHEMA_LINT=$(type -P true)
+export CHECKRUN_SCHEMA_LINT
+# A slow machine must not look like a missing finding.
+export AGENTGUARD_POST_EDIT_LINT_TIMEOUT=0
+git config --global user.name Test
+git config --global user.email test@example.invalid
+
+# Print the names of all rules in the output of linters on stdin, as often as
+# they are there, and the words that are misspelled. No list of expected ones, so
+# that a finding too many counts as well.
+rules() {
+  # shellcheck disable=SC2016 # The backquotes are literal.
+  grep -oE 'lint/[A-Za-z/]+|\b[A-Z]{1,2}[0-9]{3,4}\b|\[[a-z_-]+]|\([a-z]+-[a-z-]+\)|`[a-z]+` should' |
+    LC_ALL=C sort | tr '\n' ' ' || true
+}
+# Print what differs between two copies of the samples.
+compare() {
+  local file
+  for file in "${files[@]}"; do diff -- "$1/$file" "$2/$file" 2>&1 || true; done
+}
+
+# What every surface has to do.
+expected=$work/expected
+cp -R "$repo" "$expected"
+(cd -- "$expected" && checkrun format -- "${files[@]}") >"$work/format.log" 2>&1 || {
+  cat "$work/format.log"
+  _fail "checkrun format runs"
+}
+formatted=1
+[[ -n $(compare "$repo" "$expected") ]] || {
+  formatted=0
+  printf '  SKIP: none of the formatters is installed\n'
+}
+# An agent gets text only when there are findings, and at most 40 lines of it.
+for file in "${files[@]}"; do
+  result=text
+  output=$(cd -- "$expected" && checkrun lint -- "$file" 2>&1) && result=quiet
+  printf '%s: %s %s\n' "$file" "$result" "$(head -n 40 <<<"$output" | rules)"
+done >"$expected.rules"
+linters=()
+while IFS= read -r name; do
+  ! command -v "$name" >/dev/null 2>&1 || linters+=("$name")
+done < <(cut -f3 "$work/findings" | LC_ALL=C sort -u)
+((${#linters[@]} > 0)) || _test_skip_suite 'surfaces need one of the linters'
+if ! grep -q ': text ' "$expected.rules"; then
+  # Its only finding is gone after the format.
+  [[ ${linters[*]} != rumdl ]] || _test_skip_suite 'surfaces need a linter besides rumdl'
+  _fail "checkrun lint finds nothing with ${linters[*]}"
+fi
+
+# Print the message of agent $1 after an edit of file $3 in the folder $2.
+message() {
+  jq -nc --arg agent "$1" --arg cwd "$2" --arg path "$2/$3" '
+    {session_id: "test", cwd: $cwd} + (
+      if $agent == "codex" then {tool_name: "apply_patch", tool_input: {command:
+        "*** Begin Patch\n*** Update File: \($path)\n@@\n+x\n*** End Patch\n"}}
+      elif $agent == "grok" then {toolName: "search_replace", toolInput: {file_path: $path}}
+      else {tool_name: "Edit", tool_input: {file_path: $path}} end)'
+}
+# Send every sample through the edit hook of agent $1. An agent reads stdout,
+# where the same text can be there for the user and for the agent.
+run_agent() {
+  local agent=$1 copy=$work/$1 file output text result
+  cp -R "$repo" "$copy"
+  for file in "${files[@]}"; do
+    result=text
+    output=$(cd -- "$copy" && message "$agent" "$copy" "$file" |
+      AGENTGUARD_NAME=$agent XDG_STATE_HOME=$work/state-$agent agent-hook-post-edit 2>>"$work/$agent.err") ||
+      printf 'the hook failed: '
+    text=$(jq -r '[.. | strings] | unique[]' <<<"$output")
+    [[ -n $text ]] || result=quiet
+    printf '%s: %s %s\n' "$file" "$result" "$(rules <<<"$text")"
+  done >"$work/$agent.rules"
+}
+agents=(claude codex grok muse opencode pi)
+for agent in "${agents[@]}"; do run_agent "$agent" & done
+wait
+for agent in "${agents[@]}"; do
+  _assert_eq "edit hook of $agent: the findings of checkrun lint" \
+    "$(cat "$expected.rules")" "$(cat "$work/$agent.rules")"
+  ((! formatted)) || _assert_eq "edit hook of $agent: the bytes of checkrun format" \
+    "" "$(compare "$expected" "$work/$agent")"
+done
+
+# The commit gate sees all of them at once. It stops after it formatted staged
+# files, and lints when they are staged again. A machine without a scanner for
+# secrets can run this suite too.
+gate() {
+  local result=refused
+  output=$(cd -- "$work/gate" && git add --all &&
+    SLEY_ALLOW_UNAVAILABLE=secrets sley ready --fix --commit 2>&1) && result=passed
+  _assert_eq "commit gate: $1" refused "$result"
+}
+cp -R "$repo" "$work/gate"
+if ((formatted)); then
+  gate "refuses what was not formatted"
+  _assert_eq "commit gate: the bytes of checkrun format" "" "$(compare "$expected" "$work/gate")"
+fi
+gate "refuses the findings"
+_assert_eq "commit gate: the findings of checkrun lint" \
+  "$(cd -- "$expected" && { checkrun lint -- "${files[@]}" 2>&1 || true; } | rules)" \
+  "$(rules <<<"$output")"
+
+[[ -z ${DOT_TEST_SURFACES_MARKER:-} ]] || printf 'executed\n' >"$DOT_TEST_SURFACES_MARKER"
+_test_summary
