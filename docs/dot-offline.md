@@ -93,7 +93,8 @@ The update does not depend on the connection. If that ends, the update goes on,
 except on a host that ends all programs at logout; the command says when a host
 does. The next `dot-offline` shows how the update ended and does what is left.
 The same holds after a full disk or a power failure. After problems the next run
-is always a complete one. The log of the last run and its result are in
+is always a complete one, also when an update of the host itself was killed and
+left a command at its old version. The log of the last run and its result are in
 `~/.local/state/dot-offline`.
 
 ## Repairs
