@@ -370,6 +370,7 @@ if [[ $mode == --provider-compatibility ]]; then
     git-shell-workflows
     nvim-dev
     schema-coverage
+    surfaces
     validate-commit-msg
     vscode-sley
     workflow-consistency
@@ -378,7 +379,8 @@ if [[ $mode == --provider-compatibility ]]; then
   DOT_TEST_NODE_PROJECTION_MARKER=$tmp/node-projection.executed
   DOT_TEST_VSCODE_HISTORY_MARKER=$tmp/vscode-history.executed
   export DOT_TEST_YQ_MERGE_BLOCK_MARKER DOT_TEST_NODE_PROJECTION_MARKER
-  export DOT_TEST_VSCODE_HISTORY_MARKER
+  DOT_TEST_SURFACES_MARKER=$tmp/surfaces.executed
+  export DOT_TEST_VSCODE_HISTORY_MARKER DOT_TEST_SURFACES_MARKER
 elif [[ $nvim_supported != true ]]; then
   printf 'SKIP: nvim-dev suite requires Neovim 0.11.2 or newer (found %s)\n' \
     "${nvim_version:-unknown}"
@@ -411,6 +413,11 @@ if [[ $mode == --provider-compatibility ]]; then
   [[ -f $DOT_TEST_VSCODE_HISTORY_MARKER &&
     $(<"$DOT_TEST_VSCODE_HISTORY_MARKER") == executed ]] || {
       echo 'provider compatibility did not execute the live retirement-history guard' >&2
+      exit 1
+    }
+  [[ -f $DOT_TEST_SURFACES_MARKER &&
+    $(<"$DOT_TEST_SURFACES_MARKER") == executed ]] || {
+      echo 'provider compatibility did not compare the edit hooks with Checkrun' >&2
       exit 1
     }
 fi
