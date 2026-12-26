@@ -104,6 +104,9 @@ function M.behind_servers(linter)
   return linter
 end
 
+-- Neovim 0.13 renamed this, and a later version drops the old name.
+local uri_to_buf = vim.uri and vim.uri.to_buf or vim.uri_to_bufnr
+
 --- Keep a language server that lints silent where another tool owns linting.
 ---
 --- @param config table LSP configuration of the server.
@@ -116,7 +119,7 @@ function M.server(config)
   }) do
     config.handlers[method] = function(err, result, ctx)
       if result and #(result[field] or {}) > 0 then
-        local buf = ctx.bufnr or vim.uri_to_bufnr(result.uri)
+        local buf = ctx.bufnr or uri_to_buf(result.uri)
         if vim.api.nvim_buf_is_valid(buf) and vim.b[buf].autolint_disabled then
           result[field] = {}
         end
