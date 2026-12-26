@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   shell:
-    uses: cgraf78/actions/.github/workflows/shell-ci.yml@a7a8250a3d67e5e74cab10e2eb738d3e0cad0fe6
+    uses: cgraf78/actions/.github/workflows/shell-ci.yml@d2b2924283d8fde87db3e0b8bb5cd702038a9f5e
     with:
       # The pull request already ran macOS on the files that a merge pushes.
       macos-on-main: when-changed
@@ -22,6 +22,7 @@ jobs:
       profiles: base,jq,python,lua,neovim,zsh,procps
       shellcheck-exclude-codes: SC1091
       shellcheck-inventory-path: .github/shellcheck-files.txt
+      checkrun: true
       # Exercise relative fixture entry points with a caller's CDPATH set.
       test-command: CDPATH=. test/run
       termux-command: test/run --termux
@@ -105,13 +106,13 @@ jobs:
           path: .provider-checkouts/agentguard
           persist-credentials: false
       - name: Install compatibility prerequisites
-        uses: cgraf78/actions/.github/actions/shell-ci-prereqs@a7a8250a3d67e5e74cab10e2eb738d3e0cad0fe6
+        uses: cgraf78/actions/.github/actions/shell-ci-prereqs@d2b2924283d8fde87db3e0b8bb5cd702038a9f5e
         with:
           matrix-name: Ubuntu
           profiles: base,jq,python,lua,neovim,zsh,procps
           setup: none
       - name: Download pinned yq compatibility runtime
-        uses: cgraf78/actions/.github/actions/download-release-asset@a7a8250a3d67e5e74cab10e2eb738d3e0cad0fe6
+        uses: cgraf78/actions/.github/actions/download-release-asset@d2b2924283d8fde87db3e0b8bb5cd702038a9f5e
         with:
           repository: mikefarah/yq
           tag: v4.53.6
@@ -123,7 +124,7 @@ jobs:
         shell: bash
         run: chmod +x "$RUNNER_TEMP/yq-v4.53.6"
       - name: Download pinned Neovim compatibility runtime
-        uses: cgraf78/actions/.github/actions/download-release-asset@a7a8250a3d67e5e74cab10e2eb738d3e0cad0fe6
+        uses: cgraf78/actions/.github/actions/download-release-asset@d2b2924283d8fde87db3e0b8bb5cd702038a9f5e
         with:
           repository: neovim/neovim
           tag: v0.12.2
@@ -143,7 +144,7 @@ jobs:
             fe333ad1dddfeb4b15169859287369207443477288737d4b94c07df7647ae21e \
             "$install_root/bin/nvim" | sha256sum --check --strict
       - name: Download pinned Watchexec compatibility artifact
-        uses: cgraf78/actions/.github/actions/download-release-asset@a7a8250a3d67e5e74cab10e2eb738d3e0cad0fe6
+        uses: cgraf78/actions/.github/actions/download-release-asset@d2b2924283d8fde87db3e0b8bb5cd702038a9f5e
         with:
           repository: watchexec/watchexec
           tag: v2.7.0
@@ -199,7 +200,7 @@ jobs:
           GIT_CONFIG_VALUE_0: main
         with:
           persist-credentials: false
-      - uses: cgraf78/actions/.github/actions/verify-consumer-sync@a7a8250a3d67e5e74cab10e2eb738d3e0cad0fe6
+      - uses: cgraf78/actions/.github/actions/verify-consumer-sync@d2b2924283d8fde87db3e0b8bb5cd702038a9f5e
 
       - name: Verify public repository and license
         env:
