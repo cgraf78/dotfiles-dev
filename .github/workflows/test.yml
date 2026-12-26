@@ -134,12 +134,8 @@ jobs:
         run: |-
           set -euo pipefail
           lock_file=home/.config/shdeps/hooks.d/neovim/neovim-build.lock
-          if ! lock=$(gh api -H 'Accept: application/vnd.github.raw' \
-            "repos/cgraf78/dotfiles-nvim/contents/$lock_file?ref=$NVIM_REVISION"); then
-            # Revisions before the pin.
-            [[ $lock == *'"status":"404"'* ]]
-            lock=$'v0.12.2 neovim/neovim v0.12.2\nlinux-x86_64 31cf85945cb600d96cdf69f88bc68bec814acbff50863c5546adef3a1bcef260'
-          fi
+          lock=$(gh api -H 'Accept: application/vnd.github.raw' \
+            "repos/cgraf78/dotfiles-nvim/contents/$lock_file?ref=$NVIM_REVISION")
           tag=$(awk 'NR == 1 { print $3 }' <<<"$lock")
           sha256=$(awk '$1 == "linux-x86_64" { print $2 }' <<<"$lock")
           [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && $sha256 =~ ^[0-9a-f]{64}$ ]]
