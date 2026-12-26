@@ -578,6 +578,7 @@ update
 _assert_exit 'yes means yes' 0 "$code"
 _assert_contains 'on a terminal ssh may ask' 'BatchMode=no' "$(<"$ssh_log")"
 _assert_eq 'the host is updated after the answer' "$new" "$(versions)"
+_assert_not_contains 'without a server there is no session to get back into' 'ds --mux' "$output"
 unset answer
 # A name that only DNS knows says nothing about the list; the host itself does.
 printf '%s  Check it first.\n' "$(uname -n)" >"$hosts_file"
@@ -597,6 +598,8 @@ _assert_contains 'the server is shown' "tmux server $server:" "$output"
 answer=y
 update box
 _assert_exit 'an update beside a server succeeds' 0 "$code"
+_assert_contains 'the question names the way back into a session' \
+  'ds --mux tmux --target SESSION box' "${output%%'[y/N]'*}"
 _assert_contains 'nothing is cleaned up while a server runs' 'DOT_SHDEPS_PRUNE=never' "$(<"$host/seen-env")"
 _assert_exit 'the server still runs' 0 "$(
   kill -0 "$server"
