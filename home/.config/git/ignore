@@ -13,6 +13,9 @@ Desktop.ini
 .*.sw?
 \#*\#
 .#*
+# The copies that Neovim and VS Code format during a save
+.conform.[0-9]*
+.sley-vscode-*/
 
 # IDEs
 .idea/

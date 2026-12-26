@@ -356,13 +356,14 @@ _format_case 'Format limit: a missing last newline and an empty result survive' 
 '
 # shellcheck disable=SC2016
 _format_case 'Format limit: a failing formatter passes its message on' \
-  'sh: broken nil / sh: exit code 4 nil / sh: signal 9 nil copies=0' '
+  'sh: broken nil / sh: exit code 4 nil / sh: exit code 255 nil / killed nil copies=0' '
   open("one\n")
   local err, lines = format("echo broken >&2; exit 3")
   local silent, none = format("exit 4")
-  -- Neovim gives a program that a signal ended the exit code 0.
+  local high = format("exit 255")
+  -- Some shells say themselves that a program was killed.
   local killed, part = format("printf o >\"$1\"; kill -9 $$")
-  io.stdout:write(err, " ", tostring(lines), " / ", silent, " ", tostring(none), " / ", killed, " ", tostring(part), " copies=", #copies())
+  io.stdout:write(err, " ", tostring(lines), " / ", silent, " ", tostring(none), " / ", high, " nil / ", (killed == "sh: exit code 137" or killed:find("Killed")) and "killed" or killed, " ", tostring(part), " copies=", #copies())
 '
 # shellcheck disable=SC2016
 _format_case 'Format limit: a program that cannot start fails and leaves no copy' \
@@ -370,6 +371,7 @@ _format_case 'Format limit: a program that cannot start fails and leaves no copy
   open("one\n")
   local err, lines
   limit.wrap({ command = dir .. "/missing", args = { "$FILENAME" } }).format(nil, { buf = 0, filename = file }, { "one" }, function(...) err, lines = ... end)
+  assert(vim.wait(20000, function() return err ~= nil end, 5), "no answer")
   io.stdout:write(tostring(err:find("missing", 1, true) ~= nil), " ", tostring(lines), " copies=", #copies())
 '
 _format_case 'Format limit: a copy that cannot be written whole fails, and nothing is lost' \
@@ -429,6 +431,59 @@ _format_case 'Format limit: the copy has the name that conform.nvim chose, and t
   local mode = vim.uv.fs_stat(copy).mode % 512
   vim.api.nvim_exec_autocmds("VimLeavePre", {})
   io.stdout:write(copy:match("%.conform%.%d+%.(.*)$"), " ", ("%o"):format(mode))
+'
+# shellcheck disable=SC2016
+_format_case 'Format limit: the formatter hears which file the copy stands for' \
+  'nil repo/tool repo/.conform.N.tool | repo/new repo/.conform.N.new' '
+  for _, name in ipairs({ "/repo", "/bin" }) do vim.fn.mkdir(dir .. name) end
+  write(dir .. "/repo/tool", "one\n")
+  vim.uv.fs_symlink("../repo/tool", dir .. "/bin/renamed")
+  local root = #vim.uv.fs_realpath(dir) + 2
+  local function told(path)
+    open("one\n")
+    local err, lines = format([[printf "%s\n%s\n" "$CHECKRUN_FORMAT_AS" "$1" >"$1"]], nil, path)
+    return tostring(err), lines[1]:sub(root) .. " " .. (lines[2]:sub(root):gsub("%d+", "N"))
+  end
+  local err, link = told(dir .. "/bin/renamed")
+  local _, new = told(vim.uv.fs_realpath(dir) .. "/repo/new")
+  io.stdout:write(err, " ", link, " | ", new)
+'
+# root can write everywhere.
+if ((EUID != 0)); then
+  # shellcheck disable=SC2016
+  _format_case 'Format limit: a link into a folder that cannot be written is formatted beside the link' \
+    'nil bin/.conform.N.tool copies=0' '
+    for _, name in ipairs({ "/closed", "/bin" }) do vim.fn.mkdir(dir .. name, "p") end
+    write(dir .. "/closed/tool", "one\n")
+    vim.uv.fs_symlink("../closed/tool", dir .. "/bin/tool")
+    vim.uv.fs_chmod(dir .. "/closed", 320)
+    open("one\n")
+    local err, lines = format([[echo "${1#"$FORMAT_DIR/"}" >"$1"]], nil, dir .. "/bin/tool")
+    vim.uv.fs_chmod(dir .. "/closed", 448)
+    io.stdout:write(tostring(err), " ", (lines[1]:gsub("%d+", "N")), " copies=", #vim.fn.glob(dir .. "/*/.conform.*", true, true))
+  '
+fi
+# A second Neovim is killed while its formatter runs. The formatter ends later.
+# shellcheck disable=SC2016
+_format_case 'Format limit: the copy goes away also when Neovim is killed during a save' \
+  'copies=1 after=0' '
+  open("one\n")
+  vim.env.MARKER = dir .. "/go"
+  os.remove(vim.env.MARKER)
+  local child = vim.fn.jobstart({ vim.v.progpath, "--clean", "--headless", "--embed", "-n" }, { rpc = true })
+  vim.rpcrequest(child, "nvim_exec_lua", [==[
+    local dir, module = ...
+    package.loaded["conform.log"] = { warn = function() end }
+    package.loaded["conform.dir_manager"] = { ensure_parent = function() end, cleanup = function() end }
+    local spec = { command = "sh", args = { "-c", "until test -e \"$MARKER\"; do sleep 0.05; done", "sh", "$FILENAME" } }
+    dofile(module).wrap(spec, 20000).format(nil, { buf = 0, filename = dir .. "/killed" }, { "one" }, function() end)
+  ]==], { dir, vim.env.NVIM_TEST_LUA_DIR .. "/config/format-limit.lua" })
+  local before = #copies()
+  vim.uv.kill(vim.fn.jobpid(child), "sigkill")
+  vim.fn.jobwait({ child }, 5000)
+  write(vim.env.MARKER, "")
+  vim.wait(20000, function() return #copies() == 0 end, 20)
+  io.stdout:write("copies=", before, " after=", #copies())
 '
 # The child of the formatter would write the copy again, and then the marker.
 # shellcheck disable=SC2016
