@@ -12,11 +12,9 @@ _DR_DEV_SHELL_ASSETS=(
 # Deadline in seconds for the asset probe: two `shdeps dep-file` lookups.
 _DR_DEV_SHELL_DEADLINE=10
 
-# Probe what an interactive shell actually does at startup. `_tool_init`
-# skips an integration silently when its command is missing or its init
-# fails, and keeps sourcing the last good cache for up to a week, so a
-# provider asset that stopped resolving only shows up days later as missing
-# shell functions. Resolve each asset through the overlay's own adapter
+# Probe what an interactive shell actually does at startup. A new shell skips
+# an integration silently when its provider asset does not resolve, which only
+# shows as missing shell functions. Resolve each asset through the overlay's own adapter
 # (70-dev-tool-init.sh, which loads base's shdeps helper) in one bare Bash
 # with a private cache, so a cached answer cannot hide a broken resolution
 # and the user's cache is left alone. Resolution is the same in Bash and

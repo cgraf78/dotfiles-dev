@@ -37,6 +37,11 @@ _dot_upward_envrc() {
   return 1
 }
 
+# Print setup code for `_tool_init` that loads a shell asset of a dependency
+# from where it is installed. It must not print the asset itself: that copy
+# would outlive an update of the dependency for up to a week, and an asset that
+# looks for files beside it would start `shdeps` in every new shell. The lookup
+# in `dot_shdeps_dep_source` has its own cache, which notices such changes.
 _tool_shdeps_source_emit() {
   local dep=$1 asset_path=$2 asset
   local shdeps_assets="$HOME/.local/lib/dotfiles/shdeps-assets.sh"
@@ -46,5 +51,9 @@ _tool_shdeps_source_emit() {
   . "$shdeps_assets"
   asset=$(dot_shdeps_dep_file "$dep" "$asset_path" 2>/dev/null) || return 1
   [[ -r $asset ]] || return 1
-  cat "$asset"
+  # shellcheck disable=SC2016 # HOME expands when the shell loads the setup.
+  printf '%s\n' \
+    'typeset -f dot_shdeps_dep_source >/dev/null ||' \
+    '  . "$HOME/.local/lib/dotfiles/shdeps-assets.sh"'
+  printf 'dot_shdeps_dep_source %q %q 2>/dev/null || :\n' "$dep" "$asset_path"
 }
