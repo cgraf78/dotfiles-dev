@@ -149,6 +149,37 @@ dot_dev_vscode_merges_providers_test() {
       '[]' \
       "$(jq -c '[keys[] | select(. == "json.schemas" or . == "yaml.schemas" or . == "evenBetterToml.schema.associations")]' "$vscode_server_only_settings")"
 
+    # Checkrun and shdeps may be missing only on this PATH. The merge must find
+    # them where they are installed, after everything the caller has there, and
+    # leave the caller's PATH alone.
+    _vscode_merge_path() {
+      # shellcheck disable=SC2016 # The inner shell expands fixture env variables.
+      env HOME="$vscode_server_only_home" REAL_HOME="$REAL_HOME" CALLER_PATH="$1" bash -c '
+        set -euo pipefail
+        . "$REAL_HOME/.local/lib/dotfiles/tests/dev/load-merge-api.sh"
+        dot_hook_platform_match() { return 1; }
+        _log() { :; }
+        _warn() { printf "%s\n" "$*" >&2; }
+        # shellcheck source=/dev/null
+        . "$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/vscode.sh"
+        _vscode_present() { return 0; }
+        _dev_profile_state_tempdir() { return 1; }
+        _vscode_merge() { bash -c "printf \"%s\\n\" \"\$PATH\""; }
+        tools=$PATH
+        PATH=$CALLER_PATH:$tools
+        merge >"$HOME/merge-path"
+        seen=$(<"$HOME/merge-path")
+        printf "%s\n" "${seen/"$tools"/TOOLS}"
+        [[ $PATH == "$CALLER_PATH:$tools" ]] && printf "unchanged\n"
+      '
+    }
+    _assert_eq "vscode merge: tools installed in ~/.local/bin are found on a shorter PATH" \
+      "/caller:TOOLS:$vscode_server_only_home/.local/bin"$'\n'unchanged \
+      "$(_vscode_merge_path /caller)"
+    _assert_eq "vscode merge: a PATH that has ~/.local/bin keeps its order" \
+      "$vscode_server_only_home/.local/bin:/caller:TOOLS"$'\n'unchanged \
+      "$(_vscode_merge_path "$vscode_server_only_home/.local/bin:/caller")"
+
     # A YAML schema dropped from the projection must not linger: yaml.schemas
     # is an object, which recursive merges would otherwise keep key by key.
     _vscode_server_only_merge "$vscode_bin:$PATH"

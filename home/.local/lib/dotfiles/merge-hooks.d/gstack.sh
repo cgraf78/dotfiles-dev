@@ -37,11 +37,26 @@ _gstack_claude_needed() {
   REPLY="$needed"
 }
 
+# Set REPLY to the agents that are gone from this host. The provider keeps the
+# skills of an agent that it merely does not find, because an update by cron or
+# over plain ssh can have a shorter PATH than a terminal.
+_gstack_gone_agents() {
+  local agent gone=''
+  if _dot_agent_load; then
+    for agent in codex grok muse opencode pi; do
+      ! _dot_agent_gone "$agent" || gone+="${gone:+ }$agent"
+    done
+  fi
+  REPLY="$gone"
+}
+
 merge() {
   _dot_tool_any_command gstack-register || return 0
-  local provider
+  local provider gone
   provider=$(command -v gstack-register) || return 0
 
+  _gstack_gone_agents
+  gone="$REPLY"
   _gstack_claude_needed
-  GSTACK_REGISTER_CLAUDE="$REPLY" "$provider" sync
+  GSTACK_REGISTER_CLAUDE="$REPLY" GSTACK_REGISTER_GONE="$gone" "$provider" sync
 }

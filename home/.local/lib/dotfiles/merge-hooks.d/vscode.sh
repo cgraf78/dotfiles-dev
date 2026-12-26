@@ -2209,6 +2209,11 @@ _vscode_present() {
 merge() {
   _vscode_present || return 0
 
+  # Checkrun and shdeps are installed here. Without them on PATH, the settings
+  # and extensions that they provide would look retired and be removed.
+  local -x PATH=$PATH
+  [[ ":$PATH:" == *":$HOME/.local/bin:"* ]] || PATH+=":$HOME/.local/bin"
+
   # Scope the Checkrun projection memo to this one merge; dynamic scoping
   # exposes it to every helper below, and it disappears on return.
   local _vscode_checkrun_memo="" rc=0
