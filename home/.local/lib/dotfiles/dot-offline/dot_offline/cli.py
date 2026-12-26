@@ -20,7 +20,7 @@ from pathlib import Path
 from . import hosts, local, look, plan, report
 from .git import Mirrors
 from .look import Look
-from .proposal import Proposal, Survey, write
+from .proposal import Proposal, Survey, takes_over_later, write
 from .releases import GitHub, Unusable
 from .remote import Connection, HostError, Unreachable, address
 from .run import CommandError
@@ -236,12 +236,20 @@ class Update:
         for step in proposal.releases:
             row = found.deps.get(step.name, plan.NOTHING)
             tag = step.files.release.tag
-            if plan.standing(row.details, tag, found.noted.get(step.name)) != "current":
+            noted = found.noted.get(step.name)
+            standing = plan.standing(row.details, tag, noted, step.shown)
+            # After a change to `missing`, the note alone looks like a success.
+            if row.status == "missing" or standing != "current":
                 problems.append(f"{step.name} did not get {tag}; it is {row.details or 'missing'}")
         after = self.survey.propose(found)
         problems += after.blockers
         # These are among the problems already.
         after.retry = []
+        # What ran during the update has ended since, and the next run finishes
+        # this. A version that should have taken over in this run is a problem.
+        ended = [waits for waits in after.next_versions if waits not in proposal.next_versions]
+        after.left_out += [takes_over_later(*waits) for waits in ended]
+        after.next_versions = [waits for waits in after.next_versions if waits not in ended]
         if after.pending:
             problems += [f"still to do: {line}" for line in report.changes(after)]
         if problems:
@@ -252,7 +260,7 @@ class Update:
 
 def waiting(proposal: Proposal) -> str:
     """Return the names of the programs that stay old, for the last line."""
-    names = [line.split(":")[0] for line in proposal.left_out + proposal.waiting]
+    names = dict.fromkeys(line.split(":")[0] for line in proposal.left_out + proposal.waiting)
     return f"waiting: {', '.join(names)}" if names else ""
 
 

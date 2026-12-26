@@ -139,6 +139,8 @@ class Look:
     pending: list[str] = field(default_factory=list)
     # Checkouts whose commands were left at the version before an update.
     old_commands: list[str] = field(default_factory=list)
+    # Program, version, and whether the program runs.
+    next_versions: list[tuple[str, str, bool]] = field(default_factory=list)
     servers: list[Server] = field(default_factory=list)
     jobs: list[Job] = field(default_factory=list)
     busy: str = ""
@@ -236,6 +238,8 @@ def _take(look: Look, kind: str, f: list[str]) -> bool:
         look.pending.append(f[0])
     elif kind == "old_command":
         look.old_commands.append(f[0])
+    elif kind == "next":
+        look.next_versions.append((f[0], f[1], f[2] == "runs"))
     elif kind == "server":
         look.servers.append(Server(f[0], f[1], f[2]))
     elif kind == "job":
