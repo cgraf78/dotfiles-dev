@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# editor-surfaces-test - Neovim treats a file as Checkrun does.
+#
+# Opens Checkrun's samples (see surfaces-test) in the user's own Neovim setup, with
+# the files of this checkout and private state, and compares what it reports with
+# `checkrun lint`, and what it saves with `checkrun format`. It needs the installed
+# plugins, so it runs where they are: `dot test editor-surfaces`.
+#
+# Neovim may say more about a line that Checkrun reports, because a language server
+# can know the same fault by another name. It must not report another line.
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
+set -euo pipefail
+export NO_COLOR=1
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
+. "${BASH_SOURCE[0]%/*}/dev/surfaces.sh" || exit 1
+
+root=$(_dev_repo_root)/home
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+work=$(cd -- "$(_tmpdir)" && pwd -P)
+host_home=${DOT_TEST_HOST_HOME:-$HOME}
+nvim=${NVIM_TEST_BIN:-$(HOME=$host_home command -v nvim || true)}
+data=$host_home/.local/share/nvim
+
+checkrun_root=$(_surfaces_provider checkrun "${DOT_TEST_CHECKRUN_ROOT:-}" bin/checkrun) ||
+  _test_skip_suite 'the editor needs Checkrun (installed or a provider checkout)'
+[[ -n $nvim && -d $data/lazy/LazyVim && -r $host_home/.config/nvim/init.lua ]] ||
+  _test_skip_suite 'the editor needs Neovim with its installed plugins'
+for name in jq python3 diff; do
+  command -v "$name" >/dev/null 2>&1 || _test_skip_suite "the editor needs $name"
+done
+files=()
+_surfaces_write "$checkrun_root" "$work"
+
+# Settings are copied, so that nothing can write through a link. Plugins and
+# language servers are programs, and stay where they are.
+mkdir -p "$work"/{config,data/nvim,state/dot/overlays/dev,tmp}
+mkdir -m 700 "$work/run"
+cp -RL "$host_home/.config/nvim" "$work/config/nvim"
+cp -R "$root/.config/nvim/." "$work/config/nvim/"
+for name in git mise sley; do
+  [[ ! -d $host_home/.config/$name ]] || cp -RL "$host_home/.config/$name" "$work/config/$name"
+done
+# The setup installs missing parsers into `site`, so that is a copy, and no plugin and
+# no server is installed below.
+ln -s "$data/lazy" "$work/data/nvim/lazy"
+[[ ! -d $data/site ]] || cp -RL "$data/site" "$work/data/nvim/site"
+export CHECKRUN_CONFIG_DIR=$root/.config/checkrun
+# Schemas have a suite of their own, and can need the network.
+CHECKRUN_SCHEMA_LINT=$(type -P true)
+export CHECKRUN_SCHEMA_LINT
+"$checkrun_root/bin/checkrun" editor-metadata --json \
+  >"$work/state/dot/overlays/dev/checkrun-editor-metadata.json"
+
+# What Checkrun finds and writes.
+expected=$work/expected
+cp -R "$work/repo" "$expected"
+lint_status=0
+(cd -- "$work/repo" && "$checkrun_root/bin/checkrun" lint --json -- "${files[@]}") \
+  >"$work/lint.json" 2>"$work/lint.log" || lint_status=$?
+((lint_status <= 1)) || {
+  cat "$work/lint.log"
+  _fail "checkrun lint runs (exit $lint_status)"
+  _test_summary
+}
+[[ -s $work/lint.json ]] ||
+  _test_skip_suite 'the editor needs one of the linters'
+(cd -- "$expected" && "$checkrun_root/bin/checkrun" format -- "${files[@]}") >"$work/format.log" 2>&1 || {
+  cat "$work/format.log"
+  _fail "checkrun format runs"
+}
+
+# Several editors at once, each with a share of the files.
+editors=4
+for ((share = 0; share < editors; share++)); do
+  jq -n --slurpfile lint "$work/lint.json" --arg repo "$work/repo/" --arg out "$work/found.$share" \
+    --argjson share "$share" --argjson editors "$editors" '
+      {out: $out, files: [$ARGS.positional | to_entries[] | select(.key % $editors == $share) | .value |
+        . as $file | {path: ($repo + $file), expected: [$lint[] |
+          select((.path | ltrimstr($repo)) == $file) |
+          "\(.line)\t\(.source | ascii_downcase)\t\(.code)"]}]}' \
+    --args "${files[@]}" >"$work/task.$share"
+done
+
+# Keep the real home: the setup finds its providers there. Everything that it writes
+# goes to the folders above. Each has a cache of its own, because editors that start
+# together can read the compiled Lua files of each other half written.
+edit() {
+  local run=$work/run/$1
+  mkdir -m 700 "$run"
+  cp -R "$work/state" "$run/state"
+  cd -- "$work/repo" && exec env -u TMUX -u HERDR_SOCKET_PATH -u HERDR_CLIENT_SOCKET_PATH \
+    HOME="$host_home" TMPDIR="$work/tmp" TERM=xterm-256color NO_TMUX=1 NO_MUX=1 \
+    NVIM_LAUNCHER_FORCE_NEW=1 MISE_TRUSTED_CONFIG_PATHS="$work:$host_home" \
+    PATH="$PATH:$data/mason/bin" MISE_DATA_DIR="${MISE_DATA_DIR:-$host_home/.local/share/mise}" MISE_OFFLINE=1 \
+    XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" \
+    XDG_CACHE_HOME="$run/cache" XDG_STATE_HOME="$run/state" XDG_RUNTIME_DIR="$run" SURFACES_TASK="$work/task.$1" \
+    python3 "$here/dev/run-editor.py" 150 "$nvim" -n -i NONE \
+    --cmd 'lua vim.g.disable_session_restore = true; vim.g.plugin_install_disabled = true; vim.g.mason_disabled = true' \
+    --cmd "luafile $here/dev/surfaces.lua" >"$work/editor.$1.log" 2>&1
+}
+pids=()
+# The editors must end before their folder goes.
+stop_editors() {
+  ((${#pids[@]} == 0)) || kill "${pids[@]}" 2>/dev/null || true
+  wait
+}
+# shellcheck disable=SC2154 # The trap assigns it.
+trap 'status=$?; stop_editors; _cleanup_on_exit "$status"' EXIT
+for ((share = 0; share < editors; share++)); do
+  edit "$share" &
+  pids+=("$!")
+done
+for ((share = 0; share < editors; share++)); do
+  if ! wait "${pids[share]}" || [[ ! -s $work/found.$share ]]; then
+    tail -n 20 "$work/editor.$share.log" "$work/found.$share.error" 2>/dev/null || true
+    _fail "Neovim opens and saves its share of the files ($share)"
+  fi
+done
+pids=()
+cat "$work"/found.[0-9] | jq -s '{files: map(.files[])}' >"$work/found"
+
+_assert_eq "Neovim opens every file" "${#files[@]}" "$(jq '.files | length' "$work/found")"
+_assert_eq "Neovim saves every file" "" "$(jq -r '.files[] | select(.write_error) | "\(.path): \(.write_error)"' "$work/found")"
+
+# One line per finding: path, line, source, code.
+jq -r --arg repo "$work/repo/" '
+  "\(.path | ltrimstr($repo))\t\(.line)\t\(.source | ascii_downcase)\t\(.code)"' \
+  "$work/lint.json" | LC_ALL=C sort >"$work/wanted"
+jq -r --arg repo "$work/repo/" '.files[] | (.path | ltrimstr($repo)) as $path | .found[] | "\($path)\t\(.)"' \
+  "$work/found" | LC_ALL=C sort >"$work/shown"
+_assert_eq "Neovim shows what checkrun lint finds, once" "" \
+  "$(
+    LC_ALL=C comm -23 "$work/wanted" "$work/shown"
+    LC_ALL=C uniq -d "$work/shown"
+  )"
+_assert_eq "Neovim reports no line that checkrun lint does not" "" \
+  "$(LC_ALL=C comm -13 "$work/wanted" "$work/shown" |
+    awk -F '\t' 'NR == FNR { known[$1, $2]; next } !(($1, $2) in known)' "$work/wanted" -)"
+_assert_eq "Neovim saves the bytes of checkrun format" "" \
+  "$(for file in "${files[@]}"; do diff -- "$expected/$file" "$work/repo/$file" 2>&1 || true; done)"
+
+# A server that this host has must start, or the comparison above says little.
+lost=
+while read -r filetype server; do
+  PATH="$PATH:$data/mason/bin" type -P "$server" >/dev/null || continue
+  [[ $(jq --arg filetype "$filetype" '[.files[] | select(.filetype == $filetype) | .servers] | add' \
+    "$work/found") != 0 ]] || lost+="$server "
+done <<'EOF'
+lua lua-language-server
+python pyright-langserver
+sh bash-language-server
+yaml yaml-language-server
+EOF
+_assert_eq "Neovim starts the language servers of this host" "" "$lost"
+
+# Not a fault: hosts differ in this, and Checkrun's findings must show without one.
+missing=$(jq -r '[.files[] | select(.filetype != "")] | group_by(.filetype) |
+  map(select(map(.servers) | add == 0) | .[0].filetype) | join(", ")' "$work/found")
+[[ -z $missing ]] || printf '  NOTE: no language server here for: %s\n' "$missing"
+_test_summary
