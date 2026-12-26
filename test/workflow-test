@@ -132,13 +132,11 @@ primary_checkout=$'      - uses: actions/checkout@PIN\n        # Name checkout\'
 # newline and accept any single line, hiding a dropped `fetch-depth: 0`.
 [[ $pinned_workflow == *"$primary_checkout"* ]] ||
   fail 'provider compatibility primary checkout does not fetch development history'
-[[ $workflow_text == *$'repository: neovim/neovim\n          tag: v0.12.2\n          asset: nvim-linux-x86_64.tar.gz'* ]] ||
-  fail 'provider compatibility Neovim is not version-pinned'
-grep -F 'fe333ad1dddfeb4b15169859287369207443477288737d4b94c07df7647ae21e' \
-  "$workflow" >/dev/null || fail 'provider compatibility Neovim checksum drifted'
-grep -F '31cf85945cb600d96cdf69f88bc68bec814acbff50863c5546adef3a1bcef260' \
-  "$workflow" >/dev/null || fail 'provider compatibility Neovim archive checksum drifted'
-nvim_archive_verify_line=$(grep -nF 'sha256: 31cf85945cb600d96cdf69f88bc68bec814acbff50863c5546adef3a1bcef260' \
+# shellcheck disable=SC2016 # Match the literal GitHub Actions expression.
+[[ $workflow_text == *$'repository: neovim/neovim\n          tag: ${{ steps.neovim.outputs.tag }}\n          asset: nvim-linux-x86_64.tar.gz'* ]] ||
+  fail 'provider compatibility Neovim is not the version that dotfiles-nvim pins'
+# shellcheck disable=SC2016 # Match the literal GitHub Actions expression.
+nvim_archive_verify_line=$(grep -nF 'sha256: ${{ steps.neovim.outputs.sha256 }}' \
   "$workflow" | cut -d: -f1)
 # shellcheck disable=SC2016 # Match the literal workflow shell, not this test's variables.
 nvim_extract_line=$(grep -nF '          tar -xzf "$archive"' "$workflow" | cut -d: -f1)
@@ -146,7 +144,7 @@ nvim_extract_line=$(grep -nF '          tar -xzf "$archive"' "$workflow" | cut -
   $nvim_archive_verify_line -lt $nvim_extract_line ]] ||
   fail 'provider compatibility Neovim archive is not verified before extraction'
 # shellcheck disable=SC2016 # Match the literal GitHub Actions expression.
-grep -F 'CAPABILITY_TEST_NVIM: ${{ runner.temp }}/neovim-0.12.2/bin/nvim' \
+grep -F 'CAPABILITY_TEST_NVIM: ${{ runner.temp }}/neovim/bin/nvim' \
   "$workflow" >/dev/null || fail 'provider compatibility does not receive explicit Neovim'
 grep -F '    nvim-dev' test/run >/dev/null ||
   fail 'provider compatibility does not execute nvim-dev coverage'
