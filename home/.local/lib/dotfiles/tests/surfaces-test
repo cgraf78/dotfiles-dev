@@ -6,56 +6,38 @@
 # hook, with the name and the kind of message of each agent, and through the
 # commit gate, with the shared rules of this checkout, and compares with
 # `checkrun format` and `checkrun lint`. It does not start the agents or their
-# adapters. The editor has its own suite.
+# adapters. The editor has its own suite, editor-surfaces-test.
 . "$(dirname "$0")/dev/clean-env.sh" || exit 1
 set -euo pipefail
 export NO_COLOR=1
 . "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
+. "${BASH_SOURCE[0]%/*}/dev/surfaces.sh" || exit 1
 
 root=$(_dev_repo_root)/home
-host_home=${DOT_TEST_HOST_HOME:-$HOME}
 work=$(cd -- "$(_tmpdir)" && pwd -P)
 
-# Print the checkout of provider $1, which has program $3: the one under test in
-# compatibility runs, whose folder is $2, or the installed one.
-provider() {
-  local folder=$2 program
-  if [[ -z $folder ]]; then
-    program=$(HOME=$host_home shdeps dep-file "cgraf78/$1" "$3" 2>/dev/null) || return
-    folder=${program%"/$3"}
-  fi
-  [[ -x $folder/$3 ]] && printf '%s\n' "$folder"
-}
-if ! checkrun_root=$(provider checkrun "${DOT_TEST_CHECKRUN_ROOT:-}" bin/checkrun) ||
-  ! sley_root=$(provider sley "${DOT_TEST_SLEY_ROOT:-}" bin/sley) ||
-  ! agentguard_root=$(provider agentguard "${DOT_TEST_AGENTGUARD_ROOT:-}" bin/agent-hook-post-edit); then
+if ! checkrun_root=$(_surfaces_provider checkrun "${DOT_TEST_CHECKRUN_ROOT:-}" bin/checkrun) ||
+  ! sley_root=$(_surfaces_provider sley "${DOT_TEST_SLEY_ROOT:-}" bin/sley) ||
+  ! agentguard_root=$(_surfaces_provider agentguard "${DOT_TEST_AGENTGUARD_ROOT:-}" bin/agent-hook-post-edit); then
   _test_skip_suite 'surfaces need Checkrun, Sley and AgentGuard (installed or provider checkouts)'
 fi
-[[ -x $checkrun_root/test/fixtures/surfaces.sh ]] ||
-  _test_skip_suite 'this Checkrun has no samples for surfaces'
 # The provider run in CI keeps linters away from its suites. This one needs those
 # of the system.
 export PATH=$PATH:$DOT_TEST_SYSTEM_PATH
 for name in yq jq diff; do
   command -v "$name" >/dev/null 2>&1 || _test_skip_suite "surfaces need $name"
 done
-"$checkrun_root/test/fixtures/surfaces.sh" "$work" >/dev/null
-repo=$work/repo
 files=()
-while IFS= read -r file; do files+=("$file"); done < <(cd -- "$repo" && git ls-files --others)
+_surfaces_write "$checkrun_root" "$work"
+repo=$work/repo
 
 # The programs come from the machine, everything that they could read or write
-# from a scratch home. The shims of mise would not find its settings there, so
-# ask it once where the programs are, without the network.
+# from a scratch home.
 mkdir -p "$work/home" "$work/tmp"
-tool_paths=
-if [[ $PATH == */shims* ]]; then
-  tool_paths=$(cd / && HOME=$host_home MISE_OFFLINE=1 MISE_CACHE_DIR=$work/mise-cache \
-    MISE_STATE_DIR=$work/mise-state mise bin-paths 2>/dev/null | paste -sd: -) || tool_paths=
-fi
+tool_paths=$(_surfaces_tool_paths "$work")
 unset "${!XDG_@}" "${!MISE_@}"
 export HOME=$work/home TMPDIR=$work/tmp
-export PATH=${tool_paths:+$tool_paths:}$checkrun_root/bin:$sley_root/bin:$agentguard_root/bin:$PATH
+export PATH=$tool_paths$checkrun_root/bin:$sley_root/bin:$agentguard_root/bin:$PATH
 export CHECKRUN_CONFIG_DIR=$root/.config/checkrun
 # Schemas have a suite of their own, and can need the network.
 CHECKRUN_SCHEMA_LINT=$(type -P true)

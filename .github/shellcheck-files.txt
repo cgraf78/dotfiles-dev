@@ -107,6 +107,7 @@ program	home/.local/lib/dotfiles/tests/dev/managed-block.sh
 program	home/.local/lib/dotfiles/tests/dev/merges-setup.sh
 program	home/.local/lib/dotfiles/tests/dev/merges.sh
 program	home/.local/lib/dotfiles/tests/dev/static.sh
+program	home/.local/lib/dotfiles/tests/dev/surfaces.sh
 program	home/.local/lib/dotfiles/tests/dev/vscode-merges.sh
 program	home/.local/lib/dotfiles/tests/dev/vscode-merges-providers.sh
 program	home/.local/lib/dotfiles/tests/dev/vscode-merges-rerun.sh
@@ -114,6 +115,7 @@ program	home/.local/lib/dotfiles/tests/dev/vscode-merges-setup.sh
 program	home/.local/lib/dotfiles/tests/dev/vscode-merges-units.sh
 program	home/.local/lib/dotfiles/tests/dev/vscode-signature-merges.sh
 program	home/.local/lib/dotfiles/tests/dot-offline-test
+program	home/.local/lib/dotfiles/tests/editor-surfaces-test
 program	home/.local/lib/dotfiles/tests/gh-ci-status-test
 program	home/.local/lib/dotfiles/tests/git-shell-workflows-test
 program	home/.local/lib/dotfiles/tests/githook-test

@@ -20,6 +20,7 @@ home/.local/lib/dotfiles/tests/dev-vscode-merges-test
 home/.local/lib/dotfiles/tests/dev-vscode-merges-units-test
 home/.local/lib/dotfiles/tests/dev-vscode-signature-merges-test
 home/.local/lib/dotfiles/tests/dot-offline-test
+home/.local/lib/dotfiles/tests/editor-surfaces-test
 home/.local/lib/dotfiles/tests/gh-ci-status-test
 home/.local/lib/dotfiles/tests/git-shell-workflows-test
 home/.local/lib/dotfiles/tests/githook-test
