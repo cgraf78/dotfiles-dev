@@ -61,6 +61,10 @@ Downloads stay in `~/.cache/dot-offline` until no run has used them for 30 days,
 so the next host needs none. A release that had no effect twice is not sent
 again; the next one is. A program that is newer there stays.
 
+A program that shdeps installs through a hook of its own (`custom`, such as
+Neovim) is sent only where it is missing. `dot update` does not replace a
+working one either, with or without internet.
+
 ## Running sessions
 
 With a tmux or Herdr server of yours on the host, the command shows what runs in

@@ -224,7 +224,11 @@ def needs(look: Look, declared: Declared, short_name: str) -> Needs:
         if name in declared.pinned:
             found.pinned.append(name)
         elif name in declared.hook_repos and dep.method == "custom":
-            found.releases.append(Wanted(name, declared.hook_repos[name], installed, missing))
+            # shdeps installs such a program only while its hook says that it is
+            # missing, and never replaces a working one. A release for an
+            # installed one would be sent for nothing and then reported missing.
+            if missing:
+                found.releases.append(Wanted(name, declared.hook_repos[name], installed, missing))
         elif dep.method == "github:release":
             found.releases.append(Wanted(name, name, installed, missing))
         elif dep.method == "github:repo":

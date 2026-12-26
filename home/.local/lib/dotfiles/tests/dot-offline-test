@@ -252,6 +252,12 @@ case $1 in
         echo "$repo github:release missing"
       fi
     done
+    # Its hook only asks whether it is there.
+    if [ -x "$share/own/editor/tool" ]; then
+      echo "own/editor custom installed $("$share/own/editor/tool" --version | cut -d' ' -f2)"
+    else
+      echo 'own/editor custom missing'
+    fi
     echo "own/tree github:repo $([ -e "$share/own/tree/.git" ] && echo installed || echo missing)" ;;
   self-update)
     [ ! -e "$HOME/keep-shdeps" ] || exit 1
@@ -263,6 +269,10 @@ case $1 in
         [ -f "$archive" ] && [ ! -e "$HOME/refuse-${repo#*/}" ] && unpack "$archive" "$share/$repo"
       done
     done
+    if [ ! -x "$share/own/editor/tool" ]; then
+      unpack "$(echo "$SHDEPS_RELEASE_DIR"/own/editor/*/*.tar.gz)" "$share/own/editor" ||
+        printf 'item\ttools\town/editor\tcustom install failed\n'
+    fi
     if [ -e "$share/own/tree/.git" ]; then
       git -C "$share/own/tree" pull -q --ff-only
     else
@@ -300,13 +310,17 @@ for repo in "${repos[@]}"; do
   "${git_as_test[@]}" init -q "$upstream/$repo"
   printf 'old\n' >"$upstream/$repo/content-${repo##*/}"
 done
-mkdir -p "$upstream/cgraf78/dotfiles/.config/shdeps"
+mkdir -p "$upstream/cgraf78/dotfiles/.config/shdeps/hooks.d/own"
 cat >"$upstream/cgraf78/dotfiles/.config/shdeps/10.conf" <<'EOF'
 cgraf78/dot github:release dot
 own/tool    github:release tool
 own/tree    github:repo
+own/editor  custom
 jq          pkg
 EOF
+# shellcheck disable=SC2016 # Only read, never run.
+echo 'install() { shdeps_github_release_install own/editor tool own/editor "$link"; }' \
+  >"$upstream/cgraf78/dotfiles/.config/shdeps/hooks.d/own/editor.sh"
 for repo in "${repos[@]}"; do commit "$upstream/$repo" old; done
 installer=$(printf 'installer\n' | sha256sum | cut -d' ' -f1)
 
@@ -329,6 +343,7 @@ build_host() {
   make_dot 1.0 "$home/.local/share/cgraf78/dot" "$installer"
   make_shdeps 1.0 "$home/.local/share/shdeps"
   make_tool 1.0 "$home/.local/share/own/tool"
+  make_tool 1.0 "$home/.local/share/own/editor"
   ln -s "$host/.local/share/cgraf78/dot/dot" "$home/.local/bin/dot"
   printf 'x\textra\n' >"$home/.local/state/dot/overlay-links"
   printf '100 ok manual\n' >"$home/.local/state/dot/update.last-run"
@@ -368,6 +383,7 @@ make_tool 2.0 "$fixture/new/tool"
 pack cgraf78/dot 2.0 "$fixture/new/dot"
 pack cgraf78/shdeps 2.0 "$fixture/new/shdeps"
 pack own/tool 2.0 "$fixture/new/tool"
+pack own/editor 2.0 "$fixture/new/tool"
 
 git clone -q --bare "$upstream/cgraf78/dotfiles" "$sender/.dotfiles"
 git clone -q "$upstream/cgraf78/dotfiles-extra" "$sender/.dotfiles-extra"
@@ -427,6 +443,7 @@ snapshot >"$fixture/before"
 update -n box
 _assert_exit 'a dry run succeeds' 0 "$code"
 _assert_contains 'a dry run names the changes' 'own/tool: 1.0 -> 2.0' "$output"
+_assert_not_contains 'it promises nothing for an old program that shdeps leaves alone' own/editor "$output"
 _assert_eq 'a dry run ends with its own word' 'box: dry run; changes are waiting' "$(last_line)"
 _assert_eq 'a dry run changes nothing on the host' "" "$(snapshot | diff "$fixture/before" -)"
 _assert_eq 'a dry run leaves nothing in the temporary folder' "" "$(ls -A "$fixture/tmp")"
@@ -435,6 +452,7 @@ update box
 _assert_exit 'an update succeeds' 0 "$code"
 _assert_eq 'an update says what still waits' 'box: updated; waiting: jq' "$(last_line)"
 _assert_eq 'everything is new' "$new" "$(versions)"
+_assert_eq 'a program with its own hook keeps its version' 1.0 "$(version_of own/editor/tool --version)"
 seen_env=$(<"$host/seen-env")
 _assert_contains 'no program of the update can reach a tmux server' 'TMUX_TMPDIR=/dev/null' "$seen_env"
 _assert_contains 'the configuration is not loaded into servers' 'DOTFILES_KEEP_SESSIONS=1' "$seen_env"
@@ -453,6 +471,12 @@ _assert_exit 'a second run succeeds' 0 "$code"
 _assert_eq 'a second run has nothing to do' 'box: nothing to do; waiting: jq' "$(last_line)"
 _assert_contains 'a second run says how the last one ended' 'was complete.' "$output"
 _assert_eq 'a second run changes nothing' "" "$(snapshot | diff "$fixture/before" -)"
+
+rm -r "$host/.local/share/own/editor"
+update box
+_assert_contains 'a missing program with its own hook is sent' 'own/editor: missing -> 2.0' "$output"
+_assert_eq 'it gets installed' 'box: updated; waiting: jq' "$(last_line)"
+_assert_eq 'it is the newest one' 2.0 "$(version_of own/editor/tool --version)"
 
 # An update of the host itself that was killed beside a checkout.
 for command in tree leaf; do
