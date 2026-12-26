@@ -72,6 +72,11 @@ is not loaded into them. Programs that nothing declares any more are not
 removed. The other programs, their libraries and the shell files are replaced:
 what a job has open stays as it is, and what it starts or reads later is new.
 
+A login needs the shell files, and Git replaces each one by deleting it and
+writing it again. An `autossh` link that reconnects in just that moment can fail
+with status 126 or 127, and then gives up. A tmux session goes on, and
+`ds --mux tmux --target SESSION HOST` opens it again.
+
 ## On the host
 
 1. The files arrive in `~/.cache/dot-offline/run.<id>` and are checked against

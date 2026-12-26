@@ -105,6 +105,9 @@ def confirm(host: hosts.Host, found: Look, options: Options) -> str:
         say("The servers and what runs in them go on. The new configuration is installed but")
         say("not loaded into them. Programs, libraries and shell files are replaced, so a job")
         say("that starts or reads one of them later gets the new version.")
+    if any(server.kind == "tmux" for server in found.servers):
+        say("An autossh link that reconnects at a bad moment of the update can give up. Its tmux")
+        say(f"session goes on; to open it again: ds --mux tmux --target SESSION {host.name}")
     if host.note:
         say(f"Your note for {host.name}: {host.note}")
     if not options.interactive:
