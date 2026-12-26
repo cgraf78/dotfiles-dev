@@ -848,8 +848,33 @@ output=$(DOT_TEST_CHECKRUN_ADAPTER="$checkrun_fixture/nvim.lua" _nvim_lua '
 _assert_eq 'Checkrun metadata resolves provider schemas through the runtime adapter' \
   'checkrun-schema-ok' "$output"
 
+_schema_case() {
+  local label=$1 want=$2 module=$3
+  output=$(DOT_TEST_MODULE=$module _nvim_lua '
+    local module = assert(load(vim.env.DOT_TEST_MODULE))()
+    package.loaded["config.checkrun-nvim"] = { module = function() return module end }
+    local function base() end
+    local function own() end
+    vim.lsp.config("yamlls", { cmd = { "x" }, on_init = base })
+    vim.lsp.config("jsonls", { cmd = { "x" } })
+    local policy = require("config.schema-policy")
+    local yaml, json, other = {}, {}, { on_init = own }
+    policy.serve_schemas("yaml", "yamlls", yaml)
+    policy.serve_schemas("json", "jsonls", json)
+    policy.serve_schemas("yaml", "yamlls", other)
+    print(yaml.served, yaml.on_init == base, json.served, json.on_init, other.on_init == own)
+  ')
+  _assert_eq "$label" "$want" "$output"
+}
+_schema_case 'JSON and YAML servers read the schemas of Checkrun, and start as before' \
+  'yaml true json nil true' \
+  'return { serve_schemas = function(kind, config) config.served = kind end }'
+_schema_case 'an older Checkrun leaves the servers alone' 'nil false nil nil true' 'return {}'
+_schema_case 'and none does too' 'nil false nil nil true' 'return nil'
+
 echo '=== Language and LSP policy ==='
 output=$(_nvim_lua '
+  local served = {}
   package.loaded["config.language-policy"] = {
     add_filetypes = function() end,
     critical_treesitter_parsers = function() return { "bash", "cpp", "lua", "rust" } end,
@@ -859,15 +884,15 @@ output=$(_nvim_lua '
     yaml_schemas = function() return { yaml = { "*.yml" } } end,
     yaml_before_init = function() end,
     toml_schema_associations = function() return { ["*.toml"] = "schema" } end,
+    serve_schemas = function(...) served[#served + 1] = table.concat({ ... }, " ", 1, 2) end,
   }
   local specs = dofile(vim.fn.expand("~/.config/nvim/lua/plugins/coding.lua"))
-  local treesitter, blink, servers
+  local treesitter, blink, servers, setup
   for _, spec in ipairs(specs) do
     if spec[1] == "nvim-treesitter/nvim-treesitter" then treesitter = spec end
     if spec[1] == "saghen/blink.cmp" then blink = spec end
     if spec[1] == "neovim/nvim-lspconfig" then
-      servers = spec.opts.servers
-      assert(spec.opts.setup.bashls == require("config.bash-server").setup)
+      servers, setup = spec.opts.servers, spec.opts.setup
     end
   end
   assert(table.concat(treesitter.opts.ensure_installed, ",") == "bash,cpp,lua,rust")
@@ -877,6 +902,11 @@ output=$(_nvim_lua '
   end
   assert(servers.jsonls.settings.json.schemas[1].name == "json")
   assert(servers.taplo.settings.evenBetterToml.schema.associations["*.toml"] == "schema")
+  -- LazyVim skips its own setup of a server when this returns something.
+  assert(setup.bashls == require("config.bash-server").setup)
+  assert(setup.jsonls("jsonls", {}) == nil and setup.yamlls("yamlls", {}) == nil)
+  assert(table.concat(served, ",") == "json jsonls,yaml yamlls")
+  assert(vim.tbl_contains(servers.yamlls.settings.yaml.customTags, "!reset sequence"))
   print("language-lsp-ok")
 ')
 _assert_eq 'Language policy configures parsers, completion, and LSP servers' \
