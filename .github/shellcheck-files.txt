@@ -53,7 +53,6 @@ program	home/.local/lib/dotfiles/merge-hooks.d/checkrun-nvim.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/claude.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/codex.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/gh.sh
-program	home/.local/lib/dotfiles/merge-hooks.d/git.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/grok-config.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/grok-skill.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/grok.sh
@@ -74,6 +73,7 @@ program	home/.local/lib/dotfiles/merge-hooks.d/sapling.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/superpowers.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/vscode.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/zz-codex-trust-prune.serial.sh
+program	home/.local/lib/dotfiles/merge-hooks.d/zz-git.serial.sh
 program	home/.local/lib/dotfiles/sley-hooks/validate-commit-msg
 program	home/.local/lib/dotfiles/tests/agent-privacy-test
 program	home/.local/lib/dotfiles/tests/agent-yolo-wrappers-test

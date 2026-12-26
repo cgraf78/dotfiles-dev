@@ -10,6 +10,12 @@ The `zz-codex-trust-prune` serial barrier prunes stale Codex project-trust
 entries from `~/.codex/config.toml` after the `codex` hook has merged that
 file; its `zz-` name and barrier scheduling keep it from racing that merge.
 
+The `zz-git` serial barrier keeps the shared Git config loaded and creates
+`~/.gitconfig` where none exists, so that `git config --global` does not write
+into this checkout. It is a barrier because `github-transport` writes and
+removes the same file. Details are in
+`~/.config/dot/merge-hooks.d/git/README.md`.
+
 A `~/.codex/config.toml` that is not valid TOML, such as a half-finished save, is
 rebuilt from the managed settings and the last recorded user settings. Its text is
 kept first in `config.toml.damaged.*` beside it, and a warning names that file.

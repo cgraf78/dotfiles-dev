@@ -14,6 +14,9 @@ machine. Personal identity belongs in `~/.config/git/config-personal`; work
 identity, remotes, or aliases belong in `~/.config/git/config-work`; dev-server
 overrides belong in `~/.config/git/config-devserver`. `config` includes those
 files when present, ordered from broad personal defaults to narrower overrides.
+Settings of one machine, also those that tools write with `git config --global`,
+belong in the untracked `~/.gitconfig`; the merge hook creates it where it is
+missing.
 
 Git hooks live under
 [`~/.local/lib/dotfiles/git-hooks`](../../.local/lib/dotfiles/git-hooks/README.md).

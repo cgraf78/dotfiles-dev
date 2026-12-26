@@ -198,3 +198,33 @@ _dr_check_git_hooks() {
     _dr_ok "Git hooks executable" "$hook_count hook(s)"
   fi
 }
+
+# ---------------------------------------------------------------------------
+# Git config
+# ---------------------------------------------------------------------------
+# ~/.config/git/config links into the overlay checkout. A tool that writes
+# through the link changes a shared repository, and nothing else says so before
+# a commit. The row belongs to the "Git hooks" section, which runs just before.
+_dr_check_git_config_source() {
+  local managed=$HOME/.config/git/config target dir name changes status=0
+  [[ -L $managed ]] || return 0
+  target=$(readlink "$managed") || return 0
+  [[ $target == /* ]] || target=${managed%/*}/$target
+  name=${target##*/}
+  # The link is relative; the messages should name the directory itself.
+  dir=$(cd -P "${target%/*}" 2>/dev/null && pwd) || dir=${target%/*}
+  # The caller's environment must not point Git at another repository.
+  changes=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR \
+    git -C "$dir" --no-optional-locks status --porcelain -- "$name" 2>/dev/null) ||
+    status=$?
+  dir=$(_dr_tilde "$dir")
+  if ((status != 0)); then
+    _dr_dev_row warn 'shared Git config unchecked' "git status exited $status" \
+      "run 'git -C $dir status' to see the error"
+  elif [[ -n $changes ]]; then
+    _dr_dev_row warn 'shared Git config has local changes' "$dir/$name" \
+      "see them with 'git -C $dir diff HEAD -- $name', move settings of this machine to ~/.gitconfig, then undo them there"
+  else
+    _dr_ok 'shared Git config' 'no local changes'
+  fi
+}

@@ -1351,6 +1351,49 @@ SH
   _assert_contains 'Git hooks doctor warns when hooksPath is unset' \
     $'warn\tcore.hooksPath not set' "$result"
 
+  # The shared Git config is a link into a checkout: report settings that a
+  # tool wrote through it.
+  # Physical, as the check prints it: macOS's /var is a link.
+  config_home=$(cd -P "$(_tmpdir)" && pwd)
+  mkdir -p "$config_home/.config/git" "$config_home/checkout/git"
+  printf '[push]\n\tdefault = simple\n' >"$config_home/checkout/git/config"
+  ln -s ../../checkout/git/config "$config_home/.config/git/config"
+  _config_git() (
+    _test_prefer_system_git >/dev/null
+    GIT_CONFIG_NOSYSTEM=1 git -C "$config_home/checkout" -c user.name=Fixture \
+      -c user.email=fixture@example.invalid -c core.hooksPath=/dev/null "$@"
+  )
+  _config_records() (
+    _test_prefer_system_git >/dev/null
+    HOME="$config_home" GIT_CONFIG_NOSYSTEM=1 _doctor_records _dr_check_git_config_source
+  )
+  result=$(_config_records)
+  _assert_contains 'Git config doctor reports a checkout it cannot read' \
+    $'warn\tshared Git config unchecked\tgit status exited 128' "$result"
+  _config_git init -q
+  _config_git add git/config
+  _config_git commit -qm fixture
+  printf 'other\n' >"$config_home/checkout/other"
+  result=$(_config_records)
+  _assert_contains 'Git config doctor accepts an unchanged shared config' \
+    $'ok\tshared Git config\tno local changes' "$result"
+  printf '[demo]\n\tkey = value\n' >>"$config_home/checkout/git/config"
+  result=$(_config_records)
+  _assert_contains 'Git config doctor warns about local changes in the checkout' \
+    $'warn\tshared Git config has local changes\t~/checkout/git/config' "$result"
+  _config_git init -q "$config_home/unrelated"
+  result=$(GIT_DIR="$config_home/unrelated/.git" GIT_WORK_TREE="$config_home/unrelated" \
+    _config_records)
+  _assert_contains 'Git config doctor ignores a repository named by the environment' \
+    $'warn\tshared Git config has local changes' "$result"
+  _config_git add git/config
+  result=$(_config_records)
+  _assert_contains 'Git config doctor warns about staged changes too' \
+    $'warn\tshared Git config has local changes' "$result"
+  rm "$config_home/.config/git/config"
+  printf '[push]\n\tdefault = simple\n' >"$config_home/.config/git/config"
+  _assert_eq 'Git config doctor skips a config that is no link' '' "$(_config_records)"
+
   # Hive Memory: one bounded `hm sync-status --json`; stdout is the JSON
   # report and stderr stays apart. The stub (above) answers from DOCTOR_HM_*.
   # shellcheck disable=SC2329  # _doctor_records invokes this.

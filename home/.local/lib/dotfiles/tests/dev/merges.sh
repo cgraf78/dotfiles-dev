@@ -153,6 +153,7 @@ dot_dev_merges_test() {
   # whole presence contract: a misspelled command would disable the hook on
   # every host while the stubbed cases below still pass. Pin each guard, and
   # require every top-level hook to appear here so a new one is classified.
+  # `.serial` is part of the contract too: that hook shares a file with another.
   local guard_table guard_hooks hook_file hook_name first_merge_statement
   local expected_guard
   guard_table=$(
@@ -164,7 +165,6 @@ checkrun-nvim|_dot_tool_any_command checkrun || return 0
 claude|_dot_tool_any_command claude || return 0
 codex|_dot_tool_any_command codex || return 0
 gh|_dot_tool_any_command gh || return 0
-git|_dot_tool_any_command git || return 0
 grok|_dot_tool_any_command grok || return 0
 grok-config|_dot_tool_any_command grok || return 0
 grok-skill|_dot_agent_load || return 0
@@ -178,6 +178,7 @@ sapling|_dot_tool_any_command sl || return 0
 superpowers|[[ -x $_dot_superpowers_sync ]] || return 0
 vscode|_vscode_present || return 0
 zz-codex-trust-prune.serial|_dot_tool_any_command codex || return 0
+zz-git.serial|_dot_tool_any_command git || return 0
 DEV_HOOK_GUARDS
   )
   guard_hooks=$(
@@ -624,7 +625,7 @@ GIT_CONFIG
       . "$1"
       merge
       merge
-    ' _ "$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/git.sh" \
+    ' _ "$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/zz-git.serial.sh" \
     "$REAL_HOME/.local/lib/dotfiles/tests/dev/load-merge-api.sh"
 
   _assert_eq "Git config merge: managed push policy becomes globally effective" \
@@ -640,6 +641,122 @@ GIT_CONFIG
     '~/.config/git/config' \
     "$(HOME="$git_home" GIT_CONFIG_GLOBAL="$git_home/.gitconfig" \
       git config --global --get-all include.path)"
+
+  # Without ~/.gitconfig Git writes --global settings through the link into the
+  # overlay checkout. These cases need Git's own file lookup, so they run
+  # without GIT_CONFIG_GLOBAL.
+  _git_local_run() {
+    env -u GIT_CONFIG_GLOBAL -u XDG_CONFIG_HOME HOME="$git_local_home" "$@"
+  }
+  _git_local_merge() {
+    # shellcheck disable=SC2016 # The child shell expands its own arguments.
+    _git_local_run "$@" bash -c '
+      . "$2"
+      _log() { printf "%s\n" "$*"; }
+      _warn() { printf "%s\n" "$*" >&2; }
+      . "$1"
+      merge
+    ' _ "$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/zz-git.serial.sh" \
+      "$REAL_HOME/.local/lib/dotfiles/tests/dev/load-merge-api.sh"
+  }
+  # A home whose managed config is a link into a checkout, as Dot installs it.
+  _git_local_fixture() {
+    git_local_home=$(_tmpdir)
+    mkdir -p "$git_local_home/.config/git" "$git_local_home/checkout"
+    printf '[push]\n\tdefault = simple\n[include]\n\tpath = ~/.config/git/more\n' \
+      >"$git_local_home/checkout/config"
+    printf '[demo]\n\tlist = one\n' >"$git_local_home/.config/git/more"
+    ln -s ../../checkout/config "$git_local_home/.config/git/config"
+    git_local_shared=$(<"$git_local_home/checkout/config")
+  }
+
+  _git_local_fixture
+  git_local_before=$(_git_local_run git config --includes --list)
+  (umask 022 && _git_local_merge)
+  _assert_eq "Git local config: a missing file is created private" "600" \
+    "$(stat -c %a "$git_local_home/.gitconfig" 2>/dev/null || stat -f %Lp "$git_local_home/.gitconfig")"
+  _assert_eq "Git local config: the new file changes no effective setting" \
+    "$git_local_before" "$(_git_local_run git config --includes --list)"
+  _git_local_run git config --global push.default current
+  _git_local_run git config --global --add demo.list two
+  _assert_eq "Git local config: --global writes leave the checkout alone" \
+    "$git_local_shared" "$(<"$git_local_home/checkout/config")"
+  git_local_file=$(<"$git_local_home/.gitconfig")
+  _git_local_merge
+  _git_local_merge
+  _assert_eq "Git local config: later merges never touch the created file" \
+    "$git_local_file" "$(<"$git_local_home/.gitconfig")"
+  _assert_eq "Git local config: a machine's own setting wins" "current" \
+    "$(_git_local_run git config --get push.default)"
+  _assert_eq "Git local config: shared settings are read once" "one,two" \
+    "$(_git_local_run git config --get-all demo.list | paste -sd, -)"
+
+  # The marker still counts below other lines.
+  printf '# my note\n%s\n' "$git_local_file" >"$git_local_home/.gitconfig"
+  _git_local_merge
+  _assert_eq "Git local config: the marker counts on any line" "current" \
+    "$(_git_local_run git config --get push.default)"
+
+  _git_local_fixture
+  : >"$git_local_home/.gitconfig"
+  _git_local_merge
+  _assert_eq "Git local config: an empty file stays empty" "" \
+    "$(<"$git_local_home/.gitconfig")"
+
+  _git_local_fixture
+  printf '[user]\n\tname = Local\n' >"$git_local_home/.gitconfig"
+  _git_local_merge >/dev/null
+  # shellcheck disable=SC2088 # Assert the literal portable Git config path.
+  _assert_eq "Git local config: another existing file still gets the include" \
+    '~/.config/git/config' \
+    "$(_git_local_run git config --global --get-all include.path)"
+  git_local_file=$(<"$git_local_home/.gitconfig")
+  _git_local_merge
+  _assert_eq "Git local config: a file with the include is never rewritten" \
+    "$git_local_file" "$(<"$git_local_home/.gitconfig")"
+
+  # A linked file belongs to whoever made the link, even while it is empty.
+  _git_local_fixture
+  : >"$git_local_home/linked"
+  ln -s linked "$git_local_home/.gitconfig"
+  _git_local_merge >/dev/null
+  # shellcheck disable=SC2088 # Assert the literal portable Git config path.
+  _assert_eq "Git local config: a linked file is handled as before" \
+    'linked|~/.config/git/config' \
+    "$(readlink "$git_local_home/.gitconfig")|$(_git_local_run git config --global --get-all include.path)"
+
+  _git_local_fixture
+  ln -s missing-target "$git_local_home/.gitconfig"
+  _git_local_merge
+  _assert_eq "Git local config: a link without a target stays as it is" \
+    "missing-target|absent" \
+    "$(readlink "$git_local_home/.gitconfig")|$([[ -e $git_local_home/missing-target ]] || printf absent)"
+
+  # Only a changed XDG_CONFIG_HOME keeps Git from the managed file; the created
+  # file then needs the include after all.
+  _git_local_fixture
+  _git_local_merge
+  mkdir "$git_local_home/other-xdg"
+  _git_local_merge XDG_CONFIG_HOME="$git_local_home/other-xdg" >/dev/null
+  _assert_eq "Git local config: the include returns when Git skips the shared file" \
+    "simple" "$(_git_local_run XDG_CONFIG_HOME="$git_local_home/other-xdg" \
+      git config --includes --get push.default)"
+
+  _git_local_fixture
+  _git_local_merge GIT_CONFIG_GLOBAL="$git_local_home/.config/git/config"
+  _assert_eq "Git local config: nothing is created under GIT_CONFIG_GLOBAL" "absent" \
+    "$([[ -e $git_local_home/.gitconfig ]] || printf absent)"
+
+  if ((EUID != 0)); then
+    _git_local_fixture
+    chmod 500 "$git_local_home"
+    git_local_status=0
+    git_local_output=$(_git_local_merge 2>&1) || git_local_status=$?
+    chmod 700 "$git_local_home"
+    _assert_eq "Git local config: a home that takes no new file does not fail the update" "0" "$git_local_status"
+    _assert_contains "Git local config: a failed creation says what it means" \
+      'could not create ~/.gitconfig' "$git_local_output"
+  fi
 
   echo "=== GitHub CLI merge hook ==="
 
