@@ -429,7 +429,6 @@ _live_case 'a server is silent where linting belongs to another tool' '' '
   vim.api.nvim_create_autocmd("DiagnosticChanged", { callback = function() answers = answers + 1 end })
   local say = serve("ruff", messages("Ruff:F401:1")); say("Ruff:F401:2")
   assert(vim.wait(20000, function() return answers >= 2 end, 5), "answers: " .. answers)'
-
 # The servers follow the rules of Checkrun where a project has none.
 live_rules=$(_tmpdir)
 mkdir -p "$live_rules/own/sub" "$live_rules/none"
@@ -459,6 +458,7 @@ _live_rules() {
   for _, name in ipairs({ "bashls", "ruff" }) do
     assert(servers[name].handlers["textDocument/publishDiagnostics"], name .. " is not silenced")
   end
+  assert(servers.pyright.settings.python.analysis.typeCheckingMode, "Pyright has its settings")
   local params = { initializationOptions = { settings = { logLevel = "error" } } }
   servers.ruff.before_init(params)
   local ruff = params.initializationOptions.settings
@@ -471,6 +471,34 @@ _assert_eq 'Live lint: the servers get the rules of Checkrun, and those of a pro
 _assert_eq 'Live lint: without rules of Checkrun the servers keep their own' \
   'error nil filesystemFirst - --rcfile=OWN --rcfile=OWN' "$(_live_rules '{}')"
 
+echo '=== Pyright ==='
+python_dir=$(_tmpdir)
+mkdir -p "$python_dir"/{dotfiles/home/.local/lib/dotfiles/{one,two},project/lib,plain,home/.local/lib/dotfiles/three,empty}
+: >"$python_dir/dotfiles/home/.local/lib/dotfiles/file"
+output=$(PYTHON_DIR=$python_dir _nvim_lua '
+  local config = require("config.pyright").config()
+  local analysis = config.settings.python.analysis
+  local severity = analysis.diagnosticSeverityOverrides
+  print(analysis.typeCheckingMode .. " " .. severity.reportMissingImports .. " " .. severity.reportInvalidTypeForm)
+  print(config.capabilities.textDocument.diagnostic == vim.NIL)
+  local base = vim.env.PYTHON_DIR .. "/"
+  for _, case in ipairs({ { "home", "dotfiles" }, { "home", "project" }, { "home", "plain" }, { "home" }, { "empty" } }) do
+    vim.env.HOME = base .. case[1]
+    config.root_dir = case[2] and base .. case[2]
+    config.before_init({}, config)
+    local paths = vim.tbl_map(function(dir) return dir:sub(#base + 1) end, analysis.extraPaths)
+    table.sort(paths)
+    print((case[2] or "no project in " .. case[1]) .. ": " .. table.concat(paths, " "))
+  end
+')
+_assert_eq 'Pyright: types are off, missing imports are errors, and scripts find their library' \
+  'off error none
+true
+dotfiles: dotfiles/home/.local/lib/dotfiles dotfiles/home/.local/lib/dotfiles/one dotfiles/home/.local/lib/dotfiles/two
+project: project/lib
+plain: 
+no project in home: home/.local/lib/dotfiles home/.local/lib/dotfiles/three
+no project in empty: ' "$output"
 echo '=== Format time limit ==='
 # Each case formats a file with a small shell program in place of the formatter,
 # which gets the copy as $1. `format` waits as conform.nvim does and returns

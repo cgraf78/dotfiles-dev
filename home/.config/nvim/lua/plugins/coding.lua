@@ -73,6 +73,7 @@ return {
             )
           end,
         }),
+        pyright = require("config.pyright").config(),
         -- Biome's upstream root detector only attaches inside projects with a
         -- Biome config, so enabling it here improves JS/TS/CSS/JSON projects
         -- that opt in without competing with generic language servers.
