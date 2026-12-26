@@ -5,10 +5,13 @@
 -- tools behind that program run on, and one can write conform's temporary copy
 -- of the file again after Neovim removed it. A `:wq` ends before Neovim removes
 -- the copy at all, and before anyone can read that the formatter was stopped.
+-- And the copy has another name than the file, so that Checkrun did not know a
+-- `.zshrc` or a script without an extension and left it as it was.
 --
 -- Here, the formatter and the processes in its group stop together at the
--- limit, and the copy goes with them. A message that a quit cut off shows at
--- the next start instead.
+-- limit, and the copy goes with them, also when Neovim is killed. Checkrun hears
+-- which file the copy stands for. A message that a quit cut off shows at the next
+-- start instead.
 
 local M = {}
 
@@ -108,6 +111,17 @@ local function write_copy(path, text)
   return nil, err
 end
 
+-- Start the program so that the copy goes away with it when Neovim is no longer
+-- there to do that. $1 is Neovim, $2 the copy, and the rest is the program.
+local guard = [[
+nvim=$1 copy=$2
+shift 2
+"$@"
+status=$?
+kill -0 "$nvim" 2>/dev/null || rm -f "$copy"
+exit "$status"
+]]
+
 local function report_timeout(path, limit)
   require("conform.log").warn("Stopped the formatter of %s after %d ms", path, limit)
   local mark = {}
@@ -124,7 +138,7 @@ end
 
 -- The lines of the formatted copy, or nil and what went wrong.
 local function result_lines(job, result, eol)
-  -- A program that a signal ended has the exit code 0.
+  -- A shell that a signal ended has the exit code 0.
   if result.code == 0 and result.signal == 0 then
     return read_lines(job.copy, eol)
   end
@@ -132,6 +146,7 @@ local function result_lines(job, result, eol)
   if output ~= "" then
     return nil, output
   end
+  -- Of a program that a signal ended, the shell between makes the code 128 + n.
   return nil, result.signal ~= 0 and "signal " .. result.signal or "exit code " .. result.code
 end
 
@@ -153,12 +168,19 @@ function M.wrap(spec, ms)
     end
 
     local eol = vim.bo[ctx.buf].eol
-    local copy, err = write_copy(ctx.filename, table.concat(lines, "\n") .. (eol and "\n" or ""))
+    local text = table.concat(lines, "\n") .. (eol and "\n" or "")
+    -- For a link, the settings around the file behind it count, as in Checkrun.
+    local file = vim.uv.fs_realpath(ctx.filename) or ctx.filename
+    local copy, err = write_copy(file, text)
+    if not copy and file ~= ctx.filename then
+      -- That folder can be one that only others may write to.
+      copy, err = write_copy(ctx.filename, text)
+    end
     if not copy then
       return callback(err)
     end
 
-    local cmd = { spec.command }
+    local cmd = { "sh", "-c", guard, "sh", tostring(vim.uv.os_getpid()), copy, spec.command }
     for _, arg in ipairs(spec.args) do
       cmd[#cmd + 1] = arg == "$FILENAME" and copy or arg
     end
@@ -173,7 +195,8 @@ function M.wrap(spec, ms)
     end
 
     -- `detach` gives the program a process group of its own.
-    local ok, process = pcall(vim.system, cmd, { detach = true, text = true }, function(result)
+    local options = { detach = true, text = true, env = { CHECKRUN_FORMAT_AS = file } }
+    local ok, process = pcall(vim.system, cmd, options, function(result)
       job.ended = true
       vim.schedule(function()
         if timer:is_closing() then
