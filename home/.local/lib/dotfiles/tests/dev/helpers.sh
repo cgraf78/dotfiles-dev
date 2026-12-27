@@ -153,21 +153,6 @@ _test_realpath() {
   fi
 }
 
-# Suites that start real editor/tool processes from a worktree HOME can reuse
-# the host's installed tool data while still reading config from the source
-# tree. Writable cache/state roots remain suite-local when dot test supplies
-# them; this prevents editor smoke tests from modifying either checkout.
-_test_use_host_runtime_dirs() {
-  local dependency_home="${DOT_TEST_HOST_HOME:-$HOME}"
-
-  XDG_CONFIG_HOME="$HOME/.config"
-  export XDG_CONFIG_HOME
-
-  [[ -n "$dependency_home" && "$dependency_home" != "$HOME" ]] || return 0
-  XDG_DATA_HOME="$dependency_home/.local/share"
-  export XDG_DATA_HOME
-}
-
 # Suites that execute host-installed binaries from a worktree HOME sometimes
 # need the matching host shdeps tree too. Keep this opt-in instead of exporting
 # shdeps from dot test globally: several low-level tests intentionally provide

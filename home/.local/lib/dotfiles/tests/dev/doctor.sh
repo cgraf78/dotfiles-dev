@@ -138,8 +138,9 @@ SH
   # compat module fixed DOTFILES from the live HOME when it was sourced, so
   # it follows too, or the Git hooks check reads the live client repo.
   wrapper_home=$HOME
-  wrapper_config=${XDG_CONFIG_HOME:-$HOME/.config}
-  wrapper_data=${XDG_DATA_HOME:-$HOME/.local/share}
+  # Not the suite's own folders, which `dot test` leaves empty.
+  wrapper_config=$HOME/.config
+  wrapper_data=$HOME/.local/share
   if ! $fixture_health; then
     wrapper_home=$(_tmpdir)
     wrapper_config=$wrapper_home/.config
