@@ -2,6 +2,10 @@
 # Parts of the suites that send Checkrun's samples through a surface, such as an
 # edit hook or the editor, and compare it with `checkrun`.
 
+# These suites need the programs of this host, and Shdeps and mise find them through
+# their settings. `dot test` gives every suite empty folders for those.
+unset XDG_CONFIG_HOME XDG_DATA_HOME
+
 # Print the checkout of provider $1, which has program $3: the one under test in
 # compatibility runs, whose folder is $2, or the installed one.
 _surfaces_provider() {
