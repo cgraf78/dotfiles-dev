@@ -14,7 +14,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    uses: cgraf78/actions/.github/workflows/mise-lock-refresh.yml@2127461d453dbe61bd911ff8daf77fe9feeb9e95
+    uses: cgraf78/actions/.github/workflows/mise-lock-refresh.yml@f4f4424f6e4bc98fd1e7f6f702680bc4b161f44a
     with:
       project_name: Dotfiles Dev
       mise_config_file: home/.config/mise/config.toml

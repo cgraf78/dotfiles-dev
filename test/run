@@ -226,7 +226,8 @@ if [[ $mode == --provider-compatibility ]]; then
 #!/bin/sh
 # Sley owns secret-scanner orchestration. The compatibility lane keeps that
 # provider path real while making the external scanner result deterministic.
-exit 0
+# Read the text: Sley counts one that was not taken in full as a failed scan.
+cat >/dev/null
 EOF
   chmod +x "$controlled_bin/gitleaks"
 fi

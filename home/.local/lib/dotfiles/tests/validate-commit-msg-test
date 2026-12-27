@@ -1497,8 +1497,7 @@ _assert_committed "agent owner repo: conforming message allowed"
 for skip_title in 'fixup! Fix something' 'squash! Fix something' \
   'amend! Fix something' 'Merge branch '\''topic'\''' 'Revert "Fix something"'; do
   _agent_commit "$owned_repo" 1 "$skip_title"
-  _assert_exit "agent owner repo: '${skip_title%% *}' commit skips validation" \
-    0 "$__COMMIT_RC"
+  _assert_committed "agent owner repo: '${skip_title%% *}' commit skips validation"
 done
 
 # ===========================================================================
