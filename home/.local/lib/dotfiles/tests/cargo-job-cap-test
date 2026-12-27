@@ -230,7 +230,12 @@ unset CARGO_HOME
 unset RUSTUP_TOOLCHAIN
 export RUSTUP_AUTO_INSTALL=0
 cargo_ran=0
-if command -v cargo >/dev/null 2>&1; then
+cargo_missing='no working Cargo here'
+if [[ -x /usr/local/bin/santactl ]] || type -P santactl >/dev/null; then
+  # This Mac's Santa knows no program that was built a moment ago. It would refuse
+  # the build script, and open a dialog each time.
+  cargo_missing='Santa refuses the build script of a new program'
+elif command -v cargo >/dev/null 2>&1; then
   merge >/dev/null
   mkdir -p "$HOME/crate/src"
   printf '[package]\nname = "crate"\nversion = "0.1.0"\nedition = "2021"\n' \
@@ -257,6 +262,6 @@ if command -v cargo >/dev/null 2>&1; then
       "$(cargo_jobs cargo build)"
   fi
 fi
-((cargo_ran)) || echo '  SKIP: no working Cargo here, so its precedence was not checked'
+((cargo_ran)) || echo "  SKIP: $cargo_missing, so Cargo's precedence was not checked"
 
 _test_summary
