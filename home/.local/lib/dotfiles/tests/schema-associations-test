@@ -8,8 +8,8 @@ export NO_COLOR=1
 # shellcheck source=helpers.sh
 . "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
 
-policy="$HOME/.config/checkrun/associations.json"
-schema_dir="$HOME/.local/share/checkrun/schemas"
+policy="$DOT_TEST_SOURCE_HOME/.config/checkrun/associations.json"
+schema_dir="$DOT_TEST_SOURCE_HOME/.local/share/checkrun/schemas"
 
 set +e
 output=$(

@@ -1,25 +1,25 @@
 # shellcheck shell=bash
 
-# Whether HOME is a disposable fixture that a test may rewrite. test/run
+# Whether HOME_DIR is a disposable fixture that a test may rewrite. test/run
 # builds its capability home with no base repository, under a fresh temp
 # directory; the account's real home, and any dotfiles checkout or worktree a
 # developer runs `dot test` from, fail these checks.
 _dev_doctor_home_is_fixture() {
-  local home_physical real_home
+  local home=$1 home_physical real_home
 
-  home_physical=$(cd -P -- "$HOME" 2>/dev/null && pwd) || return 1
+  home_physical=$(cd -P -- "$home" 2>/dev/null && pwd) || return 1
   real_home=$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)') ||
     return 1
   real_home=$(cd -P -- "$real_home" 2>/dev/null && pwd) || real_home=
   [[ $home_physical != "$real_home" ]] || return 1
-  [[ ! -e $HOME/.dotfiles ]] || return 1
-  # An inherited GIT_DIR (say, from a Git hook) would answer for HOME.
+  [[ ! -e $home/.dotfiles ]] || return 1
+  # An inherited GIT_DIR (say, from a Git hook) would answer for it.
   ! env -u GIT_DIR -u GIT_WORK_TREE \
-    git -C "$HOME" rev-parse --git-dir >/dev/null 2>&1
+    git -C "$home" rev-parse --git-dir >/dev/null 2>&1
 }
 
 dot_dev_doctor_test() {
-  local result_file current_module sections failures extension_home path
+  local result_file current_module sections failures extension_home fixture_home path
   local doctor_home doctor_bin result drift expected status
   local hm_home hm_bin hm_store hm_healthy hm_old hm_no_agents hm_absent agent integ_home integ_bin
   local integ_call integ_name integ_emitter integ_dep integ_asset
@@ -47,12 +47,14 @@ dot_dev_doctor_test() {
   source_doctor=$owner_root/home/.local/lib/dotfiles/doctor.d
   host_doctor=${DOT_TEST_HOST_HOME:-$HOME}/.local/lib/dotfiles/doctor.d
   extension_home=${DOT_TEST_DOCTOR_EXTENSION_HOME:-}
+  fixture_home=$DOT_TEST_SOURCE_HOME
   if [[ -n $extension_home ]]; then
-    # Fixture mode runs the doctor wrappers against HOME and rewrites its Dot
-    # config for the installed-doctor check, so it is safe only in the
+    # Fixture mode runs the doctor wrappers against the home the suite was
+    # started with, not the empty one the helpers give it, and rewrites its Dot
+    # config for the installed-doctor check. So it is safe only in the
     # disposable home test/run provides.
-    if ! _dev_doctor_home_is_fixture; then
-      _fail "DOT_TEST_DOCTOR_EXTENSION_HOME requires the test/run fixture HOME; refusing to modify $HOME"
+    if ! _dev_doctor_home_is_fixture "$fixture_home"; then
+      _fail "DOT_TEST_DOCTOR_EXTENSION_HOME requires the test/run fixture HOME; refusing to modify $fixture_home"
       return
     fi
     fixture_health=true
@@ -132,15 +134,15 @@ SH
   export PATH="$hm_trip:$PATH"
 
   # Run each wrapper as an installed doctor would. The CI fixture converged
-  # its own HOME for this; anywhere else HOME is the live one `dot test`
-  # hands suites, and the probes run real commands (the agent hooks, nvim,
-  # git) that must not read live state, so they get an empty HOME. Base's
+  # its own home for this; anywhere else the suite was started with the live
+  # one, and the probes run real commands (the agent hooks, nvim, git) that
+  # must not read live state, so they get an empty HOME. Base's
   # compat module fixed DOTFILES from the live HOME when it was sourced, so
   # it follows too, or the Git hooks check reads the live client repo.
-  wrapper_home=$HOME
+  wrapper_home=$fixture_home
   # Not the suite's own folders, which `dot test` leaves empty.
-  wrapper_config=$HOME/.config
-  wrapper_data=$HOME/.local/share
+  wrapper_config=$fixture_home/.config
+  wrapper_data=$fixture_home/.local/share
   if ! $fixture_health; then
     wrapper_home=$(_tmpdir)
     wrapper_config=$wrapper_home/.config
@@ -2195,13 +2197,14 @@ SH
   # The installed doctor below finds the tripwire too, which is harmless:
   # only its section names are asserted.
   if $fixture_health; then
-    installed_config=$HOME/.config/dot/config
+    installed_config=$fixture_home/.config/dot/config
     installed_config_before=$(<"$installed_config")
     printf 'version=1\nextension_api=1\nextensions_dir=%s\ndependency_provider=none\n' \
       "$extension_home/.local/lib/dotfiles" >"$installed_config"
     # `dot test` gives each suite its own XDG_CONFIG_HOME; the installed doctor
     # reads the configuration written here.
-    installed_doctor_output=$(XDG_CONFIG_HOME="$HOME/.config" dot doctor 2>&1 || true)
+    installed_doctor_output=$(HOME="$fixture_home" XDG_CONFIG_HOME="$fixture_home/.config" \
+      dot doctor 2>&1 || true)
     printf '%s\n' "$installed_config_before" >"$installed_config"
     for installed_section in \
       'Development shell integrations' \

@@ -13,7 +13,7 @@ export NO_COLOR=1
 # shellcheck disable=SC1091 # dotfiles test helper lives under HOME.
 . "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
 
-aliases_file="$HOME/.config/shell/interactive.d/70-dev-aliases.sh"
+aliases_file="$DOT_TEST_SOURCE_HOME/.config/shell/interactive.d/70-dev-aliases.sh"
 test_root=$(_tmpdir)
 mock_bin="$test_root/bin"
 project_dir="$test_root/project"

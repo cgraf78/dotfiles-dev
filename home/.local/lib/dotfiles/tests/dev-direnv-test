@@ -6,7 +6,7 @@ set -euo pipefail
 
 echo '=== direnv hook gate: upward scan ==='
 # shellcheck disable=SC1091 # file under test, resolved under test HOME.
-. "$HOME/.config/shell/interactive.d/70-dev-tool-init.sh"
+. "$DOT_TEST_SOURCE_HOME/.config/shell/interactive.d/70-dev-tool-init.sh"
 
 work=$(_tmpdir)
 # Direnv stores approvals under XDG_DATA_HOME, not just its config directory.
@@ -117,7 +117,7 @@ _tool_init() {
   if [[ $1 == direnv ]]; then eval "$canned_bash"; fi
 }
 # shellcheck disable=SC1091 # file under test, resolved under test HOME.
-. "$HOME/.config/shell/interactive.d/80-dev-integrations.bash"
+. "$DOT_TEST_SOURCE_HOME/.config/shell/interactive.d/80-dev-integrations.bash"
 if declare -F _dot_direnv_hook_orig >/dev/null 2>&1; then
   _pass 'gate: install keeps the raw hook as orig'
 else
@@ -178,7 +178,7 @@ _assert_eq 'gate: an unloading hook passes on a signal status' '130' "$status_th
 _assert_eq 'gate: the original hook sees the command status' 'orig-saw=255' "$status_into_orig"
 # Re-sourcing reinstalls over the raw hook exactly once (no stacked exports).
 # shellcheck disable=SC1091 # file under test, resolved under test HOME.
-. "$HOME/.config/shell/interactive.d/80-dev-integrations.bash"
+. "$DOT_TEST_SOURCE_HOME/.config/shell/interactive.d/80-dev-integrations.bash"
 : >"$hook_log"
 (cd "$work/withrc/sub/deep" && _direnv_hook)
 _assert_file_content 'gate: re-source still exports exactly once' 'EXPORT-CALLED' "$hook_log"
@@ -191,7 +191,7 @@ fi
 # _tool_init no-ops, the hook body is unchanged, the installer stands down.
 _tool_init() { :; }
 # shellcheck disable=SC1091 # file under test, resolved under test HOME.
-. "$HOME/.config/shell/interactive.d/80-dev-integrations.bash"
+. "$DOT_TEST_SOURCE_HOME/.config/shell/interactive.d/80-dev-integrations.bash"
 : >"$hook_log"
 # A CPU cap instead of `timeout` (not in the controlled test bin): infinite
 # gate-on-gate recursion would spin, never reaching the spy.
@@ -257,7 +257,7 @@ EOF
     cd "$ZSH_WORK/empty/a/b"
     [[ -s $hook_log ]] && print "CHPWDIDLE=called" || print "CHPWDIDLE=skipped"
 EOF
-  zsh_gate_out=$(ZSH_CANNED="$canned_zsh" ZSH_WORK="$work" ZSH_HOME="$HOME" \
+  zsh_gate_out=$(ZSH_CANNED="$canned_zsh" ZSH_WORK="$work" ZSH_HOME="$DOT_TEST_SOURCE_HOME" \
     zsh -f -i "$work/zsh-probe" "$hook_log" 2>/dev/null)
   _assert_contains 'gate (zsh): install keeps the raw hook as orig' 'ORIG=yes' "$zsh_gate_out"
   _assert_contains 'gate (zsh): idle directory skips the export fork' 'IDLE=skipped' "$zsh_gate_out"
@@ -287,14 +287,14 @@ if command -v direnv >/dev/null 2>&1; then
     cd "$2" || exit 5
     if [[ -n "${DIRENV_DIFF:-}" ]] || _dot_upward_envrc; then eval "$(direnv export bash)"; fi
     env | LC_ALL=C sort
-  ' _ "$HOME/.config/shell/interactive.d/70-dev-tool-init.sh" "$work/empty/a/b" 2>/dev/null)
+  ' _ "$DOT_TEST_SOURCE_HOME/.config/shell/interactive.d/70-dev-tool-init.sh" "$work/empty/a/b" 2>/dev/null)
   _assert_eq 'gate: idle live export matches a skip' "$live_env_raw" "$live_env_gated"
   # shellcheck disable=SC2016 # $-expansions belong to the bash -c body.
   live_loaded=$(env -u BASH_ENV XDG_CONFIG_HOME="$live_xdg" bash --noprofile --norc -c '
     . "$1"
     cd "$2" && _dot_upward_envrc && eval "$(direnv export bash)"
     printf "%s" "${DIRVENV_LIVE_MARKER-unset}"
-  ' _ "$HOME/.config/shell/interactive.d/70-dev-tool-init.sh" "$work/liverc/sub" 2>/dev/null)
+  ' _ "$DOT_TEST_SOURCE_HOME/.config/shell/interactive.d/70-dev-tool-init.sh" "$work/liverc/sub" 2>/dev/null)
   _assert_eq 'gate: live load still applies the environment' 'live1' "$live_loaded"
 fi
 
