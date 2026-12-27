@@ -1417,6 +1417,13 @@ _agent_commit() {
   _commit "$repo" "$msg" env HOME="$agent_home" TEST_AGENT_SESSION="$agent"
 }
 
+# _assert_committed DESCRIPTION: the last commit was made. If not, show why: only
+# the answer of Git tells which of its steps refused.
+_assert_committed() {
+  _assert_exit "$1" 0 "$__COMMIT_RC"
+  [[ $__COMMIT_RC -eq 0 ]] || printf '%s\n' "$__COMMIT_OUT" | sed 's/^/    git: /'
+}
+
 owned_repo=$(_new_repo)
 git -C "$owned_repo" remote add origin https://github.com/cgraf78/example.git
 third_repo=$(_new_repo)
@@ -1428,10 +1435,10 @@ _assert_contains "agent owner repo: title-only reports Summary" \
   "missing 'Summary'" "$__COMMIT_OUT"
 
 _agent_commit "$owned_repo" 0 "Fix something"
-_assert_exit "human owner repo: title-only commit allowed" 0 "$__COMMIT_RC"
+_assert_committed "human owner repo: title-only commit allowed"
 
 _agent_commit "$third_repo" 1 "Fix something"
-_assert_exit "agent third-party repo: title-only commit allowed" 0 "$__COMMIT_RC"
+_assert_committed "agent third-party repo: title-only commit allowed"
 
 markdown_message=$(
   cat <<'EOF'
@@ -1449,7 +1456,7 @@ EOF
 _agent_commit "$owned_repo" 1 "$markdown_message"
 _assert_exit "agent owner repo: Markdown headers blocked" 1 "$__COMMIT_RC"
 _agent_commit "$owned_repo" 0 "$markdown_message"
-_assert_exit "human owner repo: Markdown headers warn only" 0 "$__COMMIT_RC"
+_assert_committed "human owner repo: Markdown headers warn only"
 _assert_contains "human owner repo: Markdown headers warned" \
   "header must be plain text" "$__COMMIT_OUT"
 
@@ -1485,7 +1492,7 @@ Testing
 - ran the suite
 EOF
 )"
-_assert_exit "agent owner repo: conforming message allowed" 0 "$__COMMIT_RC"
+_assert_committed "agent owner repo: conforming message allowed"
 
 for skip_title in 'fixup! Fix something' 'squash! Fix something' \
   'amend! Fix something' 'Merge branch '\''topic'\''' 'Revert "Fix something"'; do

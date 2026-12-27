@@ -23,9 +23,9 @@ _assert_eq "vscode sley: declaration names the Sley dependency" \
 _assert_not_contains "vscode sley: declarations spell no install layout" \
   ".local/share" "$(<"$tsv")"
 _assert_file_missing "vscode sley: dotfiles carries no extension manifest" \
-  "$HOME/.local/share/dot-vscode-extensions/sley-tools-0.0.1/package.json"
+  "$DOT_TEST_SOURCE_HOME/.local/share/dot-vscode-extensions/sley-tools-0.0.1/package.json"
 _assert_file_missing "vscode sley: dotfiles carries no extension entry point" \
-  "$HOME/.local/share/dot-vscode-extensions/sley-tools-0.0.1/extension.js"
+  "$DOT_TEST_SOURCE_HOME/.local/share/dot-vscode-extensions/sley-tools-0.0.1/extension.js"
 
 # Cross-repository PRs set DOT_TEST_SLEY_ROOT to the exact provider commit.
 # Without it, a hermetic provider stands in under a folder name that is not

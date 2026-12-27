@@ -797,9 +797,10 @@ host_assets="${DOT_TEST_HOST_HOME:-$HOME}/.local/lib/dotfiles/shdeps-assets.sh"
 real_api=''
 if [[ -r $host_assets ]]; then
   real_api=$(
+    # It looks for the installed AgentGuard below HOME.
     # shellcheck source=/dev/null # host-installed base helper.
-    . "$host_assets" 2>/dev/null &&
-      dot_shdeps_dep_file cgraf78/agentguard lib/agentguard/agentguard.sh 2>/dev/null
+    HOME="$DOT_TEST_HOST_HOME" . "$host_assets" 2>/dev/null &&
+      HOME="$DOT_TEST_HOST_HOME" dot_shdeps_dep_file cgraf78/agentguard lib/agentguard/agentguard.sh 2>/dev/null
   ) || real_api=''
 fi
 if [[ -z $real_api || ! -r $real_api ]]; then

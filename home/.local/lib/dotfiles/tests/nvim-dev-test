@@ -46,12 +46,13 @@ _use_headless_dirs() {
   NVIM_TEST_PRIVATE_DIR=$alias/r
 }
 _use_headless_dirs || exit "$?"
-NVIM_TEST_LUA_DIR=$HOME/.config/nvim/lua
+NVIM_TEST_LUA_DIR=$DOT_TEST_SOURCE_HOME/.config/nvim/lua
 
 _nvim_lua() (
   local output status=0
   unset NVIM NVIM_APPNAME NVIM_LISTEN_ADDRESS
-  output=$(XDG_CONFIG_HOME="$HOME/.config" XDG_RUNTIME_DIR="$NVIM_TEST_PRIVATE_DIR/runtime" \
+  # Neovim's launcher reads the installed programs below HOME.
+  output=$(HOME="$DOT_TEST_HOST_HOME" XDG_CONFIG_HOME="$DOT_TEST_SOURCE_HOME/.config" XDG_RUNTIME_DIR="$NVIM_TEST_PRIVATE_DIR/runtime" \
     XDG_STATE_HOME="$NVIM_TEST_PRIVATE_DIR/state" XDG_CACHE_HOME="$NVIM_TEST_PRIVATE_DIR/cache" \
     XDG_DATA_HOME="$NVIM_TEST_PRIVATE_DIR/data" TMPDIR="$NVIM_TEST_PRIVATE_DIR/tmp" \
     NVIM_LOG_FILE="$NVIM_TEST_PRIVATE_DIR/native.log" \
@@ -167,17 +168,17 @@ _assert_exit 'Plugin source check rejects a failed scan' 2 "$scan_status"
 _assert_contains 'Failed plugin scan retains a diagnostic' 'Cannot scan plugin sources' "$scan_output"
 
 echo '=== Development Nvim boundary ==='
-_assert_contains 'Mason policy is dev-owned' 'lsp_server_packages' "$(<"$HOME/.config/nvim/lua/config/mason-policy.lua")"
-_assert_contains 'Diffview is dev-owned' 'sindrets/diffview.nvim' "$(<"$HOME/.config/nvim/lua/plugins/git-dev.lua")"
-_assert_not_contains 'Basic Gitsigns stays in editor' 'lewis6991/gitsigns.nvim' "$(<"$HOME/.config/nvim/lua/plugins/git-dev.lua")"
-workspace_overrides=$HOME/.config/nvim/lua/dotfiles/plugin_overrides/workspace-dev.lua
+_assert_contains 'Mason policy is dev-owned' 'lsp_server_packages' "$(<"$DOT_TEST_SOURCE_HOME/.config/nvim/lua/config/mason-policy.lua")"
+_assert_contains 'Diffview is dev-owned' 'sindrets/diffview.nvim' "$(<"$DOT_TEST_SOURCE_HOME/.config/nvim/lua/plugins/git-dev.lua")"
+_assert_not_contains 'Basic Gitsigns stays in editor' 'lewis6991/gitsigns.nvim' "$(<"$DOT_TEST_SOURCE_HOME/.config/nvim/lua/plugins/git-dev.lua")"
+workspace_overrides=$DOT_TEST_SOURCE_HOME/.config/nvim/lua/dotfiles/plugin_overrides/workspace-dev.lua
 _assert_contains 'Workspace dev layer owns Lazygit' 'config.keymaps.workspace-dev' \
   "$(<"$workspace_overrides")"
 _assert_contains 'Workspace dev layer owns Sley root detection' 'repo_root_detector' \
   "$(<"$workspace_overrides")"
 _assert_contains 'Workspace dev layer owns Lazygit options' 'opts_for_path' \
   "$(<"$workspace_overrides")"
-dev_overrides=$HOME/.config/nvim/lua/dotfiles/plugin_overrides/dev-tools.lua
+dev_overrides=$DOT_TEST_SOURCE_HOME/.config/nvim/lua/dotfiles/plugin_overrides/dev-tools.lua
 _assert_file_exists 'Dev plugin overrides use the post-plugin extension point' \
   "$dev_overrides"
 dev_overrides_content=
@@ -194,7 +195,7 @@ for plugin in \
     "{ \"$plugin\", enabled = true }" \
     "$dev_overrides_content"
 done
-dev_extras=$HOME/.config/nvim/lua/dotfiles/lazyvim_extras/dev.lua
+dev_extras=$DOT_TEST_SOURCE_HOME/.config/nvim/lua/dotfiles/lazyvim_extras/dev.lua
 _assert_file_exists 'Dev LazyVim extras use the pre-plugin extension point' "$dev_extras"
 dev_extras_content=
 [[ ! -f $dev_extras ]] || dev_extras_content=$(<"$dev_extras")
@@ -202,14 +203,14 @@ _assert_contains 'Dev layer preserves LazyVim dotfile support' \
   '{ import = "lazyvim.plugins.extras.util.dot" }' \
   "$dev_extras_content"
 scan_status=0
-_check_plugin_imports "$HOME/.config/nvim/lua/plugins" || scan_status=$?
+_check_plugin_imports "$DOT_TEST_SOURCE_HOME/.config/nvim/lua/plugins" || scan_status=$?
 _assert_exit 'Custom plugin specs do not import LazyVim extras too late' 0 "$scan_status"
 _assert_file_missing 'Retired filename-ordered dev overrides are absent' \
-  "$HOME/.config/nvim/lua/plugins/zz-dev-extras.lua"
+  "$DOT_TEST_SOURCE_HOME/.config/nvim/lua/plugins/zz-dev-extras.lua"
 _assert_file_missing 'Retired filename-ordered Mason policy is absent' \
-  "$HOME/.config/nvim/lua/plugins/zz-mason-policy.lua"
+  "$DOT_TEST_SOURCE_HOME/.config/nvim/lua/plugins/zz-mason-policy.lua"
 _assert_file_missing 'Retired filename-ordered workspace policy is absent' \
-  "$HOME/.config/nvim/lua/plugins/workspace-dev.lua"
+  "$DOT_TEST_SOURCE_HOME/.config/nvim/lua/plugins/workspace-dev.lua"
 
 output=$(
   _nvim_lua '

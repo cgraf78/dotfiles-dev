@@ -466,14 +466,14 @@ _assert_exit 'Actual Checkrun capabilities and registry match the shared fixture
 # inherited from base when installed and supplied by the standalone owner
 # harness only for standalone unit execution.
 # shellcheck disable=SC1090
-if . "$HOME/.local/lib/dotfiles/tests/dev/load-merge-api.sh"; then
+if . "$DOT_TEST_SOURCE_HOME/.local/lib/dotfiles/tests/dev/load-merge-api.sh"; then
   _pass 'Installed workflow test loads the composed Dot merge API'
 else
   _fail 'Installed workflow test loads the composed Dot merge API'
   _test_summary
 fi
 # shellcheck disable=SC1090
-if . "$HOME/.local/lib/dotfiles/merge-hooks.d/vscode.sh"; then
+if . "$DOT_TEST_SOURCE_HOME/.local/lib/dotfiles/merge-hooks.d/vscode.sh"; then
   _pass 'Installed workflow test loads the composed VS Code hook'
 else
   _fail 'Installed workflow test loads the composed VS Code hook'
@@ -491,7 +491,7 @@ fi
 metadata_state=$work/state
 published_metadata=$metadata_state/dot/overlays/dev/checkrun-editor-metadata.json
 # shellcheck disable=SC1090
-if . "$HOME/.local/lib/dotfiles/merge-hooks.d/checkrun-nvim.sh" &&
+if . "$DOT_TEST_SOURCE_HOME/.local/lib/dotfiles/merge-hooks.d/checkrun-nvim.sh" &&
   PATH=${checkrun_command%/*}:$PATH XDG_STATE_HOME=$metadata_state \
     CHECKRUN_SCHEMA_ASSOCIATIONS=$associations merge >/dev/null; then
   _pass 'Installed workflow test runs the composed Checkrun Neovim hook'
@@ -571,13 +571,15 @@ else
   printf '  SKIP: Provider Sley extension projection (Node unavailable)\n'
 fi
 
-nvim_command=(env XDG_STATE_HOME="$metadata_state" "$nvim_bin")
-if [[ -n $checkrun_nvim_fixture ]]; then
-  nvim_command=(env XDG_STATE_HOME="$metadata_state"
-    DOT_TEST_CHECKRUN_NVIM_ADAPTER="$checkrun_nvim_fixture" "$nvim_bin")
-fi
+# Neovim's launcher reads the installed programs below HOME.
+nvim_command=(env HOME="$DOT_TEST_HOST_HOME" XDG_STATE_HOME="$metadata_state"
+  XDG_CONFIG_HOME="$metadata_state/config" XDG_DATA_HOME="$metadata_state/data"
+  XDG_CACHE_HOME="$metadata_state/cache")
+[[ -z $checkrun_nvim_fixture ]] ||
+  nvim_command+=(DOT_TEST_CHECKRUN_NVIM_ADAPTER="$checkrun_nvim_fixture")
+nvim_command+=("$nvim_bin")
 "${nvim_command[@]}" --headless --noplugin -u NONE -i NONE \
-  -c "lua if vim.env.DOT_TEST_CHECKRUN_NVIM_ADAPTER then package.preload['config.dot-runtime']=function() return {dep_file=function(dependency, asset) if dependency == 'cgraf78/checkrun' and asset == 'lib/checkrun/nvim.lua' then return vim.env.DOT_TEST_CHECKRUN_NVIM_ADAPTER end end} end end; package.path='$HOME/.config/nvim/lua/?.lua;' .. package.path; local p=require('config.language-policy'); vim.fn.writefile({vim.json.encode({formatters=p.sley_formatters_by_ft(),linters=p.sley_linters_by_ft()})}, '$nvim_policy')" \
+  -c "lua if vim.env.DOT_TEST_CHECKRUN_NVIM_ADAPTER then package.preload['config.dot-runtime']=function() return {dep_file=function(dependency, asset) if dependency == 'cgraf78/checkrun' and asset == 'lib/checkrun/nvim.lua' then return vim.env.DOT_TEST_CHECKRUN_NVIM_ADAPTER end end} end end; package.path='$DOT_TEST_SOURCE_HOME/.config/nvim/lua/?.lua;' .. package.path; local p=require('config.language-policy'); vim.fn.writefile({vim.json.encode({formatters=p.sley_formatters_by_ft(),linters=p.sley_linters_by_ft()})}, '$nvim_policy')" \
   -c 'qa!'
 python3 - "$cap" "$nvim_policy" <<'PY'
 import json
@@ -599,7 +601,7 @@ if [[ $provider_scope == current ]]; then
   # maps. A shape the adapter silently ignores would otherwise go unnoticed.
   nvim_schemas=$work/nvim-schemas.json
   "${nvim_command[@]}" --headless --noplugin -u NONE -i NONE \
-    -c "lua package.preload['config.dot-runtime']=function() return {dep_file=function(dependency, asset) if dependency == 'cgraf78/checkrun' and asset == 'lib/checkrun/nvim.lua' then return vim.env.DOT_TEST_CHECKRUN_NVIM_ADAPTER end end} end; package.path='$HOME/.config/nvim/lua/?.lua;' .. package.path; local p=require('config.schema-policy'); local n=0; for _ in pairs(p.toml_schema_associations()) do n=n+1 end; vim.fn.writefile({vim.json.encode({json=#p.json_schemas(),yaml=vim.tbl_count(p.yaml_schemas()),toml=n})}, '$nvim_schemas')" \
+    -c "lua package.preload['config.dot-runtime']=function() return {dep_file=function(dependency, asset) if dependency == 'cgraf78/checkrun' and asset == 'lib/checkrun/nvim.lua' then return vim.env.DOT_TEST_CHECKRUN_NVIM_ADAPTER end end} end; package.path='$DOT_TEST_SOURCE_HOME/.config/nvim/lua/?.lua;' .. package.path; local p=require('config.schema-policy'); local n=0; for _ in pairs(p.toml_schema_associations()) do n=n+1 end; vim.fn.writefile({vim.json.encode({json=#p.json_schemas(),yaml=vim.tbl_count(p.yaml_schemas()),toml=n})}, '$nvim_schemas')" \
     -c 'qa!'
   if jq -e '.json > 0 and .yaml > 0 and .toml > 0' "$nvim_schemas" >/dev/null 2>&1; then
     _pass 'Generated schemas reach Neovim through the real Checkrun adapter'

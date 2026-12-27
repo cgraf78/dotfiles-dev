@@ -5,7 +5,7 @@
 # temp directory management, and a summary reporter.
 #
 # Usage:
-#   . "$HOME/.local/lib/dotfiles/tests/dev/helpers.sh"
+#   . "${BASH_SOURCE[0]%/*}/dev/helpers.sh"
 #   _assert_eq "description" "expected" "actual"
 #   ...
 #   _test_summary  # prints results, exits 0 or 1
@@ -578,6 +578,9 @@ if [[ -z "$_DOT_TEST_TMP_ROOT" || ! -d "$_DOT_TEST_TMP_ROOT" ]]; then
   echo "mktemp returned invalid test temp root: $_DOT_TEST_TMP_ROOT" >&2
   exit 1
 fi
+# Tools report physical paths, and on macOS both /tmp and /var are links into
+# /private. Resolve the folder once, so that each suite can compare with it.
+_DOT_TEST_TMP_ROOT=$(cd -P -- "$_DOT_TEST_TMP_ROOT" && pwd -P) || exit 1
 CLEANUP_DIRS+=("$_DOT_TEST_TMP_ROOT")
 
 # An empty fixture path (`cd "$repo"`, `git -C "$repo"`) means the current
@@ -593,6 +596,28 @@ fi
 unset OLDPWD
 export GIT_CEILING_DIRECTORIES="$_DOT_TEST_TMP_ROOT:${_DOT_TEST_TMP_ROOT%/*}"
 DOT_TEST_ENV_CLEAN+=("GIT_CEILING_DIRECTORIES=$GIT_CEILING_DIRECTORIES")
+
+# clean-env.sh explains why no suite keeps the HOME of its caller. This gives it an
+# empty one, unless the suite has chosen its own before. A few suites do not
+# start with that file, so do its part for them as well.
+export DOT_TEST_SOURCE_HOME="${DOT_TEST_SOURCE_HOME:-${HOME:-}}"
+export DOT_TEST_HOST_HOME="${DOT_TEST_HOST_HOME:-${HOME:-}}"
+if [[ ${HOME:-} != /dev/null ]]; then
+  for _dot_test_name in XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME XDG_RUNTIME_DIR; do
+    _dot_test_tmp=${TMPDIR:-/tmp}
+    [[ ${!_dot_test_name:-} == "${_dot_test_tmp%/}"/* ]] || unset "$_dot_test_name"
+  done
+  unset _dot_test_name _dot_test_tmp
+fi
+case ${HOME:-} in
+  '' | /dev/null | "$DOT_TEST_SOURCE_HOME" | "$DOT_TEST_HOST_HOME")
+    export HOME="$_DOT_TEST_TMP_ROOT/home"
+    mkdir "$HOME" || exit 1
+    ;;
+esac
+# A shorter name for the tree with the sources.
+# shellcheck disable=SC2034 # read by the suites
+REAL_HOME=$DOT_TEST_SOURCE_HOME
 
 _tmpdir() {
   local d
@@ -673,10 +698,8 @@ export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$_DOT_TEST_TMP_ROOT/gitconfig"
 # Common test setup
 # ---------------------------------------------------------------------------
 
-# Create a mock HOME, saving the original. Sets TEST_HOME, REAL_HOME, HOME.
+# Create a mock HOME. Sets TEST_HOME and HOME.
 _mock_home() {
-  # shellcheck disable=SC2034  # REAL_HOME is used by callers
-  REAL_HOME="$HOME"
   TEST_HOME=$(_tmpdir)
   export HOME="$TEST_HOME"
   # Clear caller-owned absolute roots so every tool uses its standard HOME
