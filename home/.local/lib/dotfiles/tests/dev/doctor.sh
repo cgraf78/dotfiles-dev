@@ -2198,7 +2198,9 @@ SH
     installed_config_before=$(<"$installed_config")
     printf 'version=1\nextension_api=1\nextensions_dir=%s\ndependency_provider=none\n' \
       "$extension_home/.local/lib/dotfiles" >"$installed_config"
-    installed_doctor_output=$(dot doctor 2>&1 || true)
+    # `dot test` gives each suite its own XDG_CONFIG_HOME; the installed doctor
+    # reads the configuration written here.
+    installed_doctor_output=$(XDG_CONFIG_HOME="$HOME/.config" dot doctor 2>&1 || true)
     printf '%s\n' "$installed_config_before" >"$installed_config"
     for installed_section in \
       'Development shell integrations' \
