@@ -99,6 +99,13 @@ _hive_memory_cloud_root_for() {
   return 1
 }
 
+# Whether CLOUD_ROOT has an entry in its folder, even one that cannot be used:
+# a link whose target is gone, or a mount whose process died. `-e` is false for
+# both. The pattern makes Bash read the folder instead of asking for the entry.
+_hive_memory_cloud_root_named() {
+  compgen -G "${1%?}[${1: -1}]" >/dev/null
+}
+
 # Initialize the default store from SPEC, the effective store spec, which was
 # read with status SPEC_RC.
 _hive_memory_init_default_store() {
@@ -138,8 +145,13 @@ _hive_memory_init_default_store() {
   if cloud_root=$(_hive_memory_cloud_root_for "$root"); then
     if [[ -d "$cloud_root" ]]; then
       _hive_memory_warn "no store at $root: check that the drive is mounted"
-    else
+    elif _hive_memory_cloud_root_named "$cloud_root"; then
       _hive_memory_warn "cloud root not available: $cloud_root"
+    else
+      # This machine never had the drive, and an update cannot change that, so
+      # it must not warn each time. `dot doctor` reports the missing store
+      # where an agent needs it.
+      dot_hook_log "    no $cloud_root on this machine; Hive Memory has no store here"
     fi
     return 0
   fi

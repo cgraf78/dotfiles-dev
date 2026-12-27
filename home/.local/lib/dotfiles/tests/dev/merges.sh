@@ -1833,7 +1833,7 @@ HM
   _run_hive_merge() {
     local old_path="$PATH" rc
     unset -f merge _hive_memory_config _hive_memory_effective_store_spec \
-      _hive_memory_cloud_root_for \
+      _hive_memory_cloud_root_for _hive_memory_cloud_root_named \
       _hive_memory_warn _hive_memory_init_default_store \
       _hive_memory_check_config \
       _hive_memory_core_path _hive_memory_core_installed hm 2>/dev/null
@@ -2124,12 +2124,30 @@ TOML
     "$TEST_HOME/gdrive/hive-memory/personal" "Personal memory" private false)
   export HIVE_MEMORY_STORES_SHOW_JSON
   : >"$_HIVE_LOG"
-  _hive_missing_cloud_output=$(_run_hive_merge 2>&1)
-  _assert_contains "hive hook: missing cloud root warns during update" \
-    "cloud root not available" "$_hive_missing_cloud_output"
+  _hive_missing_cloud_log=$(_tmpdir)/hook-row
+  _hive_missing_cloud_output=$(
+    _HIVE_MERGE_STDOUT=$_hive_missing_cloud_log _run_hive_merge 2>&1
+  )
+  _assert_eq "hive hook: a machine without the drive gets no warning" \
+    "" "$_hive_missing_cloud_output"
+  _assert_contains "hive hook: a machine without the drive is logged" \
+    "no $TEST_HOME/gdrive on this machine" "$(cat "$_hive_missing_cloud_log")"
+  _assert_not_contains "hive hook: a machine without the drive gets no store" \
+    "stores init" "$(cat "$_HIVE_LOG")"
   _assert_contains "hive hook: missing cloud root still checks config" \
     "--config $TEST_HOME/.config/hive-memory/config.toml stores list --json" \
     "$(cat "$_HIVE_LOG")"
+
+  # A drive that was set up and is gone leaves its link behind.
+  ln -s "$TEST_HOME/no-such-drive" "$TEST_HOME/gdrive"
+  : >"$_HIVE_LOG"
+  _hive_dangling_output=$(_run_hive_merge 2>&1)
+  rm -f "$TEST_HOME/gdrive"
+  _assert_contains "hive hook: a drive whose target is gone warns" \
+    "warning: Hive Memory cloud root not available: $TEST_HOME/gdrive" \
+    "$_hive_dangling_output"
+  _assert_not_contains "hive hook: a drive whose target is gone gets no store" \
+    "stores init" "$(cat "$_HIVE_LOG")"
 
   # The folder of an unmounted drive is there and empty.
   mkdir -p "$TEST_HOME/gdrive"
