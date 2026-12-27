@@ -19,7 +19,8 @@ work=$(cd -- "$(_tmpdir)" && pwd -P)
 if ! checkrun_root=$(_surfaces_provider checkrun "${DOT_TEST_CHECKRUN_ROOT:-}" bin/checkrun) ||
   ! sley_root=$(_surfaces_provider sley "${DOT_TEST_SLEY_ROOT:-}" bin/sley) ||
   ! agentguard_root=$(_surfaces_provider agentguard "${DOT_TEST_AGENTGUARD_ROOT:-}" bin/agent-hook-post-edit); then
-  _test_skip_suite 'surfaces need Checkrun, Sley and AgentGuard (installed or provider checkouts)'
+  _surfaces_skip 'surfaces need Checkrun, Sley and AgentGuard (installed or provider checkouts)' \
+    checkrun sley agent-hook-post-edit
 fi
 # The provider run in CI keeps linters away from its suites. This one needs those
 # of the system.
@@ -142,6 +143,20 @@ gate "refuses the findings"
 _assert_eq "commit gate: the findings of checkrun lint" \
   "$(cd -- "$expected" && { checkrun lint -- "${files[@]}" 2>&1 || true; } | rules)" \
   "$(rules <<<"$output")"
+
+# A suite that finds nothing on a host that has everything must not look like a skip.
+mkdir -p "$work/host/.local/bin"
+printf '#!/bin/sh\n' >"$work/host/.local/bin/one"
+chmod +x "$work/host/.local/bin/one"
+cannot_run() (
+  unset DOT_TEST_REPORTER
+  DOT_TEST_HOST_HOME=$work/host _surfaces_skip 'a reason' "$@" 2>&1
+)
+output=$(cannot_run one two) && result=skipped || result=failed
+_assert_eq "a suite is skipped where a program is missing" "skipped SKIP: a reason" "$result $output"
+output=$(cannot_run one) && result=skipped || result=failed
+_assert_eq "and fails where all are installed" failed "$result"
+_assert_contains "with the reason" "a reason. This host has one" "$output"
 
 [[ -z ${DOT_TEST_SURFACES_MARKER:-} ]] || printf 'executed\n' >"$DOT_TEST_SURFACES_MARKER"
 _test_summary

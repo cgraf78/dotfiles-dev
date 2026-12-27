@@ -6,6 +6,20 @@
 # their settings. `dot test` gives every suite empty folders for those.
 unset XDG_CONFIG_HOME XDG_DATA_HOME
 
+# A provider was not found, for reason $1. Skip the suite where one of the programs $2...
+# is not installed. Where all of them are, the setup or the suite is at fault, and a skip
+# would hide that nothing was compared.
+_surfaces_skip() {
+  local reason=$1 name
+  shift
+  for name; do
+    [[ -x ${DOT_TEST_HOST_HOME:-$HOME}/.local/bin/$name ]] || _test_skip_suite "$reason"
+  done
+  _fail "$reason. This host has $*, so the suite must run"
+  _test_summary
+  exit 1
+}
+
 # Print the checkout of provider $1, which has program $3: the one under test in
 # compatibility runs, whose folder is $2, or the installed one.
 _surfaces_provider() {
@@ -22,7 +36,7 @@ _surfaces_provider() {
 _surfaces_write() {
   local file
   [[ -x $1/test/fixtures/surfaces.sh ]] ||
-    _test_skip_suite 'this Checkrun has no samples for surfaces'
+    _surfaces_skip 'this Checkrun has no samples for surfaces' checkrun
   "$1/test/fixtures/surfaces.sh" "$2" >/dev/null || return
   files=()
   while IFS= read -r file; do files+=("$file"); done < <(git -C "$2/repo" ls-files --others)

@@ -22,7 +22,7 @@ nvim=${NVIM_TEST_BIN:-$(HOME=$host_home command -v nvim || true)}
 data=$host_home/.local/share/nvim
 
 checkrun_root=$(_surfaces_provider checkrun "${DOT_TEST_CHECKRUN_ROOT:-}" bin/checkrun) ||
-  _test_skip_suite 'the editor needs Checkrun (installed or a provider checkout)'
+  _surfaces_skip 'the editor needs Checkrun (installed or a provider checkout)' checkrun
 [[ -n $nvim && -d $data/lazy/LazyVim && -r $host_home/.config/nvim/init.lua ]] ||
   _test_skip_suite 'the editor needs Neovim with its installed plugins'
 for name in jq python3 diff; do
