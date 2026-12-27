@@ -24,7 +24,9 @@ host_home=${DOT_TEST_HOST_HOME:-$HOME}
 work=$(_tmpdir)
 
 # Use the Checkrun under test: the provider checkout in compatibility runs,
-# otherwise the installed one. Hermetic runs have neither and skip.
+# otherwise the installed one. Hermetic runs have neither and skip. `dot test`
+# gives every suite empty folders, in which Shdeps finds nothing installed.
+_test_use_host_shdeps
 if [[ -n ${DOT_TEST_CHECKRUN_ROOT:-} ]]; then
   checkrun_root=$DOT_TEST_CHECKRUN_ROOT
   # Dependency-owned schemas resolve through `shdeps dep-file`; answer for the
