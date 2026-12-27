@@ -698,7 +698,7 @@ _mock_home() {
   # default. This also keeps nested fresh-HOME subprocesses isolated to their
   # own HOME instead of pinning them to the outer fixture's directories.
   unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
-  unset MISE_DATA_DIR MISE_STATE_DIR MISE_CACHE_DIR
+  unset MISE_DATA_DIR MISE_CONFIG_DIR MISE_STATE_DIR MISE_CACHE_DIR
   unset SHDEPS_CONF_DIR SHDEPS_HOOKS_DIR SHDEPS_STATE_DIR
   unset SHDEPS_INSTALL_DIR SHDEPS_BIN_DIR SHDEPS_GIT_DEV_DIR
   unset SHDEPS_DIR SHDEPS_BIN SHDEPS_LUA_DIR
