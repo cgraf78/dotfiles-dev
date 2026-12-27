@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+# dot-offline-questions-test - hosts that need a word of the user, or a repair.
+# dot-suite-priority: early
+
+# shellcheck disable=SC2154 # Set in dev/dot-offline-setup.sh.
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
+set -o pipefail
+
+# shellcheck source=dev/helpers.sh
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
+
+# shellcheck source=dev/dot-offline-setup.sh
+. "${BASH_SOURCE[0]%/*}/dev/dot-offline-setup.sh" || exit 1
+
+echo '=== questions ==='
+new_host
+printf 'box  Check it first.\n' >"$hosts_file"
+snapshot >"$fixture/before"
+update
+_assert_exit 'a host with a note needs a terminal' 3 "$code"
+_assert_contains 'the note is shown' 'Your note for box: Check it first.' "$output"
+for answer in n '' yesterday; do
+  update
+  _assert_exit "the answer '$answer' means no" 3 "$code"
+done
+_assert_eq 'nothing has changed after that' "" "$(snapshot | diff "$fixture/before" -)"
+answer=y
+update
+_assert_exit 'yes means yes' 0 "$code"
+_assert_contains 'on a terminal ssh may ask' 'BatchMode=no' "$(<"$ssh_log")"
+_assert_eq 'the host is updated after the answer' "$new" "$(versions)"
+_assert_not_contains 'without a server there is no session to get back into' 'ds --mux' "$output"
+unset answer
+# A name that only DNS knows says nothing about the list; the host itself does.
+printf '%s  Check it first.\n' "$(uname -n)" >"$hosts_file"
+new_host
+update box.elsewhere
+_assert_exit 'a note is found by what the host calls itself' 3 "$code"
+rm "$hosts_file"
+
+# Any process will do as a server, if the process list calls it one.
+new_host
+sleep 300 &
+server=$!
+echo "$server tmux: server tmux new-session" >"$fixture/servers"
+update box
+_assert_exit 'a running server needs a terminal' 3 "$code"
+_assert_contains 'the server is shown' "tmux server $server:" "$output"
+answer=y
+update box
+_assert_exit 'an update beside a server succeeds' 0 "$code"
+_assert_contains 'the question names the way back into a session' \
+  'ds --mux tmux --target SESSION box' "${output%%'[y/N]'*}"
+_assert_contains 'nothing is cleaned up while a server runs' 'DOT_SHDEPS_PRUNE=never' "$(<"$host/seen-env")"
+_assert_exit 'the server still runs' 0 "$(
+  kill -0 "$server"
+  echo $?
+)"
+kill "$server"
+# A pane ends during the update, and the update has a session of its own.
+new_host
+bash -c 'sleep 300 & echo $! >"$0"; sleep 301 & wait; wait' "$fixture/pane" &
+server=$!
+until [[ -s $fixture/pane ]]; do sleep 0.1; done
+echo "$server tmux: server tmux new-session" >"$fixture/servers"
+touch "$host/hang"
+(
+  for _ in {1..300}; do
+    grep -qs hanging "$host/.local/state/dot-offline"/log.* && break
+    sleep 0.1
+  done
+  pid=$(pgrep -o -f "$host/.cache/dot-offline/run[.][^/]*/apply.sh")
+  ps -o pid=,sid= -p "$pid" | awk '{ print $1 == $2 ? "own" : "shared" }' >"$fixture/session"
+  kill "$(<"$fixture/pane")"
+  rm "$host/hang"
+) &
+watcher=$!
+update box
+_assert_exit 'a pane that ends during the update fails the run' 1 "$code"
+_assert_contains 'the ended pane is named' "a pane of server $server ended" "$output"
+wait "$watcher"
+_assert_eq 'the update does not depend on the connection' own "$(<"$fixture/session")"
+pkill -P "$server"
+wait "$server" 2>/dev/null
+sleep 300 &
+server=$!
+# The server ends during the update: that must not go by unnoticed.
+new_host
+echo "$server tmux: server tmux new-session" >"$fixture/servers"
+touch "$host/hang"
+(
+  for _ in {1..300}; do
+    grep -qs hanging "$host/.local/state/dot-offline"/log.* && break
+    sleep 0.1
+  done
+  kill "$server"
+  rm "$host/hang"
+) &
+update box
+_assert_exit 'a server that ends during the update fails the run' 1 "$code"
+_assert_contains 'the ended server is named' "the tmux server $server no longer runs" "$output"
+wait
+server=
+unset answer
+
+echo '=== repairs ==='
+# A home whose record names another ~/.dotfiles than the one that is there.
+replaced_host() {
+  new_host
+  mkdir -p "$(dirname "$host/.local/state/dot/init/$1")"
+  printf '%s\n' stale "phase=complete" "git_dir=$host/.dotfiles" git_dev=1 git_ino=1 branch=main \
+    origin=https://github.com/cgraf78/dotfiles >"$host/.local/state/dot/init/$1"
+}
+records() { compgen -G "$host/.local/state/dot-offline/init-*"; }
+for repair in adopt:completed reinit:transaction/record; do
+  option=--${repair%:*} record=${repair#*:}
+  replaced_host "$record"
+  snapshot >"$fixture/before"
+  update box
+  _assert_exit "$option is not used unasked" 3 "$code"
+  _assert_contains "$option is offered" "it needs $option" "$output"
+  _assert_eq "without $option nothing changes" "" "$(snapshot | diff "$fixture/before" -)"
+  update "$option" box
+  _assert_exit "$option brings the host up to date" 0 "$code"
+  _assert_eq "after $option everything is new" "$new" "$(versions)"
+  _assert_contains "$option keeps the old record" "init-${record%/*}." "$(records)"
+done
+# The update is told to end while the records are out of their place.
+replaced_host completed
+cat >"$host/.local/bin/mv" <<EOF
+#!/bin/sh
+PATH=$DOT_TEST_SYSTEM_PATH
+mv "\$@"
+case "\$*" in *init-completed*) kill -TERM "\$PPID" ;; esac
+EOF
+chmod +x "$host/.local/bin/mv"
+update --adopt box
+rm "$host/.local/bin/mv"
+_assert_exit 'an update that ends in the middle of a repair fails' 1 "$code"
+_assert_contains 'the record is back' stale "$(<"$host/.local/state/dot/init/completed")"
+replaced_host completed
+touch "$host/no-adopt"
+update --adopt box
+_assert_exit 'a host that dot does not adopt fails' 1 "$code"
+_assert_contains 'its old record is back' stale "$(<"$host/.local/state/dot/init/completed")"
+_assert_eq 'and nothing says that it was kept' "" "$(records)"
+
+echo '=== a host in the middle of something ==='
+blocked() {
+  snapshot >"$fixture/before"
+  update box
+  _assert_exit "$1: the host is left alone" 3 "$code"
+  _assert_contains "$1: the reason is given" "$2" "$output"
+  _assert_eq "$1: nothing has changed" "" "$(snapshot | diff "$fixture/before" -)"
+}
+new_host
+echo edit >>"$host/content-dotfiles"
+blocked 'an edited file' 'its base repository has uncommitted changes'
+new_host
+# One that was killed early can hold edits that nothing else names.
+mkdir "$host/.dotfiles/rebase-merge"
+git --git-dir="$host/.dotfiles" rev-parse HEAD >"$host/.dotfiles/rebase-merge/autostash"
+blocked 'a rebase that put edits aside' 'its base repository is in the middle of a rebase'
+new_host
+echo damaged >"$host/.dotfiles-extra/.git/HEAD"
+blocked 'a repository that Git cannot read' 'Git cannot read its extra repository'
+new_host
+echo damaged >"$host/.dotfiles-extra/.git/index"
+blocked 'a repository whose edits cannot be told' 'Git cannot read its extra repository'
+new_host
+touch "$host/.dotfiles/MERGE_HEAD"
+blocked 'a merge' 'its base repository is in the middle of a merge'
+new_host
+"${git_as_test[@]}" -C "$host/.dotfiles-extra" commit -q --allow-empty -m own
+blocked 'a commit of its own' 'its extra repository has commits of its own'
+new_host
+printf 'x\textra\ny\tsecret\n' >"$host/.local/state/dot/overlay-links"
+git clone -q "$upstream/cgraf78/dotfiles-extra" "$host/.dotfiles-secret"
+blocked 'an overlay that is not here' 'is not installed here'
+new_host
+echo 'dot: something else' >"$host/refuse"
+blocked 'a dot that does not work' 'dot does not work there'
+_assert_contains 'the own words of dot are shown' 'dot: something else' "$output"
+new_host
+touch "$host/silent"
+blocked 'a shdeps that does not answer' 'does not work there, or its temporary folder is full'
+new_host
+rm "$host/.local/bin/dot"
+blocked 'no dotfiles' 'dotfiles are not installed there'
+new_host
+mkdir -p "$host/.cache/dot-offline"
+exec 8>>"$host/.cache/dot-offline/lock"
+flock 8
+blocked 'another run' 'another dot-offline update is at work there'
+exec 8>&-
+
+_test_summary

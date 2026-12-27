@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+# dot-offline-releases-test - programs that are damaged, missing or named by version.
+# dot-suite-priority: early
+
+# shellcheck disable=SC2154 # Set in dev/dot-offline-setup.sh.
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
+set -o pipefail
+
+# shellcheck source=dev/helpers.sh
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
+
+# shellcheck source=dev/dot-offline-setup.sh
+. "${BASH_SOURCE[0]%/*}/dev/dot-offline-setup.sh" || exit 1
+
+echo '=== damaged or missing pieces ==='
+refused() {
+  _assert_exit "$1: the host is left alone" 3 "$code"
+  _assert_contains "$1: the reason is given" "$2" "$output"
+  _assert_eq "$1: the old programs stay" "$old" "$(versions)"
+}
+
+new_host
+touch "$github/cgraf78/dot/unsigned"
+rm -rf "$sender/.cache"
+update box
+refused 'dot without a statement of its build' 'no valid build statement'
+rm "$github/cgraf78/dot/unsigned"
+
+new_host
+tool_archive=tool-2.0-linux-$machine.tar.gz
+echo x >>"$github/own/tool/$tool_archive"
+rm -rf "$sender/.cache"
+update box
+_assert_exit 'a damaged program does not stop the others' 0 "$code"
+_assert_contains 'a damaged program is named' "own/tool: stays at 1.0; $tool_archive does not match" "$output"
+_assert_eq 'a damaged program stays old' 'new new new 2.0 2.0 1.0' "$(versions)"
+pack own/tool 2.0 "$fixture/new/tool"
+
+new_host
+make_dot 2.0 "$fixture/other" 0000
+pack cgraf78/dot 2.0 "$fixture/other"
+update box
+refused 'dot and shdeps that do not fit' 'do not fit together'
+
+new_host
+cp -R "$fixture/new/dot" "$fixture/dead"
+printf '#!/bin/sh\nexit 1\n' >"$fixture/dead/dot"
+pack cgraf78/dot 2.0 "$fixture/dead"
+update box
+refused 'a new dot that does not start' 'the new dot does not start here'
+pack cgraf78/dot 2.0 "$fixture/new/dot"
+
+new_host
+touch "$host/keep-shdeps"
+update box
+refused 'a shdeps that cannot be replaced' 'shdeps could not be updated'
+
+new_host
+touch "$host/silent-later"
+update box
+_assert_eq 'without a list of the versions none is noted' 'no notes' \
+  "$(cat "$host/.local/state/dot-offline/releases" 2>/dev/null || echo no notes)"
+
+new_host
+touch "$host/refuse-tool"
+update box
+_assert_exit 'a program that does not take its release fails the run' 1 "$code"
+_assert_contains 'that program is named' 'own/tool did not get 2.0; it is 1.0' "$output"
+update box
+_assert_contains 'it gets a second chance' 'own/tool did not get 2.0; it is 1.0' "$output"
+update box
+_assert_eq 'after that its release is not sent again' 'box: nothing to do; waiting: own/tool, jq' "$(last_line)"
+
+new_host
+touch "$host/sick"
+update box
+_assert_exit 'problems of dot doctor fail the run' 1 "$code"
+_assert_contains 'dot doctor is named' 'dot doctor reports problems' "$output"
+
+echo '=== a program whose version the dotfiles name ==='
+case $machine in aarch64) label=linux-arm64 ;; *) label=linux-$machine ;; esac
+for version in v0.2.0 v0.3.0; do
+  make_tool "$version" "$fixture/named-$version"
+  mkdir -p "$fixture/release/$version"
+  tar -czf "$fixture/release/$version/nvim-$label.tar.gz" -C "$fixture/named-$version" .
+done
+# The newest release is v0.3.0. Both files have one name, so each gets its own
+# place on the stand-in for GitHub.
+mkdir -p "$github/neovim/neovim"
+python3 - "$fixture/release" "nvim-$label.tar.gz" "$github/neovim/neovim" <<'EOF'
+import hashlib, json, sys
+from pathlib import Path
+source, name, target = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
+releases = []
+for tag in ("v0.3.0", "v0.2.0"):
+    data = (source / tag / name).read_bytes()
+    (target / tag).write_bytes(data)
+    url = f"https://api.github.com/repos/neovim/neovim/releases/assets/{tag}"
+    digest = "sha256:" + hashlib.sha256(data).hexdigest()
+    asset = {"name": name, "size": len(data), "digest": digest, "url": url}
+    releases.append({"tag_name": tag, "draft": False, "prerelease": False, "assets": [asset]})
+(target / "releases.json").write_text(json.dumps(releases))
+EOF
+# name TAG [CHECKSUM]: let the dotfiles name this version.
+name() {
+  local sum=${2:-$(sha256sum <"$fixture/release/$1/nvim-$label.tar.gz" | cut -d' ' -f1)}
+  printf '%s neovim/neovim %s\n%s %s\n' "$1" "$1" "$label" "$sum" \
+    >"$upstream/cgraf78/dotfiles/.config/shdeps/hooks.d/neovim-build.lock"
+  commit "$upstream/cgraf78/dotfiles" "Name $1"
+  "${git_as_test[@]}" --git-dir="$sender/.dotfiles" fetch -q "$upstream/cgraf78/dotfiles" \
+    +main:refs/heads/main +main:refs/remotes/origin/main
+}
+installed() { version_of neovim/neovim/tool --version; }
+echo 'neovim/neovim custom nvim' >>"$upstream/cgraf78/dotfiles/.config/shdeps/10.conf"
+name v0.2.0
+new_host
+make_tool v0.1.0 "$host/.local/share/neovim/neovim"
+update -n box
+_assert_contains 'the named version is planned, not the newest' 'neovim/neovim: v0.1.0 -> v0.2.0' "$output"
+update box
+_assert_eq 'an update to it ends well' 'box: updated; waiting: jq' "$(last_line)"
+_assert_eq 'it is installed' v0.2.0 "$(installed)"
+update box
+_assert_eq 'after that there is nothing to do' 'box: nothing to do; waiting: jq' "$(last_line)"
+rm -r "$host/.local/share/neovim"
+update box
+_assert_eq 'a missing one is installed' v0.2.0 "$(installed)"
+
+# The name changes, and the installation fails in the same run.
+name v0.3.0
+touch "$host/refuse-neovim"
+update box
+_assert_exit 'one that did not take is a failure' 1 "$code"
+_assert_contains 'it is named' 'neovim/neovim did not get v0.3.0; it is missing' "$(last_line)"
+rm "$host/refuse-neovim"
+update box
+_assert_exit 'the next run tries again' 0 "$code"
+_assert_eq 'and installs it' v0.3.0 "$(installed)"
+
+name v0.2.0
+update -n box
+_assert_contains 'the name can go back' 'neovim/neovim: v0.3.0 -> v0.2.0' "$output"
+update box
+_assert_eq 'and the older version is installed' v0.2.0 "$(installed)"
+
+# Installed while an editor was open.
+mkdir -p "$host/.local/share/neovim/versions/v0.2.0"
+ln -s v0.2.0 "$host/.local/share/neovim/versions/next"
+echo 'S nvim' >"$fixture/servers"
+update box
+_assert_eq 'a version waits as long as an editor is open' 'box: nothing to do; waiting: neovim/neovim, jq' "$(last_line)"
+_assert_contains 'it says for what' 'v0.2.0 is installed and takes over in an update' "$output"
+printf 'Z nvim\nS nvimdiff\n' >"$fixture/servers"
+update -n box
+_assert_contains 'after that it takes over' 'neovim/neovim: v0.2.0, already installed, takes over' "$output"
+update box
+_assert_eq 'by one more update' 'box: updated; waiting: jq' "$(last_line)"
+update box
+_assert_eq 'and that was all' 'box: nothing to do; waiting: jq' "$(last_line)"
+ln -s v0.1.0 "$host/.local/share/neovim/versions/next"
+update box
+_assert_eq 'a link to a version that is gone means nothing' 'box: nothing to do; waiting: jq' "$(last_line)"
+rm "$host/.local/share/neovim/versions/next"
+
+name v0.3.0 "$(printf '%064d' 0)"
+update box
+_assert_eq 'a file that is not the named one is not sent' v0.2.0 "$(installed)"
+_assert_contains 'it says so' \
+  "neovim/neovim: stays at v0.2.0; nvim-$label.tar.gz is not the pinned file" "$output"
+_assert_exit 'that is no failure of the host' 0 "$code"
+
+_test_summary
