@@ -100,6 +100,7 @@ program	home/.local/lib/dotfiles/tests/dev-vscode-signature-merges-test
 program	home/.local/lib/dotfiles/tests/dev/clean-env.sh
 program	home/.local/lib/dotfiles/tests/dev/codex-merges.sh
 program	home/.local/lib/dotfiles/tests/dev/doctor.sh
+program	home/.local/lib/dotfiles/tests/dev/dot-offline-setup.sh
 program	home/.local/lib/dotfiles/tests/dev/helpers.sh
 program	home/.local/lib/dotfiles/tests/dev/launchers.sh
 program	home/.local/lib/dotfiles/tests/dev/load-merge-api.sh
@@ -114,6 +115,10 @@ program	home/.local/lib/dotfiles/tests/dev/vscode-merges-rerun.sh
 program	home/.local/lib/dotfiles/tests/dev/vscode-merges-setup.sh
 program	home/.local/lib/dotfiles/tests/dev/vscode-merges-units.sh
 program	home/.local/lib/dotfiles/tests/dev/vscode-signature-merges.sh
+program	home/.local/lib/dotfiles/tests/dot-offline-interruptions-test
+program	home/.local/lib/dotfiles/tests/dot-offline-questions-test
+program	home/.local/lib/dotfiles/tests/dot-offline-releases-test
+program	home/.local/lib/dotfiles/tests/dot-offline-retries-test
 program	home/.local/lib/dotfiles/tests/dot-offline-test
 program	home/.local/lib/dotfiles/tests/editor-surfaces-test
 program	home/.local/lib/dotfiles/tests/gh-ci-status-test

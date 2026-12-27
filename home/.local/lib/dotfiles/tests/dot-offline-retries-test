@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# dot-offline-retries-test - updates that meet a lock, a login or a problem,
+# and the ones after them.
+# dot-suite-priority: early
+
+# shellcheck disable=SC2154 # Set in dev/dot-offline-setup.sh.
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
+set -o pipefail
+
+# shellcheck source=dev/helpers.sh
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
+
+# shellcheck source=dev/dot-offline-setup.sh
+. "${BASH_SOURCE[0]%/*}/dev/dot-offline-setup.sh" || exit 1
+
+echo '=== something in the way ==='
+new_host
+touch "$host/locked"
+# The login shell of the host makes the pause between two tries short.
+echo 'sleep() { command sleep 0.1; }; export -f sleep' >>"$host/.bash_profile"
+update box
+_assert_contains 'an update that finds dot locked says so' 'another dot update is running here' "$output"
+_assert_eq 'an update that finds dot locked tries again' "$new" "$(versions)"
+
+# While it waits, somebody can start a server.
+new_host
+echo "echo '$$ tmux: server' >'$fixture/servers'" >"$host/locked"
+echo 'sleep() { command sleep 0.1; }; export -f sleep' >>"$host/.bash_profile"
+update box
+_assert_contains 'nothing is cleaned up beside a server that is new' 'DOT_SHDEPS_PRUNE=never' "$(<"$host/seen-env")"
+
+# One that never gets its turn has learned nothing about the programs.
+new_host
+touch "$host/locked"
+echo 'export DOT_OFFLINE_LOCK_WAIT=0' >>"$host/.bash_profile"
+update box
+_assert_contains 'an update that dot never let in fails' 'dot update did not run (exit 75)' "$output"
+update box
+_assert_eq 'after that all programs are sent again' "$new" "$(versions)"
+
+# What the origin of a current repository has must not change by a fetch: no
+# branch of the user turns up there, and none that nobody asked about goes.
+new_host
+update box
+for dir in "$host/.dotfiles-extra" "$host/.local/share/own/tree"; do
+  git -C "$dir" branch unpushed
+  git -C "$dir" update-ref refs/remotes/origin/other HEAD
+  git -C "$dir" config fetch.prune true
+done
+make_tool 3.0 "$fixture/newer"
+pack own/tool 3.0 "$fixture/newer"
+update box
+_assert_eq 'one program alone is updated' 'new new new 2.0 2.0 3.0' "$(versions)"
+for dir in "$host/.dotfiles-extra" "$host/.local/share/own/tree"; do
+  _assert_eq "the branches of the origin stay: ${dir##*/}" 'origin/main origin/other' \
+    "$(git -C "$dir" for-each-ref --format='%(refname:short)' refs/remotes | grep / | sort | xargs)"
+done
+pack own/tool 2.0 "$fixture/new/tool"
+
+# A program that a login leaves behind keeps its output open. TMUX_TMPDIR tells
+# the logins that the update tries from those of the connection.
+# shellcheck disable=SC2016 # For the host's shell.
+in_check='[[ ${TMUX_TMPDIR:-} == /dev/null ]]'
+new_host
+echo "! $in_check || sleep 300 &" >>"$host/.bash_profile"
+SECONDS=0
+update box
+_assert_exit 'an update does not wait for what a login leaves behind' 0 "$code"
+if ((SECONDS < 200)); then
+  _pass 'the update ended before what the login left behind'
+else
+  _fail "the update waited for what a login left behind (${SECONDS}s)"
+fi
+new_host
+echo "! $in_check || exit 3" >>"$host/.bash_profile"
+update box
+_assert_exit 'a login that fails after the update fails the run' 1 "$code"
+_assert_contains 'the failed login is named' 'a new bash login shell fails' "$output"
+
+new_host
+sed -i '1i printf "a greeting without an end "' "$host/.bash_profile"
+update box
+_assert_exit 'a greeting does not get in the way' 0 "$code"
+
+new_host
+touch "$host/no-setup"
+update box
+_assert_eq 'a program whose setup failed is named' 'box: updated; waiting: jq, own/tool' "$(last_line)"
+_assert_contains 'and what to do about it' 'own/tool: its setup is not complete' "$(
+  update box
+  echo "$output"
+)"
+
+# Only an update that looks at everything again can tell that a problem is gone.
+new_host
+touch "$host/sick"
+update box
+update box
+_assert_exit 'a problem that is still there is no success' 1 "$code"
+# One that stops before it begins does not make the problem go away.
+echo "echo '$$ tmux: server' >'$fixture/servers'" >"$fixture/meanwhile"
+update box
+_assert_exit 'an update stops because of a new server' 3 "$code"
+: >"$fixture/meanwhile"
+: >"$fixture/servers"
+update box
+_assert_exit 'the problem is still known after that' 1 "$code"
+rm "$host/sick"
+update box
+_assert_exit 'the update after that succeeds' 0 "$code"
+_assert_contains 'the problem is what it tries again' 'tried again: dot doctor reports problems' "$output"
+update box
+_assert_eq 'and then there is nothing to do' 'box: nothing to do; waiting: jq' "$(last_line)"
+
+_test_summary

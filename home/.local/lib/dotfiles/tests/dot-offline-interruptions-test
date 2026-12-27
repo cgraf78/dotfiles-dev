@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# dot-offline-interruptions-test - a connection, a machine or a command that
+# ends too early.
+# dot-suite-priority: early
+
+# shellcheck disable=SC2154 # Set in dev/dot-offline-setup.sh.
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
+set -o pipefail
+
+# shellcheck source=dev/helpers.sh
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
+
+# shellcheck source=dev/dot-offline-setup.sh
+. "${BASH_SOURCE[0]%/*}/dev/dot-offline-setup.sh" || exit 1
+
+echo '=== interruptions ==='
+for step in look send start; do
+  new_host
+  echo "$step" >"$fixture/break"
+  update box
+  _assert_exit "a connection lost during $step fails" 1 "$code"
+  # What was started goes on by itself, and removes its files at its end.
+  for _ in {1..600}; do
+    [[ $step == start && -n $(compgen -G "$host/.cache/dot-offline/run.*") ]] || break
+    sleep 0.1
+  done
+  update box
+  _assert_exit "after a connection lost during $step the next run succeeds" 0 "$code"
+  _assert_eq "after a connection lost during $step everything is new" "$new" "$(versions)"
+  _assert_not_contains "after a connection lost during $step nothing is left" run. \
+    "$(ls -A "$host/.cache/dot-offline")"
+done
+new_host
+echo follow >"$fixture/break"
+update box
+_assert_exit 'a connection lost while watching is taken up again' 0 "$code"
+_assert_contains 'the interruption is mentioned' 'connection lost; trying again' "$output"
+_assert_contains 'the end of the log is shown' '==> Done: ok' "$output"
+_assert_eq 'no line of the log is shown twice' 1 "$(grep -c '==> dot update' <<<"$output")"
+
+# The machine goes down when everything is installed but dot is not done yet.
+new_host
+update box
+make_tool 3.0 "$fixture/newer"
+pack own/tool 3.0 "$fixture/newer"
+touch "$host/hang"
+(
+  for _ in {1..600}; do
+    grep -qs hanging "$host/.local/state/dot-offline"/log.* && break
+    sleep 0.1
+  done
+  pkill -KILL -f "$host/.cache/dot-offline/run[.]"
+) &
+update box
+wait
+rm -f "$host/hang"
+_assert_exit 'an update that was killed fails' 1 "$code"
+rm -rf "$host/.local/share/own/tool"
+cp -R "$fixture/newer" "$host/.local/share/own/tool"
+update box
+_assert_contains 'the next run knows that it was cut off' 'tried again: the update was cut off' "$output"
+_assert_exit 'and completes it' 0 "$code"
+pack own/tool 2.0 "$fixture/new/tool"
+
+# This side is told to end while the host works.
+new_host
+touch "$host/hang"
+(
+  for _ in {1..600}; do
+    grep -qs hanging "$host/.local/state/dot-offline"/log.* && break
+    sleep 0.1
+  done
+  pkill -TERM -f "$command_path box"
+  sleep 1
+  rm "$host/hang"
+) &
+update box
+_assert_exit 'a polite kill ends the command' 130 "$code"
+_assert_contains 'it says that the update goes on' 'goes on by itself' "$output"
+_assert_contains 'and logs out' '-O exit' "$(tail -n 1 "$ssh_log")"
+wait
+for _ in {1..600}; do
+  [[ -n $(compgen -G "$host/.cache/dot-offline/run.*") ]] || break
+  sleep 0.1
+done
+update box
+_assert_eq 'the update did go on' 'box: nothing to do; waiting: jq' "$(last_line)"
+
+# A pull that was cut off by a full disk leaves this behind.
+new_host
+mkdir "$host/.dotfiles/rebase-merge"
+touch -d '1 hour ago' "$host/.dotfiles/rebase-merge"
+update box
+_assert_exit 'the remains of a pull are removed' 0 "$code"
+_assert_eq 'after that everything is new' "$new" "$(versions)"
+
+_test_summary
