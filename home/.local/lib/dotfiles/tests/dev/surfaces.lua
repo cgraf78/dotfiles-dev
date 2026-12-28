@@ -7,8 +7,18 @@ local task = vim.json.decode(table.concat(vim.fn.readfile(vim.env.SURFACES_TASK)
 local limit_ms = 30000
 -- A linter starts 100 ms after its file opens, and a server can report again later.
 local start_ms, quiet_ms = 400, 3000
--- config/format-limit.lua stops a formatter after 2.5 seconds.
-local slow_ms = 2400
+
+-- The setup stops a formatter after 2.5 seconds, and the file then stays as it was.
+-- This compares what the formatter writes, not how fast, and a busy host can need
+-- longer for every file. So the setup's own formatter gets more time here, and
+-- nvim-dev-test checks the limit itself.
+local format_ms = 20000
+local format_limit = require("config.format-limit")
+local wrap = format_limit.wrap
+format_limit.wrap = function(spec)
+  return wrap(spec, format_ms)
+end
+
 local result = { files = {} }
 
 -- Run `callback` later. An error in it would otherwise end in a wait for nothing.
@@ -79,20 +89,16 @@ local function has_expected(file)
   end)
 end
 
--- Save as the user does. A formatter that was too slow leaves the file as it was,
--- and the user saves again.
+-- Save as the user does. Returns how long it took, and an error.
 local function save(buf)
   vim.cmd.buffer(buf)
-  for _ = 1, 4 do
-    local start = vim.uv.now()
-    local ok, err = pcall(vim.cmd.write)
-    if not ok then
-      return tostring(err)
-    elseif vim.uv.now() - start < slow_ms then
-      return nil
-    end
+  local start = vim.uv.now()
+  local ok, err = pcall(vim.cmd.write)
+  local took = vim.uv.now() - start
+  if not ok then
+    return took, tostring(err)
   end
-  return "the formatter was too slow"
+  return took, took >= format_ms and "the formatter was too slow" or nil
 end
 
 local function finish()
@@ -104,8 +110,10 @@ local function finish()
       servers = #vim.lsp.get_clients({ bufnr = file.buf }),
     }
   end
+  -- conform.nvim's own limit has to be the later one, as in the setup.
+  require("conform").default_format_opts.timeout_ms = format_ms + 1000
   for index, file in ipairs(task.files) do
-    result.files[index].write_error = save(file.buf)
+    result.files[index].write_ms, result.files[index].write_error = save(file.buf)
   end
   vim.fn.writefile({ vim.json.encode(result) }, task.out)
   -- As the user does. From inside a callback, Neovim can end up waiting for a key when

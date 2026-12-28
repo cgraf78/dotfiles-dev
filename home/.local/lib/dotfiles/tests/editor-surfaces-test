@@ -121,6 +121,8 @@ cat "$work"/found.[0-9] | jq -s '{files: map(.files[])}' >"$work/found"
 
 _assert_eq "Neovim opens every file" "${#files[@]}" "$(jq '.files | length' "$work/found")"
 _assert_eq "Neovim saves every file" "" "$(jq -r '.files[] | select(.write_error) | "\(.path): \(.write_error)"' "$work/found")"
+# The user's setup stops a formatter after 2.5 seconds, so say it when one needed longer.
+jq -r '[.files[].write_ms] | max | select(. >= 2500) | "  NOTE: the slowest save took \(.) ms"' "$work/found"
 
 # One line per finding: path, line, source, code.
 jq -r --arg repo "$work/repo/" '
