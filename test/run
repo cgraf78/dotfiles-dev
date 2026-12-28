@@ -175,6 +175,14 @@ for command_name in "${required_commands[@]}"; do
   }
   ln -s "$command_path" "$controlled_bin/$command_name"
 done
+# Suites start through setpriv, so that no test can become root. Linux only: a
+# system without it runs them as before.
+for command_root in "${system_roots[@]}"; do
+  if [[ -x $command_root/setpriv && ! -d $command_root/setpriv ]]; then
+    ln -s "$command_root/setpriv" "$controlled_bin/setpriv"
+    break
+  fi
+done
 node_path=${CAPABILITY_TEST_NODE:-}
 if [[ -z $node_path ]]; then
   for command_root in "${system_roots[@]}"; do
