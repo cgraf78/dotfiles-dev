@@ -4701,11 +4701,11 @@
                       "description": "name of a daemon declared in [daemons]"
                     },
                     "stop": {
-                      "description": "stop the daemon when the run ends, if this run started it",
+                      "description": "stop the daemon after the last overlapping run, if started for automatic cleanup",
                       "oneOf": [
                         {
                           "type": "string",
-                          "description": "when the run ends, if this run started it",
+                          "description": "after the last overlapping run, if started for automatic cleanup",
                           "const": "after"
                         }
                       ]
@@ -4735,11 +4735,11 @@
                         "description": "name of a daemon declared in [daemons]"
                       },
                       "stop": {
-                        "description": "stop the daemon when the run ends, if this run started it",
+                        "description": "stop the daemon after the last overlapping run, if started for automatic cleanup",
                         "oneOf": [
                           {
                             "type": "string",
-                            "description": "when the run ends, if this run started it",
+                            "description": "after the last overlapping run, if started for automatic cleanup",
                             "const": "after"
                           }
                         ]
@@ -7950,6 +7950,62 @@
             },
             "required": [
               "run"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "file": {
+                "type": "string",
+                "description": "script relative to the resolved executable's directory, inside the tool installation. {shell} stands for bash, zsh, fish or powershell",
+                "pattern": ".*\\S.*"
+              },
+              "shells": {
+                "type": "array",
+                "description": "shells to load the script in, all four when omitted",
+                "items": {
+                  "type": "string",
+                  "description": "a shell mise registers completions in",
+                  "enum": [
+                    "bash",
+                    "zsh",
+                    "fish",
+                    "powershell"
+                  ]
+                },
+                "minItems": 1,
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "file"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "files": {
+                "type": "object",
+                "description": "scripts by shell, each relative to the resolved executable's directory inside the tool installation",
+                "additionalProperties": {
+                  "type": "string",
+                  "pattern": ".*\\S.*"
+                },
+                "minProperties": 1,
+                "propertyNames": {
+                  "enum": [
+                    "bash",
+                    "zsh",
+                    "fish",
+                    "powershell"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "files"
             ]
           }
         ]
