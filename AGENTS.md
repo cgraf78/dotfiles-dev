@@ -76,7 +76,10 @@ the matching `grep -Fx` line in `test/workflow-test`.
   cgraf78/actions at the locked SHA. The same command refreshes `test/lib/*`;
   change those files in actions, never here.
 - `home/.local/share/checkrun/schemas/` is refreshed by a daily bot PR, and
-  `home/.config/mise/mise.lock` by a weekly one. Don't hand-edit either.
+  `home/.config/mise/mise.lock` by a weekly one. Don't hand-edit either. The
+  weekly one takes only releases that are at least seven days old; for an urgent
+  security fix run `gh workflow run update-mise-lock.yml -f take_now=TOOL` with
+  its name in `home/.config/mise/config.toml`.
 - `test/workflow-test` pins exact lines of `test.yml` (name, cron, profiles,
   `setup: none`, provider checkouts, pinned yq/Neovim/watchexec URLs and
   hashes), both gitleaks commands in `README.md`, the LICENSE and
