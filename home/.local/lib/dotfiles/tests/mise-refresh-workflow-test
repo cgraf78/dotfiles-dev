@@ -42,6 +42,10 @@ _assert_contains "Mise refresh: config path is explicit" \
   'mise_config_file: home/.config/mise/config.toml' "$content"
 _assert_contains "Mise refresh: lock path is explicit" \
   'mise_lock_file: home/.config/mise/mise.lock' "$content"
+_assert_contains "Mise refresh: an urgent fix can be named by hand" \
+  $'  workflow_dispatch:\n    inputs:\n      take_now:' "$content"
+_assert_contains "Mise refresh: the urgent fix is passed on" \
+  'take_now: ${{ inputs.take_now }}' "$content"
 _assert_contains "Mise refresh: repository-specific automation key is required" \
   'deploy_key: ${{ secrets.DOTFILES_DEV_MAINTENANCE_DEPLOY_KEY }}' "$content"
 _assert_not_contains "Mise refresh: source-repository secret name is absent" \
