@@ -1611,6 +1611,36 @@ JSON
     _assert_eq "vscode tracked remote config: converged rerun leaves settings.json untouched" \
       "$vscode_tracked_remote_identity" "$(stat -c '%i:%Y' "$vscode_tracked_remote_cfg/settings.json" 2>/dev/null ||
         stat -f '%i:%m' "$vscode_tracked_remote_cfg/settings.json")"
+
+    # Remote settings that cannot be merged are named. Readable ones never are:
+    # then something else failed, and this advice would mislead.
+    # shellcheck disable=SC2016 # The inner shell expands fixture env variables.
+    vscode_explain_remote='
+      . "$REAL_HOME/.local/lib/dotfiles/tests/dev/load-merge-api.sh"
+      # shellcheck source=/dev/null
+      . "$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/vscode.sh"
+      dir=$HOME/.vscode-remote/data/Machine
+      case $1 in
+        explain) _vscode_explain_unmergeable "$dir/settings.json" ;;
+        merge) _merge_vscode_remote_settings_tracked "$dir" ;;
+      esac'
+    _assert_eq "vscode explain: a readable file is not blamed" "" \
+      "$(HOME="$vscode_tracked_remote_home" REAL_HOME="$REAL_HOME" DOT_TEST=1 \
+        bash -c "$vscode_explain_remote" _ explain 2>&1)"
+    if ((EUID != 0)); then
+      chmod 000 "$vscode_tracked_remote_cfg/settings.json"
+      _assert_contains "vscode explain: a missing permission is named as such" \
+        "no permission to read $vscode_tracked_remote_cfg/settings.json" \
+        "$(HOME="$vscode_tracked_remote_home" REAL_HOME="$REAL_HOME" DOT_TEST=1 \
+          bash -c "$vscode_explain_remote" _ explain 2>&1)"
+      chmod 600 "$vscode_tracked_remote_cfg/settings.json"
+    fi
+    printf '{\n  "my.own": 1, // why\n}\n' >"$vscode_tracked_remote_cfg/settings.json"
+    _assert_contains "vscode tracked remote config: an unreadable file is named" \
+      "cannot read $vscode_tracked_remote_cfg/settings.json" \
+      "$(HOME="$vscode_tracked_remote_home" REAL_HOME="$REAL_HOME" DOT_TEST=1 \
+        XDG_STATE_HOME="$vscode_tracked_remote_home/.local/state" \
+        bash -c "$vscode_explain_remote" _ merge 2>&1)"
   else
     echo "  SKIP: VS Code merge hook unit assertions (jq unavailable)"
   fi

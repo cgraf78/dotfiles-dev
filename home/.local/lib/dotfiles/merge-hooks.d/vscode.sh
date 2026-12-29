@@ -290,9 +290,12 @@ _merge_vscode_settings() {
 
   # Merge: local settings * dotfiles settings (recursive merge, dotfiles win).
   # Using * instead of + keeps local-only nested keys in objects like
-  # "[python]". commandsToSkipShell is VS Code's additive command policy, so
-  # preserve unrelated local/Settings Sync entries while letting each managed
-  # entry replace its positive or negative counterpart by command id.
+  # "[python]". commandsToSkipShell and ignoredSettings are VS Code's additive
+  # policies ("-name" takes a default away), so preserve unrelated local or
+  # Settings Sync entries while letting each managed entry replace its positive
+  # or negative counterpart by name. Replacing ignoredSettings would start to
+  # sync a setting that the user had excluded. A list added here also needs its
+  # identity in lib/profile-state.py, or its managed entries cannot be retired.
   #
   # Both inputs stream straight from the comment stripper: this runs once per
   # settings layer, and normalizing each side into a temporary file first cost
@@ -303,28 +306,26 @@ _merge_vscode_settings() {
   if ! jq -n --indent 4 --sort-keys --slurpfile s <(_strip_jsonc "$src") \
     --slurpfile d <(_strip_jsonc "$dst") \
     '
-    def valid_command_list:
+    def valid_name_list:
       type == "array" and all(.[]; type == "string");
-    def command_id:
+    def entry_name:
       if startswith("-") then .[1:] else . end;
-    def merge_command_policy($local; $managed):
+    def merge_name_list($local; $managed):
       reduce $managed[] as $entry (
-        ($local | if valid_command_list then . else [] end);
-        [.[] | select(command_id != ($entry | command_id))] + [$entry]
+        ($local | if valid_name_list then . else [] end);
+        [.[] | select(entry_name != ($entry | entry_name))] + [$entry]
       );
 
-    ($d[0] * $s[0]) as $merged
-    | if (
-        $s[0] | has("terminal.integrated.commandsToSkipShell")
-        and (."terminal.integrated.commandsToSkipShell" | valid_command_list)
-      )
-      then $merged
-        | ."terminal.integrated.commandsToSkipShell" = merge_command_policy(
-            $d[0]."terminal.integrated.commandsToSkipShell";
-            $s[0]."terminal.integrated.commandsToSkipShell"
-          )
-      else $merged
+    reduce (
+      "terminal.integrated.commandsToSkipShell",
+      "settingsSync.ignoredSettings"
+    ) as $key (
+      $d[0] * $s[0];
+      if $s[0] | has($key) and (.[$key] | valid_name_list)
+      then .[$key] = merge_name_list($d[0][$key]; $s[0][$key])
+      else .
       end
+    )
     ' >"$out"; then
     dot_hook_warn "    warning: settings merge failed for $(basename "$(dirname "$(dirname "$dst")")")"
     rm -f "$out"
@@ -334,12 +335,23 @@ _merge_vscode_settings() {
   fi
 }
 
+# Without Checkrun its settings are withdrawn, so a Checkrun that is installed
+# but fails must not look like a missing one: that would silently strip the
+# formatters, file associations and schemas from every editor. Status 126 and 127
+# mean that it could not start at all, which counts as missing.
 _vscode_checkrun_capabilities() {
-  local out="$1"
+  local out="$1" rc=0
 
   printf '{}\n' >"$out"
   command -v checkrun >/dev/null 2>&1 || return 0
-  checkrun capabilities --json >"$out" 2>/dev/null || printf '{}\n' >"$out"
+  checkrun capabilities --json >"$out" 2>/dev/null || rc=$?
+  if ((rc == 126 || rc == 127)); then
+    printf '{}\n' >"$out"
+    return 0
+  fi
+  ((rc == 0)) && jq -e '.filetypes | type == "object"' "$out" >/dev/null 2>&1 && return 0
+  dot_hook_warn "    warning: checkrun capabilities --json failed — VS Code keeps its current settings and keybindings"
+  return 1
 }
 
 _vscode_checkrun_schema_config() {
@@ -352,7 +364,11 @@ _vscode_checkrun_schema_config() {
       # Checkrun owns schema association matching for hooks, CLI diagnostics,
       # and editors. Project that public LSP surface into VS Code settings here
       # rather than duplicating schema globs in dotfiles.
-      python3 "$schema_policy" --lsp-schemas --editor-sources >"$out" 2>/dev/null || printf '{}\n' >"$out"
+      if ! python3 "$schema_policy" --lsp-schemas --editor-sources >"$out" 2>/dev/null ||
+        ! jq -e 'type == "object"' "$out" >/dev/null 2>&1; then
+        dot_hook_warn "    warning: Checkrun's schema list failed — VS Code keeps its current settings and keybindings"
+        return 1
+      fi
     fi
   fi
 }
@@ -360,20 +376,37 @@ _vscode_checkrun_schema_config() {
 # Resolve one Checkrun projection (`capabilities` or `schemas`) into REPLY.
 # Each projection launches Python and is fixed for the life of one merge, so
 # merge() provides `_vscode_checkrun_memo` (a private directory) and the
-# signature plus every config variant share one result. Outside merge() there
-# is no memo and callers project directly.
+# signature plus every config variant share one result, a failure included, so
+# it is reported once. Outside merge() there is no memo and callers project
+# directly. Returns 1 without a memo and 3 when Checkrun failed.
 _vscode_checkrun_projection() {
   local kind=$1 out
   [[ -n ${_vscode_checkrun_memo:-} && -d $_vscode_checkrun_memo ]] || return 1
   out=$_vscode_checkrun_memo/$kind.json
+  [[ ! -e $out.failed ]] || return 3
   if [[ ! -f $out ]]; then
     case $kind in
       capabilities) _vscode_checkrun_capabilities "$out" ;;
       schemas) _vscode_checkrun_schema_config "$out" ;;
       *) return 2 ;;
-    esac
+    esac || {
+      : >"$out.failed"
+      return 3
+    }
   fi
   REPLY=$out
+}
+
+# Write one Checkrun projection to $2, from the memo where there is one.
+_vscode_checkrun_read() {
+  local kind=$1 out=$2 rc=0
+  _vscode_checkrun_projection "$kind" || rc=$?
+  case $rc/$kind in
+    0/*) cp "$REPLY" "$out" ;;
+    1/capabilities) _vscode_checkrun_capabilities "$out" ;;
+    1/schemas) _vscode_checkrun_schema_config "$out" ;;
+    *) return 1 ;;
+  esac
 }
 
 _vscode_write_checkrun_settings() {
@@ -483,19 +516,17 @@ _vscode_checkrun_settings() {
   schemas=$(mktemp)
   tmp=$(mktemp)
 
-  if _vscode_checkrun_projection capabilities; then
-    cp "$REPLY" "$cap" || printf '{}\n' >"$cap"
-  else
-    _vscode_checkrun_capabilities "$cap"
+  if ! _vscode_checkrun_read capabilities "$cap"; then
+    rm -f "$cap" "$schemas" "$tmp"
+    return 1
   fi
   if ! jq -e '.filetypes | type == "object"' "$cap" >/dev/null 2>&1; then
     rm -f "$cap" "$schemas" "$tmp"
     return 0
   fi
-  if _vscode_checkrun_projection schemas; then
-    cp "$REPLY" "$schemas" || printf '{}\n' >"$schemas"
-  else
-    _vscode_checkrun_schema_config "$schemas"
+  if ! _vscode_checkrun_read schemas "$schemas"; then
+    rm -f "$cap" "$schemas" "$tmp"
+    return 1
   fi
 
   local rc=0
@@ -941,6 +972,20 @@ _vscode_commit_tracked() {
   fi
 }
 
+# Say why the live file $1 cannot be merged. Only called after a failure, so a
+# normal update pays nothing for it. It stays silent when the file holds valid
+# JSON: then something else failed, and this advice would mislead.
+_vscode_explain_unmergeable() {
+  local file=$1
+  if [[ -L $file ]]; then
+    dot_hook_warn "    warning: $file is a symlink — it is left alone and not updated"
+  elif [[ -e $file && ! -r $file ]]; then
+    dot_hook_warn "    warning: no permission to read $file — it is left alone and not updated"
+  elif [[ -s $file ]] && ! _strip_jsonc "$file" | jq -e -s 'length == 1' >/dev/null 2>&1; then
+    dot_hook_warn "    warning: cannot read $file — it is left alone and not updated. A comment behind a value, a /* */ comment or a comma before a closing bracket has to go; // comments need a line of their own"
+  fi
+}
+
 _merge_vscode_config_tracked() {
   local cfg_dir=$1 opts=${2:-} managed_dir publisher keybinding_source
   local baseline work
@@ -973,6 +1018,7 @@ _merge_vscode_config_tracked() {
   # baseline first made VS Code's restart prompt fire on every run.
   if ! dev_profile_state_begin vscode-settings jsonc \
     "$cfg_dir/settings.json" "$managed_dir/settings.json" "$publisher" deferred; then
+    _vscode_explain_unmergeable "$cfg_dir/settings.json"
     _dev_profile_state_tempdir_remove "$managed_dir" || true
     return 1
   fi
@@ -995,6 +1041,7 @@ _merge_vscode_config_tracked() {
 
   if ! dev_profile_state_begin vscode-keybindings jsonc \
     "$cfg_dir/keybindings.json" "$managed_dir/keybindings.json" "$publisher" deferred; then
+    _vscode_explain_unmergeable "$cfg_dir/keybindings.json"
     _dev_profile_state_tempdir_remove "$managed_dir" || true
     return 1
   fi
@@ -1450,6 +1497,7 @@ _merge_vscode_remote_settings_tracked() {
   # managed-stripped intermediate state (see _merge_vscode_config_tracked).
   if ! dev_profile_state_begin vscode-settings jsonc \
     "$destination" "$managed_dir/settings.json" "$publisher" deferred; then
+    _vscode_explain_unmergeable "$destination"
     _dev_profile_state_tempdir_remove "$managed_dir" || true
     return 1
   fi
