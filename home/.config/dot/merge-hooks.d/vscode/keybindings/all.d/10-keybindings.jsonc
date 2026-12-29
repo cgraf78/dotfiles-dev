@@ -26,7 +26,8 @@
     "when": "editorFocus && findInputFocussed"
   },
 
-  // Terminal stuff
+  // Terminal stuff. These two need a terminal, hidden or not. Without one, VS
+  // Code's own Ctrl+backtick below them opens the first.
   {
     "key": "ctrl+`",
     "command": "workbench.action.terminal.focus",
@@ -36,11 +37,6 @@
     "key": "ctrl+`",
     "command": "workbench.action.focusActiveEditorGroup",
     "when": "terminalFocus && terminalIsOpen && !termnav.nvimFocused"
-  },
-  {
-    "key": "ctrl+`",
-    "command": "-workbench.action.terminal.toggleTerminal",
-    "when": "terminal.active"
   },
   {
     "key": "ctrl+shift+`",

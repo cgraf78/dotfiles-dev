@@ -292,6 +292,10 @@ KEYS
           "$(jq '[.[] | select(.key == "shift+cmd+b" or .key == "alt+space")] | length' \
             "$keybindings_file")"
       fi
+      _assert_eq "vscode $platform: Ctrl+backtick keeps the default that opens the first terminal" \
+        "0" \
+        "$(jq '[.[] | select(.command == "-workbench.action.terminal.toggleTerminal")] | length' \
+          "$keybindings_file")"
       _assert_eq "vscode $platform terminal: tmux prefix has no focus-only duplicate" \
         "0" \
         "$(jq '[.[] | select(
