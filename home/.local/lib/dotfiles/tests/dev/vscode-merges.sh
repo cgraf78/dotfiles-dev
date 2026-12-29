@@ -57,6 +57,10 @@ KEYS
     _assert_vscode_find_enter_keybinding() {
       local keybindings_file="$1" platform="$2"
 
+      _assert_eq "vscode $platform: F8 is the next change in a diff and keeps its default elsewhere" \
+        '[["workbench.action.compareEditor.nextChange","textCompareEditorVisible"]]' \
+        "$(jq -c 'map(select(.key == "f8") | [.command, .when])' "$keybindings_file")"
+
       _assert_eq "vscode $platform find box: Enter returns to the text with a built-in command" \
         '["-editor.action.nextMatchFindAction","workbench.action.focusActiveEditorGroup"]' \
         "$(jq -c 'map(select(.key == "enter") | .command) | sort' "$keybindings_file")"
