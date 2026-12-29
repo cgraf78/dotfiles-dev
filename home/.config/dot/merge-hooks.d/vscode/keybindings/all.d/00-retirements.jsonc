@@ -506,6 +506,19 @@
     "dotfiles.retire": true
   },
 
+  // Ctrl+Left stops on macOS where it stops on Linux.
+  {
+    "key": "ctrl+left",
+    "command": "cursorWordStartLeft",
+    "when": "textInputFocus",
+    "dotfiles.retire": true
+  },
+  {
+    "key": "ctrl+shift+left",
+    "command": "cursorWordStartLeftSelect",
+    "when": "textInputFocus",
+    "dotfiles.retire": true
+  },
   // Ctrl+backslash is now terminal-native so tmux can restore its local
   // previous-pane behavior even when the Termnav focus sensor is unavailable.
   // Retire the narrower generation before installing the common route.

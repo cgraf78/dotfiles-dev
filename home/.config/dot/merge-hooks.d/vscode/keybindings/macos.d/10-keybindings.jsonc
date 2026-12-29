@@ -44,7 +44,7 @@
   // where `editorTextFocus` is false.
   {
     "key": "ctrl+left",
-    "command": "cursorWordStartLeft",
+    "command": "cursorWordLeft",
     "when": "textInputFocus"
   },
   {
@@ -54,7 +54,7 @@
   },
   {
     "key": "ctrl+shift+left",
-    "command": "cursorWordStartLeftSelect",
+    "command": "cursorWordLeftSelect",
     "when": "textInputFocus"
   },
   {

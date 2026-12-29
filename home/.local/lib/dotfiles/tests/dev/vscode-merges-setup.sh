@@ -236,6 +236,7 @@ _add_vscode_pre_focus_keybindings() {
                 "command": "cursorWordStartLeft",
                 "when": "editorTextFocus"
               },
+              {"key": "ctrl+left", "command": "cursorWordStartLeft", "when": "textInputFocus"},
               {
                 "key": "ctrl+shift+down",
                 "command": "cursorDownSelect",
