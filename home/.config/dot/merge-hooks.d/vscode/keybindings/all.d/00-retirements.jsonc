@@ -101,6 +101,50 @@
     "dotfiles.retire": true
   },
 
+  // macOS Ctrl+I/O/S/T/X/Y now reach every program in the terminal, not only
+  // Neovim.
+  {
+    "key": "cmd+i",
+    "command": "workbench.action.terminal.sendSequence",
+    "args": { "text": "\u0009" },
+    "when": "terminalFocus && termnav.nvimFocused",
+    "dotfiles.retire": true
+  },
+  {
+    "key": "cmd+o",
+    "command": "workbench.action.terminal.sendSequence",
+    "args": { "text": "\u000f" },
+    "when": "terminalFocus && termnav.nvimFocused",
+    "dotfiles.retire": true
+  },
+  {
+    "key": "cmd+s",
+    "command": "workbench.action.terminal.sendSequence",
+    "args": { "text": "\u0013" },
+    "when": "terminalFocus && termnav.nvimFocused",
+    "dotfiles.retire": true
+  },
+  {
+    "key": "cmd+t",
+    "command": "workbench.action.terminal.sendSequence",
+    "args": { "text": "\u0014" },
+    "when": "terminalFocus && termnav.nvimFocused",
+    "dotfiles.retire": true
+  },
+  {
+    "key": "cmd+x",
+    "command": "workbench.action.terminal.sendSequence",
+    "args": { "text": "\u0018" },
+    "when": "terminalFocus && termnav.nvimFocused",
+    "dotfiles.retire": true
+  },
+  {
+    "key": "cmd+y",
+    "command": "workbench.action.terminal.sendSequence",
+    "args": { "text": "\u0019" },
+    "when": "terminalFocus && termnav.nvimFocused",
+    "dotfiles.retire": true
+  },
   // Native editor defaults remain untouched outside terminal focus. Tab
   // transport changed generations several times, so every superseded exact
   // form stays here even when a later policy deliberately revives an older

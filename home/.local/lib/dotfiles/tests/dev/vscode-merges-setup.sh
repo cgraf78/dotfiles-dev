@@ -228,6 +228,7 @@ _add_vscode_pre_focus_keybindings() {
         ] + (
           if $platform == "macOS" then
             [
+              {"key": "cmd+s", "command": "workbench.action.terminal.sendSequence", "args": {"text": "\u0013"}, "when": "terminalFocus && termnav.nvimFocused"},
               {
                 "key": "ctrl+left",
                 "command": "cursorWordStartLeft",
