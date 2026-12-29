@@ -547,6 +547,9 @@
         "model_speeds": {
           "type": "boolean"
         },
+        "tool_updates": {
+          "type": "boolean"
+        },
         "full_codemode": {
           "type": "boolean"
         },
@@ -563,9 +566,6 @@
           "type": "boolean"
         },
         "project_overlay": {
-          "type": "boolean"
-        },
-        "opencode_api": {
           "type": "boolean"
         },
         "sqlite_fts": {
@@ -586,10 +586,10 @@
         "mcp_apps": {
           "type": "boolean"
         },
-        "no_project": {
+        "sidebar_multi_select": {
           "type": "boolean"
         },
-        "sidebar_multi_select": {
+        "side_threads": {
           "type": "boolean"
         },
         "video_generate": {
@@ -2616,6 +2616,14 @@
         }
       ]
     },
+    "Model.ToolUpdate": {
+      "type": "string",
+      "enum": [
+        "add",
+        "remove",
+        "replace"
+      ]
+    },
     "Model.Compatibility": {
       "type": "object",
       "properties": {
@@ -2654,6 +2662,12 @@
         },
         "supportsSystemUpdates": {
           "type": "boolean"
+        },
+        "supportsToolUpdates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Model.ToolUpdate"
+          }
         },
         "mediaInput": {
           "$ref": "#/$defs/Model.MediaInput"
