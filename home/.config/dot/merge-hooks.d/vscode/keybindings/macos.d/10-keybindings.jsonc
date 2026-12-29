@@ -96,6 +96,41 @@
     "when": "textInputFocus"
   },
 
+  // Karabiner leaves these raw, so macOS ran its Emacs-style text keys here (or
+  // nothing) where Linux and Windows run a VS Code command. Editors only:
+  // `editorTextFocus` is false in the find box, the commit box, lists and the
+  // terminal, and an open suggestion list keeps its keys.
+  {
+    "key": "ctrl+d",
+    "command": "editor.action.addSelectionToNextFindMatch",
+    "when": "editorTextFocus && !suggestWidgetVisible"
+  },
+  {
+    "key": "ctrl+h",
+    "command": "editor.action.startFindReplaceAction",
+    "when": "editorTextFocus && !suggestWidgetVisible"
+  },
+  {
+    "key": "ctrl+.",
+    "command": "editor.action.quickFix",
+    "when": "editorHasCodeActionsProvider && !editorReadonly && editorTextFocus && !suggestWidgetVisible"
+  },
+  {
+    "key": "ctrl+e",
+    "command": "workbench.action.quickOpen",
+    "when": "editorTextFocus && !suggestWidgetVisible"
+  },
+  {
+    "key": "ctrl+shift+e",
+    "command": "workbench.view.explorer",
+    "when": "editorTextFocus && !suggestWidgetVisible"
+  },
+  {
+    "key": "ctrl+shift+m",
+    "command": "workbench.actions.view.problems",
+    "when": "editorTextFocus && !suggestWidgetVisible"
+  },
+
   // Cmd+R → Ctrl+R in terminal (bash reverse-search)
   {
     "key": "cmd+r",

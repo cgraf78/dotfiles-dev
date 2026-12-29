@@ -202,6 +202,26 @@ KEYS
         ' "$keybindings_file")"
     }
 
+    # The Linux meaning of these keys, but only in the text of an editor.
+    _assert_vscode_macos_editor_ctrl_keybindings() {
+      local keybindings_file="$1" key command when
+
+      while read -r key command when; do
+        _assert_eq "vscode mac editor: $key runs $command and nothing outside the text" \
+          "[[\"$command\",\"$when\"]]" \
+          "$(jq -c --arg key "$key" \
+            'map(select(.key == $key and (.when | contains("terminalFocus") | not))
+              | [.command, .when])' "$keybindings_file")"
+      done <<'KEYS'
+ctrl+d editor.action.addSelectionToNextFindMatch editorTextFocus && !suggestWidgetVisible
+ctrl+h editor.action.startFindReplaceAction editorTextFocus && !suggestWidgetVisible
+ctrl+. editor.action.quickFix editorHasCodeActionsProvider && !editorReadonly && editorTextFocus && !suggestWidgetVisible
+ctrl+e workbench.action.quickOpen editorTextFocus && !suggestWidgetVisible
+ctrl+shift+e workbench.view.explorer editorTextFocus && !suggestWidgetVisible
+ctrl+shift+m workbench.actions.view.problems editorTextFocus && !suggestWidgetVisible
+KEYS
+    }
+
     _assert_vscode_macos_pane_move_keybindings() {
       local keybindings_file="$1"
 
@@ -1229,6 +1249,7 @@ JSON
     _assert_vscode_focus_keybinding_migration "$vscode_mac_keybindings" "macOS"
     _assert_vscode_macos_ctrl_cursor_keybindings "$vscode_mac_keybindings"
     _assert_vscode_macos_karabiner_terminal_keybindings "$vscode_mac_keybindings"
+    _assert_vscode_macos_editor_ctrl_keybindings "$vscode_mac_keybindings"
     _assert_vscode_terminal_clipboard_keybindings "$vscode_mac_keybindings" "macOS"
     _assert_vscode_focus_fallback_keybindings "$vscode_mac_keybindings" "macOS"
     _assert_vscode_find_enter_keybinding "$vscode_mac_keybindings" "macOS"
