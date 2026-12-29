@@ -39,9 +39,9 @@ dot_dev_vscode_merges_test() {
             'map(select(.key == $key and (.command | startswith("cursor"))))' \
             "$keybindings_file")"
       done <<'KEYS'
-ctrl+left cursorWordStartLeft
+ctrl+left cursorWordLeft
 ctrl+right cursorWordEndRight
-ctrl+shift+left cursorWordStartLeftSelect
+ctrl+shift+left cursorWordLeftSelect
 ctrl+shift+right cursorWordEndRightSelect
 ctrl+shift+up cursorUpSelect
 ctrl+shift+down cursorDownSelect
