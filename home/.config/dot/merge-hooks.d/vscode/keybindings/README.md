@@ -195,6 +195,9 @@ the terminal. Karabiner turns physical `Ctrl-Shift-B` into Cmd+Shift+B, so a
 macOS route sends the same CSI-u chord under `terminalFocus`; editors keep the
 build task. Other translated VSCode-style chords override the host only while
 `termnav.nvimFocused` is true.
+Karabiner does not translate `Ctrl-D/E/H`, `Ctrl-.`, `Ctrl-Shift-E` and
+`Ctrl-Shift-M`. In the text of an editor a macOS route gives them the command
+they have on Linux; everywhere else they keep their macOS meaning.
 Option+Space is macOS client behavior rather than a Karabiner translation:
 with `terminal.integrated.macOptionIsMeta` at its default (off), macOS types a
 no-break space for it. A macOS route sends `ESC` space under `terminalFocus`,
