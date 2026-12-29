@@ -73,11 +73,17 @@ KEYS
             [
               {key: "cmd+a", text: "\u0001"},
               {key: "cmd+b", text: "\u0002"},
+              {key: "cmd+i", text: "\u0009"},
               {key: "cmd+l", text: "\u000c"},
               {key: "cmd+n", text: "\u000e"},
+              {key: "cmd+o", text: "\u000f"},
               {key: "cmd+r", text: "\u0012"},
+              {key: "cmd+s", text: "\u0013"},
+              {key: "cmd+t", text: "\u0014"},
               {key: "cmd+u", text: "\u0015"},
               {key: "cmd+w", text: "\u0017"},
+              {key: "cmd+x", text: "\u0018"},
+              {key: "cmd+y", text: "\u0019"},
               {key: "cmd+z", text: "\u001a"}
             ][]
           )
@@ -134,7 +140,7 @@ KEYS
       _assert_eq "vscode mac terminal: Cmd+P reaches nvim after Karabiner translates Ctrl+P" \
         "1" \
         "$(jq '[.[] | select(.key == "cmd+p" and .command == "workbench.action.terminal.sendSequence" and .when == "terminalFocus && termnav.nvimFocused" and .args.text == "\u0010")] | length' "$keybindings_file")"
-      _assert_eq "vscode mac terminal: every Karabiner-translated Ctrl letter reaches focused nvim" \
+      _assert_eq "vscode mac terminal: Ctrl letters that VS Code keeps in shells reach focused nvim" \
         '[]' \
         "$(jq -c '[
           . as $bindings
@@ -142,14 +148,8 @@ KEYS
             [
               {key: "cmd+f", text: "\u0006"},
               {key: "cmd+g", text: "\u0007"},
-              {key: "cmd+i", text: "\u0009"},
-              {key: "cmd+o", text: "\u000f"},
               {key: "cmd+p", text: "\u0010"},
-              {key: "cmd+s", text: "\u0013"},
-              {key: "cmd+t", text: "\u0014"},
-              {key: "cmd+v", text: "\u0016"},
-              {key: "cmd+x", text: "\u0018"},
-              {key: "cmd+y", text: "\u0019"}
+              {key: "cmd+v", text: "\u0016"}
             ][]
           )
           | . as $wanted

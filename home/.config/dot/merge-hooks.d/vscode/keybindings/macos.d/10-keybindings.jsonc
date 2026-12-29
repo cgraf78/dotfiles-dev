@@ -299,17 +299,19 @@
     "args": { "text": "\u0007" },
     "when": "terminalFocus && termnav.nvimFocused"
   },
+  // I, O, S, T, X and Y belong to the program in the terminal, as on Linux and
+  // in WezTerm. Without this, VS Code saves its own file on physical Ctrl+S.
   {
     "key": "cmd+i",
     "command": "workbench.action.terminal.sendSequence",
     "args": { "text": "\u0009" },
-    "when": "terminalFocus && termnav.nvimFocused"
+    "when": "terminalFocus"
   },
   {
     "key": "cmd+o",
     "command": "workbench.action.terminal.sendSequence",
     "args": { "text": "\u000f" },
-    "when": "terminalFocus && termnav.nvimFocused"
+    "when": "terminalFocus"
   },
   {
     "key": "cmd+p",
@@ -321,13 +323,13 @@
     "key": "cmd+s",
     "command": "workbench.action.terminal.sendSequence",
     "args": { "text": "\u0013" },
-    "when": "terminalFocus && termnav.nvimFocused"
+    "when": "terminalFocus"
   },
   {
     "key": "cmd+t",
     "command": "workbench.action.terminal.sendSequence",
     "args": { "text": "\u0014" },
-    "when": "terminalFocus && termnav.nvimFocused"
+    "when": "terminalFocus"
   },
   {
     "key": "cmd+v",
@@ -339,13 +341,13 @@
     "key": "cmd+x",
     "command": "workbench.action.terminal.sendSequence",
     "args": { "text": "\u0018" },
-    "when": "terminalFocus && termnav.nvimFocused"
+    "when": "terminalFocus"
   },
   {
     "key": "cmd+y",
     "command": "workbench.action.terminal.sendSequence",
     "args": { "text": "\u0019" },
-    "when": "terminalFocus && termnav.nvimFocused"
+    "when": "terminalFocus"
   },
   // Karabiner translates physical Ctrl+/ to Cmd+/. Restore the conventional
   // terminal Ctrl-_ byte under terminal focus; editor Cmd+/ remains native.

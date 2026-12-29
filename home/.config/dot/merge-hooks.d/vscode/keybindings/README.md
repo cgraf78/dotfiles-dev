@@ -184,8 +184,11 @@ tabs.
 On macOS, Karabiner remains the only modifier-remapping layer. The macOS VS
 Code bindings route the Cmd chord that Karabiner already produced, while using
 the same ownership classification as common policy. Terminal controls that
-shells and tmux must always receive (`Ctrl-A/B/L/N/R/U/W/Z` and `Ctrl-/`) are
-sent under `terminalFocus` without depending on Termnav. In particular,
+shells and tmux must always receive (`Ctrl-A/B/I/L/N/O/R/S/T/U/W/X/Y/Z` and
+`Ctrl-/`) are sent under `terminalFocus` without depending on Termnav. The
+physical Cmd key with the same letter goes to the program too, because VS Code
+cannot tell the two apart after Karabiner. `Ctrl-P`, `Ctrl-F` and `Ctrl-G` stay
+with VS Code outside Neovim. In particular,
 physical `Ctrl-B` reaches tmux as C0 byte `0x02`, physical `Ctrl-/` reaches the
 pty as `0x1f`, and the corresponding native Cmd shortcuts remain active outside
 the terminal. Karabiner turns physical `Ctrl-Shift-B` into Cmd+Shift+B, so a
