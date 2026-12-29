@@ -194,6 +194,18 @@ dot_dev_vscode_merges_providers_test() {
       '["https://example.invalid/compose-v2.schema.json"]' \
       "$(jq -c '.["yaml.schemas"] | keys' "$vscode_server_only_settings")"
 
+    vscode_server_roots_home=$(_tmpdir)
+    mkdir "$vscode_server_roots_home"/.{vscode-server,vscode-server-insiders,vscode-remote,cursor-server}
+    # shellcheck disable=SC2016 # The inner shell expands REAL_HOME from env.
+    _assert_eq "vscode remote settings: every kind of server gets this host's settings" \
+      ".vscode-server .vscode-server-insiders .vscode-remote .cursor-server" \
+      "$(env HOME="$vscode_server_roots_home" REAL_HOME="$REAL_HOME" bash -c '
+        . "$REAL_HOME/.local/lib/dotfiles/tests/dev/load-merge-api.sh"
+        # shellcheck source=/dev/null
+        . "$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/vscode.sh"
+        _vscode_remote_settings_dirs' |
+        sed "s|^$vscode_server_roots_home/||; s|/data/Machine\$||" | paste -sd " " -)"
+
     vscode_inaccessible_remote_home=$(_tmpdir)
     mkdir -p "$vscode_inaccessible_remote_home/.cursor-server"
     if ((EUID == 0)); then

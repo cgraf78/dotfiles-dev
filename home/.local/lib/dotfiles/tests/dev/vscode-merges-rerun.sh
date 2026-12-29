@@ -346,6 +346,95 @@ dot_dev_vscode_merges_rerun_test() {
         and .when == "terminalFocus && termnav.nvimFocused"
       )] | length' \
         "$vscode_variant_failure_home/succeeding/User/keybindings.json")"
+
+    # A Checkrun that is installed but fails is not a missing Checkrun: its
+    # formatters, associations and schemas must stay, and the update must say so.
+    DOT_FORCE=1 _dev_vscode_fixture_merge >/dev/null 2>&1
+    vscode_checkrun_failure_before=$(<"$vscode_settings_path")
+    _assert_eq "vscode checkrun failure: the fixture has formatters and schemas to lose" \
+      'true' "$(jq '(.["[shellscript]"]["editor.formatOnSave"] == true) and has("json.schemas")' \
+        "$vscode_settings_path")"
+    cp "$vscode_bin/checkrun" "$vscode_home/checkrun.good"
+    cp "$vscode_home/checkrun-schema-policy.py" "$vscode_home/policy.good"
+    for vscode_checkrun_failure in exit-1 no-filetypes not-json schema-list; do
+      case $vscode_checkrun_failure in
+        exit-1) printf '#!/bin/sh\nexit 1\n' >"$vscode_bin/checkrun" ;;
+        no-filetypes) printf '#!/bin/sh\necho "{}"\n' >"$vscode_bin/checkrun" ;;
+        not-json) printf '#!/bin/sh\necho broken\n' >"$vscode_bin/checkrun" ;;
+        schema-list) printf 'raise SystemExit(1)\n' >"$vscode_home/checkrun-schema-policy.py" ;;
+      esac
+      vscode_checkrun_failure_output=$(_dev_vscode_fixture_merge 2>&1)
+      _assert_exit "vscode checkrun failure, $vscode_checkrun_failure: is reported" 1 $?
+      _assert_eq "vscode checkrun failure, $vscode_checkrun_failure: says once why" "1" \
+        "$(grep -c 'failed — VS Code keeps' <<<"$vscode_checkrun_failure_output")"
+      _assert_file_content "vscode checkrun failure, $vscode_checkrun_failure: settings stay" \
+        "$vscode_checkrun_failure_before" "$vscode_settings_path"
+      cp "$vscode_home/checkrun.good" "$vscode_bin/checkrun"
+      cp "$vscode_home/policy.good" "$vscode_home/checkrun-schema-policy.py"
+    done
+    _dev_vscode_fixture_merge >/dev/null 2>&1
+    _assert_exit "vscode checkrun failure: the next healthy update succeeds" 0 $?
+
+    # A managed entry of a list that merges per entry goes away with its source,
+    # also after the user edited the list, and takes no local entry with it.
+    vscode_retired_layer=$vscode_home/.config/dot/merge-hooks.d/vscode/settings.d/55-retired-probe.json
+    for vscode_list in terminal.integrated.commandsToSkipShell settingsSync.ignoredSettings; do
+      vscode_list_before=$(jq -c --arg key "$vscode_list" '.[$key] | sort' "$vscode_settings_path")
+      printf '{"%s": ["probe.retired"]}\n' "$vscode_list" >"$vscode_retired_layer"
+      DOT_FORCE=1 _dev_vscode_fixture_merge >/dev/null 2>&1
+      jq --arg key "$vscode_list" '.[$key] += ["probe.local"]' \
+        "$vscode_settings_path" >"$vscode_settings_path.new"
+      mv "$vscode_settings_path.new" "$vscode_settings_path"
+      DOT_FORCE=1 _dev_vscode_fixture_merge >/dev/null 2>&1
+      _assert_eq "vscode list retirement, $vscode_list: both probes are there first" "2" \
+        "$(jq --arg key "$vscode_list" '[.[$key][] | select(startswith("probe."))] | length' \
+          "$vscode_settings_path")"
+      rm "$vscode_retired_layer"
+      DOT_FORCE=1 _dev_vscode_fixture_merge >/dev/null 2>&1
+      _assert_eq "vscode list retirement, $vscode_list: only the retired entry goes" \
+        "$(jq -c '. + ["probe.local"] | sort' <<<"$vscode_list_before")" \
+        "$(jq -c --arg key "$vscode_list" '.[$key] | sort' "$vscode_settings_path")"
+      jq --arg key "$vscode_list" '.[$key] -= ["probe.local"]' \
+        "$vscode_settings_path" >"$vscode_settings_path.new"
+      mv "$vscode_settings_path.new" "$vscode_settings_path"
+    done
+
+    # A setting that the user excluded from Settings Sync stays excluded. A
+    # managed entry wins over its own "-name" form and is not doubled.
+    jq '.["settingsSync.ignoredSettings"] += ["my.private", "-window.title"]' \
+      "$vscode_settings_path" >"$vscode_settings_path.new"
+    mv "$vscode_settings_path.new" "$vscode_settings_path"
+    for vscode_ignored_run in first second; do
+      DOT_FORCE=1 _dev_vscode_fixture_merge >/dev/null 2>&1
+      _assert_eq "vscode sync exclusions, $vscode_ignored_run update: local entry stays, managed ones win" \
+        '["evenBetterToml.schema.associations","json.schemas","my.private","vscode-mcp-server.authToken","window.title","yaml.schemas"]' \
+        "$(jq -c '.["settingsSync.ignoredSettings"] | sort' "$vscode_settings_path")"
+    done
+
+    # A live file that the merge cannot read is left alone, and named.
+    vscode_unreadable_good=$(<"$vscode_settings_path")
+    printf '{\n  "my.own": 1, // why\n}\n' >"$vscode_settings_path"
+    vscode_unreadable_output=$(_dev_vscode_fixture_merge 2>&1)
+    _assert_exit "vscode unreadable settings: are reported" 1 $?
+    _assert_contains "vscode unreadable settings: the file is named" \
+      "cannot read $vscode_settings_path" "$vscode_unreadable_output"
+    _assert_file_content "vscode unreadable settings: the file is left alone" \
+      $'{\n  "my.own": 1, // why\n}' "$vscode_settings_path"
+    printf '%s\n' "$vscode_unreadable_good" >"$vscode_home/elsewhere.json"
+    rm "$vscode_settings_path"
+    ln -s "$vscode_home/elsewhere.json" "$vscode_settings_path"
+    vscode_unreadable_output=$(_dev_vscode_fixture_merge 2>&1)
+    _assert_exit "vscode symlinked settings: are reported" 1 $?
+    _assert_contains "vscode symlinked settings: the file is named" \
+      "$vscode_settings_path is a symlink" "$vscode_unreadable_output"
+    rm "$vscode_settings_path"
+    mv "$vscode_home/elsewhere.json" "$vscode_settings_path"
+    vscode_keybindings_path=$vscode_home/.config/Code/User/keybindings.json
+    printf '[\n  {"key": "f1"}, // why\n]\n' >"$vscode_keybindings_path"
+    vscode_unreadable_output=$(_dev_vscode_fixture_merge 2>&1)
+    _assert_exit "vscode unreadable keybindings: are reported" 1 $?
+    _assert_contains "vscode unreadable keybindings: the file is named" \
+      "cannot read $vscode_keybindings_path" "$vscode_unreadable_output"
   else
     echo "  SKIP: VS Code merge rerun assertions (jq unavailable)"
   fi

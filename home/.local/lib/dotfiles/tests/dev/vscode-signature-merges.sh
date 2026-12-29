@@ -125,6 +125,27 @@ dot_dev_vscode_signature_merges_test() {
       "$vscode_title_expected" \
       "$(jq -r '.["window.title"]' "$vscode_home/.config/Code/User/settings.json")"
 
+    # A fixed hook and a renamed host must reach the settings with the next
+    # update, not only once something else changes.
+    vscode_signature_hook=$(_tmpfile)
+    cp "$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/vscode.sh" "$vscode_signature_hook"
+    printf '# changed\n' >>"$vscode_signature_hook"
+    _vscode_signature_merge "$vscode_signature_count" \
+      VSCODE_SIGNATURE_INJECT="_dot_vscode_hook_source=$vscode_signature_hook" >/dev/null 2>&1
+    _assert_eq "vscode signature: changed hook code forces the full merge" \
+      "1" "$(_vscode_signature_full_merges "$vscode_signature_count")"
+    # Settle on this hook again, so that only the name is new below.
+    _vscode_signature_merge "$vscode_signature_count" >/dev/null 2>&1
+    _vscode_signature_merge "$vscode_signature_count" \
+      VSCODE_SIGNATURE_INJECT="DOT_TEST_VSCODE_HOSTNAME=renamed-host" >/dev/null 2>&1
+    _assert_contains "vscode signature: a renamed host updates the window title" \
+      "renamed-host" \
+      "$(jq -r '.["window.title"]' "$vscode_home/.config/Code/User/settings.json")"
+    _vscode_signature_merge "$vscode_signature_count" >/dev/null 2>&1
+    _vscode_signature_merge "$vscode_signature_count" >/dev/null 2>&1
+    _assert_eq "vscode signature: the update after that skips again" \
+      "0" "$(_vscode_signature_full_merges "$vscode_signature_count")"
+
     printf 'corrupt\n' >"$vscode_signature_file"
     _vscode_signature_merge "$vscode_signature_count" >/dev/null 2>&1
     _assert_eq "vscode signature: corrupt signature forces the full merge" \

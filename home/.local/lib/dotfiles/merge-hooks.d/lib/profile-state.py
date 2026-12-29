@@ -47,7 +47,14 @@ def _identity(policy: str, path: tuple[str, ...], value: Any) -> str | None:
             )
     if (
         policy == "vscode-settings"
-        and path == ("terminal.integrated.commandsToSkipShell",)
+        # The lists that _merge_vscode_settings in vscode.sh merges per entry. One
+        # that is missing here would keep its managed entries forever once the
+        # user edits it, because the whole list would count as theirs.
+        and path
+        in {
+            ("terminal.integrated.commandsToSkipShell",),
+            ("settingsSync.ignoredSettings",),
+        }
         and isinstance(value, str)
     ):
         return value.removeprefix("-")
