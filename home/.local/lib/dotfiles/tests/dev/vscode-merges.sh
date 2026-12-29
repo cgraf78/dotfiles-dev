@@ -26,46 +26,40 @@ dot_dev_vscode_merges_test() {
   echo "=== VS Code Sley merge hook ==="
 
   if command -v jq >/dev/null 2>&1; then
-    _assert_vscode_macos_ctrl_arrow_keybindings() {
-      local keybindings_file="$1"
-      local keybindings
+    # Karabiner leaves these chords raw in VS Code, and macOS VS Code has no
+    # default for them. Each must be bound exactly once, for every text input:
+    # `editorTextFocus` is false in small editors such as the commit box.
+    _assert_vscode_macos_ctrl_cursor_keybindings() {
+      local keybindings_file="$1" key command
 
-      keybindings=$(
-        jq -c '
-          map(select(.when == "editorTextFocus"))
-          | map(select(.key as $key | [
-              "ctrl+left",
-              "ctrl+right",
-              "ctrl+shift+left",
-              "ctrl+shift+right",
-              "ctrl+shift+up",
-              "ctrl+shift+down"
-            ] | index($key)))
-        ' "$keybindings_file"
-      )
+      while read -r key command; do
+        _assert_eq "vscode mac text input: $key runs $command" \
+          "[{\"command\":\"$command\",\"key\":\"$key\",\"when\":\"textInputFocus\"}]" \
+          "$(jq -c --arg key "$key" \
+            'map(select(.key == $key and (.command | startswith("cursor"))))' \
+            "$keybindings_file")"
+      done <<'KEYS'
+ctrl+left cursorWordStartLeft
+ctrl+right cursorWordEndRight
+ctrl+shift+left cursorWordStartLeftSelect
+ctrl+shift+right cursorWordEndRightSelect
+ctrl+shift+up cursorUpSelect
+ctrl+shift+down cursorDownSelect
+ctrl+home cursorTop
+ctrl+end cursorBottom
+ctrl+shift+home cursorTopSelect
+ctrl+shift+end cursorBottomSelect
+KEYS
+    }
 
-      _assert_contains "vscode mac editor: Ctrl+Left moves word-left" \
-        '{"command":"cursorWordStartLeft","key":"ctrl+left","when":"editorTextFocus"}' \
-        "$keybindings"
-      _assert_contains "vscode mac editor: Ctrl+Right moves word-right" \
-        '{"command":"cursorWordEndRight","key":"ctrl+right","when":"editorTextFocus"}' \
-        "$keybindings"
-      _assert_contains "vscode mac editor: Ctrl+Shift+Left selects word-left" \
-        '{"command":"cursorWordStartLeftSelect","key":"ctrl+shift+left","when":"editorTextFocus"}' \
-        "$keybindings"
-      _assert_contains "vscode mac editor: Ctrl+Shift+Right selects word-right" \
-        '{"command":"cursorWordEndRightSelect","key":"ctrl+shift+right","when":"editorTextFocus"}' \
-        "$keybindings"
-      _assert_contains "vscode mac editor: Ctrl+Shift+Up extends selection up" \
-        '{"command":"cursorUpSelect","key":"ctrl+shift+up","when":"editorTextFocus"}' \
-        "$keybindings"
-      ctrl_shift_down_expected=$(
-        jq -nc --arg key "ctrl+shift+down" \
-          '{"command":"cursorDownSelect","key":$key,"when":"editorTextFocus"}'
-      )
-      _assert_contains "vscode mac editor: Ctrl+Shift+Down extends selection down" \
-        "$ctrl_shift_down_expected" \
-        "$keybindings"
+    # Enter in the find box must not need an extension: the default is removed,
+    # so a missing command would leave the key dead.
+    _assert_vscode_find_enter_keybinding() {
+      local keybindings_file="$1" platform="$2"
+
+      _assert_eq "vscode $platform find box: Enter returns to the text with a built-in command" \
+        '["-editor.action.nextMatchFindAction","workbench.action.focusActiveEditorGroup"]' \
+        "$(jq -c 'map(select(.key == "enter") | .command) | sort' "$keybindings_file")"
     }
 
     _assert_vscode_macos_karabiner_terminal_keybindings() {
@@ -1146,6 +1140,7 @@ JSON
       "$(jq '[.[] | select(.key == "alt+shift+]" and .command == "workbench.action.terminal.sendSequence" and .when == "terminalFocus" and .args.text == "\u001b}")] | length' "$vscode_keybindings_file")"
     _assert_vscode_terminal_clipboard_keybindings "$vscode_keybindings_file" "linux"
     _assert_vscode_focus_fallback_keybindings "$vscode_keybindings_file" "Linux"
+    _assert_vscode_find_enter_keybinding "$vscode_keybindings_file" "Linux"
     _assert_vscode_terminal_native_settings \
       "$vscode_home/.config/Code/User/settings.json" "Linux"
     _assert_vscode_terminal_local_settings_preserved \
@@ -1224,10 +1219,11 @@ JSON
     '
     _assert_vscode_keybinding_precedence "$vscode_mac_keybindings" "macOS"
     _assert_vscode_focus_keybinding_migration "$vscode_mac_keybindings" "macOS"
-    _assert_vscode_macos_ctrl_arrow_keybindings "$vscode_mac_keybindings"
+    _assert_vscode_macos_ctrl_cursor_keybindings "$vscode_mac_keybindings"
     _assert_vscode_macos_karabiner_terminal_keybindings "$vscode_mac_keybindings"
     _assert_vscode_terminal_clipboard_keybindings "$vscode_mac_keybindings" "macOS"
     _assert_vscode_focus_fallback_keybindings "$vscode_mac_keybindings" "macOS"
+    _assert_vscode_find_enter_keybinding "$vscode_mac_keybindings" "macOS"
     _assert_vscode_terminal_native_settings \
       "$vscode_home/Library/Application Support/Code/User/settings.json" "macOS"
 
@@ -1320,6 +1316,8 @@ JSON
       )] | length' "$vscode_home/.config/NoTermnav/User/keybindings.json")"
     _assert_vscode_focus_fallback_keybindings \
       "$vscode_home/.config/NoTermnav/User/keybindings.json" "Linux"
+    _assert_vscode_find_enter_keybinding \
+      "$vscode_home/.config/NoTermnav/User/keybindings.json" "Linux"
     _assert_vscode_terminal_native_settings \
       "$vscode_home/.config/NoTermnav/User/settings.json" "Linux no-Termnav"
     _assert_vscode_native_tab_handling \
@@ -1351,6 +1349,9 @@ JSON
         windows) vscode_no_termnav_label="Windows" ;;
       esac
       _assert_vscode_focus_fallback_keybindings \
+        "$vscode_no_termnav_config/keybindings.json" \
+        "$vscode_no_termnav_label"
+      _assert_vscode_find_enter_keybinding \
         "$vscode_no_termnav_config/keybindings.json" \
         "$vscode_no_termnav_label"
       _assert_vscode_terminal_native_settings \
@@ -1458,6 +1459,8 @@ JSON
     _assert_vscode_terminal_clipboard_keybindings \
       "$win_code_user/keybindings.json" "Windows"
     _assert_vscode_focus_fallback_keybindings \
+      "$win_code_user/keybindings.json" "Windows"
+    _assert_vscode_find_enter_keybinding \
       "$win_code_user/keybindings.json" "Windows"
     _assert_vscode_terminal_native_settings \
       "$win_code_user/settings.json" "Windows"

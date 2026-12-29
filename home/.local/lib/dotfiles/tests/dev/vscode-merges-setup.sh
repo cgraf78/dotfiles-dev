@@ -218,10 +218,26 @@ _add_vscode_pre_focus_keybindings() {
             "key": "ctrl+v",
             "command": "workbench.action.terminal.paste",
             "when": "terminalFocus"
+          },
+          {
+            "key": "enter",
+            "command": "extension.multiCommand.execute",
+            "args": {"command": "multiCommand.focusEditor"},
+            "when": "editorFocus && findInputFocussed"
           }
         ] + (
           if $platform == "macOS" then
             [
+              {
+                "key": "ctrl+left",
+                "command": "cursorWordStartLeft",
+                "when": "editorTextFocus"
+              },
+              {
+                "key": "ctrl+shift+down",
+                "command": "cursorDownSelect",
+                "when": "editorTextFocus"
+              },
               {
                 "key": "cmd+a",
                 "command": "workbench.action.terminal.sendSequence",

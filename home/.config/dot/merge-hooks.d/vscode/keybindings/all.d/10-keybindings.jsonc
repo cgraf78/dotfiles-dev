@@ -13,7 +13,8 @@
     "command": "workbench.action.gotoLine"
   },
 
-  // Find-related stuff
+  // Find-related stuff. Enter goes back to the text. This is a built-in command:
+  // an extension's would leave Enter dead wherever that extension is missing.
   {
     "key": "enter",
     "command": "-editor.action.nextMatchFindAction",
@@ -21,8 +22,7 @@
   },
   {
     "key": "enter",
-    "command": "extension.multiCommand.execute",
-    "args": { "command": "multiCommand.focusEditor" },
+    "command": "workbench.action.focusActiveEditorGroup",
     "when": "editorFocus && findInputFocussed"
   },
 

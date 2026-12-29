@@ -451,5 +451,52 @@
     "args": { "text": "\u001c" },
     "when": "terminalFocus && termnav.nvimFocused",
     "dotfiles.retire": true
+  },
+
+  // Enter in the find box used an extension command that some hosts lack.
+  {
+    "key": "enter",
+    "command": "extension.multiCommand.execute",
+    "args": { "command": "multiCommand.focusEditor" },
+    "when": "editorFocus && findInputFocussed",
+    "dotfiles.retire": true
+  },
+
+  // The macOS cursor chords now work in every text input, not only in editors.
+  {
+    "key": "ctrl+left",
+    "command": "cursorWordStartLeft",
+    "when": "editorTextFocus",
+    "dotfiles.retire": true
+  },
+  {
+    "key": "ctrl+right",
+    "command": "cursorWordEndRight",
+    "when": "editorTextFocus",
+    "dotfiles.retire": true
+  },
+  {
+    "key": "ctrl+shift+left",
+    "command": "cursorWordStartLeftSelect",
+    "when": "editorTextFocus",
+    "dotfiles.retire": true
+  },
+  {
+    "key": "ctrl+shift+right",
+    "command": "cursorWordEndRightSelect",
+    "when": "editorTextFocus",
+    "dotfiles.retire": true
+  },
+  {
+    "key": "ctrl+shift+up",
+    "command": "cursorUpSelect",
+    "when": "editorTextFocus",
+    "dotfiles.retire": true
+  },
+  {
+    "key": "ctrl+shift+down",
+    "command": "cursorDownSelect",
+    "when": "editorTextFocus",
+    "dotfiles.retire": true
   }
 ]
