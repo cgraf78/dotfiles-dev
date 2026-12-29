@@ -219,6 +219,7 @@ _add_vscode_pre_focus_keybindings() {
             "command": "workbench.action.terminal.paste",
             "when": "terminalFocus"
           },
+              {"key": "ctrl+`", "command": "-workbench.action.terminal.toggleTerminal", "when": "terminal.active"},
           {
             "key": "enter",
             "command": "extension.multiCommand.execute",

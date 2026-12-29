@@ -368,6 +368,13 @@
     "dotfiles.retire": true
   },
 
+  // VS Code's own Ctrl+backtick is back: it opens the first terminal.
+  {
+    "key": "ctrl+`",
+    "command": "-workbench.action.terminal.toggleTerminal",
+    "when": "terminal.active",
+    "dotfiles.retire": true
+  },
   // PR #90 was exercised against live profiles before its negative host
   // fallbacks were removed. This sealed proof label is accepted only for the
   // exact review generation; tests lock both its value and canonical contents.
