@@ -74,7 +74,14 @@ workflow run can be retried, so a retry can clear a previous message.
 
 The advisory links to its workflow run and does not affect the pass count or
 exit code. The newest scheduled result replaces the previous one, so a clean
-run clears the warning. Ordinary GitHub annotations do not become advisories.
+run clears the warning. A newer successful `workflow_dispatch` run of the
+same workflow also replaces the scheduled advisory, in either direction,
+when it ran on the default branch at the current head or at an ancestor no
+advisory input (workflow code, `development.lock`, a `*.patch` file, or
+`build.lock`'s patch inventory) changed since; anything ambiguous keeps the
+scheduled advisory, so a manual dispatch after a fix clears the warning without
+waiting for the next schedule. Ordinary GitHub annotations do not become
+advisories.
 Porcelain prints `advisory<TAB>warning<TAB>repo<TAB>workflow<TAB>message<TAB>url`.
 
 When GitHub does not answer for some repository, for example because of a rate
