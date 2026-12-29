@@ -40,38 +40,60 @@
     "when": "!isIOS"
   },
 
-  // Karabiner exempts VS Code from Ctrl+Arrow rewrites so the integrated
-  // terminal receives raw Ctrl+Arrow sequences. Restore the editor-side word
-  // movement that used to come from Ctrl+Arrow -> Option+Arrow.
+  // Karabiner exempts VS Code from its Ctrl+Arrow and Ctrl+Home/End rewrites so
+  // the integrated terminal receives the raw sequences. macOS VS Code has no
+  // default for these chords, so give them back in every editor.
+  // `textInputFocus` includes the small ones, such as the commit message box,
+  // where `editorTextFocus` is false.
   {
     "key": "ctrl+left",
     "command": "cursorWordStartLeft",
-    "when": "editorTextFocus"
+    "when": "textInputFocus"
   },
   {
     "key": "ctrl+right",
     "command": "cursorWordEndRight",
-    "when": "editorTextFocus"
+    "when": "textInputFocus"
   },
   {
     "key": "ctrl+shift+left",
     "command": "cursorWordStartLeftSelect",
-    "when": "editorTextFocus"
+    "when": "textInputFocus"
   },
   {
     "key": "ctrl+shift+right",
     "command": "cursorWordEndRightSelect",
-    "when": "editorTextFocus"
+    "when": "textInputFocus"
   },
   {
     "key": "ctrl+shift+up",
     "command": "cursorUpSelect",
-    "when": "editorTextFocus"
+    "when": "textInputFocus"
   },
   {
     "key": "ctrl+shift+down",
     "command": "cursorDownSelect",
-    "when": "editorTextFocus"
+    "when": "textInputFocus"
+  },
+  {
+    "key": "ctrl+home",
+    "command": "cursorTop",
+    "when": "textInputFocus"
+  },
+  {
+    "key": "ctrl+end",
+    "command": "cursorBottom",
+    "when": "textInputFocus"
+  },
+  {
+    "key": "ctrl+shift+home",
+    "command": "cursorTopSelect",
+    "when": "textInputFocus"
+  },
+  {
+    "key": "ctrl+shift+end",
+    "command": "cursorBottomSelect",
+    "when": "textInputFocus"
   },
 
   // Cmd+R → Ctrl+R in terminal (bash reverse-search)
