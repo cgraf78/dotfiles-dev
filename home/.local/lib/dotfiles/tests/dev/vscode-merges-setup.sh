@@ -214,6 +214,7 @@ _add_vscode_pre_focus_keybindings() {
             "command": "workbench.action.quickOpen",
             "when": "terminalFocus"
           },
+              {"key": "f8", "command": "-editor.action.marker.nextInFiles", "when": "editorFocus"},
           {
             "key": "ctrl+v",
             "command": "workbench.action.terminal.paste",

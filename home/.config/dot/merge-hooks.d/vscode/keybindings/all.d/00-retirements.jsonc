@@ -262,6 +262,13 @@
     "dotfiles.retire": true
   },
 
+  // F8 is the next problem again outside a diff.
+  {
+    "key": "f8",
+    "command": "-editor.action.marker.nextInFiles",
+    "when": "editorFocus",
+    "dotfiles.retire": true
+  },
   // Correct terminal-control ownership and physical-key encodings while
   // removing the exact focus-gated generations from existing destinations.
   {

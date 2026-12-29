@@ -130,12 +130,8 @@
     "when": "terminalFocus && !termnav.nvimFocused"
   },
 
-  // Diff stuff
-  {
-    "key": "f8",
-    "command": "-editor.action.marker.nextInFiles",
-    "when": "editorFocus"
-  },
+  // Diff stuff. F8 is the next change in a diff; elsewhere it keeps VS Code's
+  // own meaning, the next problem.
   {
     "key": "f7",
     "command": "-editor.action.diffReview.next",
