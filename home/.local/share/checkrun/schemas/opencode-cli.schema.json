@@ -1083,6 +1083,17 @@
               ],
               "description": "Go to parent session"
             },
+            "session.side.back": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TuiKeybind.BindingValue"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Go back to the main session from a /btw side thread"
+            },
             "session.pin.toggle": {
               "anyOf": [
                 {
