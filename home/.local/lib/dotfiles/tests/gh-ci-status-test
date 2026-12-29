@@ -29,6 +29,8 @@ required_jq_capture="$fixtures/required.jq"
 checks_jq_capture="$fixtures/checks.jq"
 statuses_jq_capture="$fixtures/statuses.jq"
 credit_jq_capture="$fixtures/credit.jq"
+dispatch_jq_capture="$fixtures/dispatch.jq"
+compare_jq_capture="$fixtures/compare.jq"
 sched_dir="$fixtures/sched"
 mkdir -p "$sched_dir"
 
@@ -87,6 +89,11 @@ if [[ $1 == api && $2 == -X && $3 == GET ]]; then
   repo=${path#repos/*/}
   repo=${repo%%/*}
   dir=$GH_STUB_SCHED_DIR
+  # Repository metadata: only the default branch is read.
+  if [[ $path == repos/*/* && $path != repos/*/*/* ]]; then
+    cat "$dir/$repo.default-branch" 2>/dev/null || printf 'main\n'
+    exit 0
+  fi
   case $path in
     */actions/workflows)
       jq_program "$@" >"$GH_STUB_WORKFLOWS_JQ_CAPTURE"
@@ -98,9 +105,20 @@ if [[ $1 == api && $2 == -X && $3 == GET ]]; then
       exit 0
       ;;
     */actions/workflows/*/runs)
-      jq_program "$@" >"$GH_STUB_SCHED_JQ_CAPTURE"
       id=${path%/runs}
       id=${id##*/}
+      # A dispatch listing serves <repo>.<id>.dispatch.json (missing means no
+      # dispatch runs) and never advances the scheduled counter.
+      if [[ " $* " == *" event=workflow_dispatch "* ]]; then
+        jq_program "$@" >"$GH_STUB_DISPATCH_JQ_CAPTURE"
+        if [[ -f $dir/$repo.$id.dispatch.json ]]; then
+          jq -r "$(jq_program "$@")" "$dir/$repo.$id.dispatch.json"
+        else
+          printf '{"workflow_runs":[]}\n' | jq -r "$(jq_program "$@")"
+        fi
+        exit
+      fi
+      jq_program "$@" >"$GH_STUB_SCHED_JQ_CAPTURE"
       counter=$dir/$repo.$id.count
       count=$(($(cat "$counter" 2>/dev/null || echo 0) + 1))
       printf '%s\n' "$count" >"$counter"
@@ -117,6 +135,12 @@ if [[ $1 == api && $2 == -X && $3 == GET ]]; then
       exit 0
       ;;
     */branches/*)
+      # The supersession head refetch asks for the commit alone.
+      if [[ $(jq_program "$@") == *commit.sha* ]]; then
+        cat "$dir/$repo.branch-head" 2>/dev/null ||
+          printf '0000000000000000000000000000000000000000\n'
+        exit 0
+      fi
       jq_program "$@" >"$GH_STUB_REQUIRED_JQ_CAPTURE"
       [[ ! -f $dir/$repo.required.fail ]] || exit 1
       if [[ -f $dir/$repo.required ]]; then
@@ -141,6 +165,24 @@ if [[ $1 == api && $2 == -X && $3 == GET ]]; then
       [[ -f $file ]] || exit 0
       jq -r "$(jq_program "$@")" "$file"
       exit
+      ;;
+    */compare/*)
+      jq_program "$@" >"$GH_STUB_COMPARE_JQ_CAPTURE"
+      [[ -f $dir/$repo.compare.json ]] || exit 1
+      jq -r "$(jq_program "$@")" "$dir/$repo.compare.json"
+      exit
+      ;;
+    */contents/build.lock)
+      ref=
+      for arg in "$@"; do
+        case $arg in ref=*) ref=${arg#ref=} ;; esac
+      done
+      if [[ -f $dir/$repo.buildlock.$ref ]]; then
+        cat "$dir/$repo.buildlock.$ref"
+        exit 0
+      fi
+      printf '{"message":"Not Found","status":"404"}\n'
+      exit 1
       ;;
     */commits/*/check-runs)
       jq_program "$@" >"$GH_STUB_CHECKS_JQ_CAPTURE"
@@ -167,8 +209,15 @@ if [[ $1 == api && $2 == -X && $3 == GET ]]; then
   esac
   exit 2
 fi
-if [[ $1 == api && $2 == repos/stub-user/alpha/actions/artifacts/23/zip ]]; then
-  cat "$GH_STUB_SCHED_DIR/alpha.advisory.zip"
+if [[ $1 == api && $2 == repos/*/actions/artifacts/*/zip ]]; then
+  artifact_id=${2%/zip}
+  artifact_id=${artifact_id##*/}
+  # Per-artifact zips win; the original advisory fixture's is alpha's.
+  if [[ -f $GH_STUB_SCHED_DIR/advisory-$artifact_id.zip ]]; then
+    cat "$GH_STUB_SCHED_DIR/advisory-$artifact_id.zip"
+  else
+    cat "$GH_STUB_SCHED_DIR/alpha.advisory.zip"
+  fi
   exit
 fi
 if [[ $1 == api && $2 == user ]]; then
@@ -359,6 +408,8 @@ run() {
     GH_STUB_CHECKS_JQ_CAPTURE=$checks_jq_capture \
     GH_STUB_STATUSES_JQ_CAPTURE=$statuses_jq_capture \
     GH_STUB_CREDIT_JQ_CAPTURE=$credit_jq_capture \
+    GH_STUB_DISPATCH_JQ_CAPTURE=$dispatch_jq_capture \
+    GH_STUB_COMPARE_JQ_CAPTURE=$compare_jq_capture \
     GH_STUB_SCHED_DIR="${SCHED_DIR:-$sched_dir}" \
     GH_STUB_COUNTER="$fixtures/counter" GH_STUB_RECORDS="${RECORDS:-$records}" \
     PATH="$stub_bin:$PATH" invoke "$command_path" "$@"
@@ -402,17 +453,22 @@ empty_sched=$(_tmpdir)
 if command -v jq >/dev/null && command -v python3 >/dev/null; then
   advisory_sched=$(_tmpdir)
   advisory_records="$fixtures/advisory-records"
-  _rec repo alpha main aaaaaaa SUCCESS >"$advisory_records"
+  head_oid=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  dispatch_oid=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  _rec repo alpha main "$head_oid" SUCCESS >"$advisory_records"
+  printf '%s\n' "$head_oid" >"$advisory_sched/alpha.branch-head"
   printf '11\n' >"$advisory_sched/alpha.workflows"
   jq -n --argjson epoch "$recent" '{
     workflow_runs: [{
       id: 22, workflow_id: 11, name: "Nightly", conclusion: "success",
       status: "completed", created_at: ($epoch | todateiso8601),
+      updated_at: ($epoch | todateiso8601), head_branch: "main",
+      head_sha: "cccccccccccccccccccccccccccccccccccccccc",
       html_url: "https://github.test/o/alpha/actions/runs/11"
     }]
   }' >"$advisory_sched/alpha.11.json"
   cat >"$advisory_sched/alpha.artifacts.22.json" <<'JSON'
-{"artifacts":[{"id":23,"name":"ci-advisory-v1","expired":false,"size_in_bytes":150}]}
+{"total_count":1,"artifacts":[{"id":23,"name":"ci-advisory-v1","expired":false,"size_in_bytes":150}]}
 JSON
   advisory_zip() {
     python3 - "$advisory_sched/alpha.advisory.zip" "$1" <<'PY'
@@ -441,10 +497,288 @@ PY
   out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
   _assert_exit 'an unreadable advisory cannot fail CI' 0 "$?"
   _assert_contains 'an unreadable advisory is visible' 'advisories could not be read' "$out"
-  printf '{"artifacts":[{"name":"unrelated","expired":false,"size_in_bytes":150}]}\n' \
+  printf '{"total_count":1,"artifacts":[{"name":"unrelated","expired":false,"size_in_bytes":150}]}\n' \
     >"$advisory_sched/alpha.artifacts.22.json"
   out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
   _assert_not_contains 'unrelated artifacts neither download nor warn' 'advisories could not be read' "$out"
+
+  # Dispatch supersession: a newer successful workflow_dispatch run replaces
+  # the scheduled advisory in either direction when its proof holds, and
+  # every broken proof keeps the scheduled warning.
+  cat >"$advisory_sched/alpha.artifacts.22.json" <<'JSON'
+{"total_count":1,"artifacts":[{"id":23,"name":"ci-advisory-v1","expired":false,"size_in_bytes":150}]}
+JSON
+  cat >"$advisory_sched/alpha.artifacts.33.json" <<'JSON'
+{"total_count":1,"artifacts":[{"id":34,"name":"ci-advisory-v1","expired":false,"size_in_bytes":150}]}
+JSON
+  dispatch_zip() {
+    python3 - "$advisory_sched/advisory-34.zip" "$1" <<'PY'
+import sys
+import zipfile
+
+with zipfile.ZipFile(sys.argv[1], "w", compression=zipfile.ZIP_DEFLATED) as archive:
+    archive.writestr("advisories.txt", sys.argv[2])
+PY
+  }
+  # dispatch_run <epoch-offset> <conclusion> <head-branch> <head-sha>
+  dispatch_run() {
+    jq -n --argjson epoch "$((recent + $1))" --arg conclusion "$2" \
+      --arg branch "$3" --arg sha "$4" '{
+      workflow_runs: [{
+        id: 33, workflow_id: 11, name: "Nightly", conclusion: $conclusion,
+        status: "completed", created_at: ($epoch | todateiso8601),
+        updated_at: ($epoch | todateiso8601), head_branch: $branch,
+        head_sha: $sha,
+        html_url: "https://github.test/o/alpha/actions/runs/33"
+      }]}' >"$advisory_sched/alpha.11.dispatch.json"
+  }
+  advisory_zip $'Upstream drift needs review\n'
+  dispatch_zip ''
+  dispatch_run 600 success main "$head_oid"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+  _assert_not_contains 'a clean dispatch at the current head clears the warning' \
+    'Upstream drift' "$out"
+  advisory_zip ''
+  dispatch_zip $'Dispatch drift\n'
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run --failing --porcelain 2>&1)
+  _assert_contains 'a drifting dispatch replaces a clean scheduled advisory' \
+    $'advisory\twarning\talpha\tNightly\tDispatch drift\thttps://github.test/o/alpha/actions/runs/33' "$out"
+  advisory_zip $'Upstream drift needs review\n'
+  dispatch_zip ''
+  dispatch_run 600 failure main "$head_oid"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+  _assert_contains 'a failed dispatch keeps the scheduled warning' \
+    'Upstream drift needs review' "$out"
+  dispatch_run -600 success main "$head_oid"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+  _assert_contains 'an older dispatch keeps the scheduled warning' \
+    'Upstream drift needs review' "$out"
+  dispatch_run 600 success other "$head_oid"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+  _assert_contains 'a dispatch on another branch keeps the warning' \
+    'Upstream drift needs review' "$out"
+  # Ancestor head: clean only when no intervening commit touched an
+  # advisory input and build.lock's patch inventory is unchanged.
+  dispatch_run 600 success main "$dispatch_oid"
+  compare_fixture() {
+    jq -n --arg base "$dispatch_oid" --arg file "$1" '{
+      status: "ahead", ahead_by: 1, total_commits: 1, behind_by: 0,
+      merge_base_commit: {sha: $base}, commits: [{sha: "x"}],
+      files: [{filename: $file}]}' >"$advisory_sched/alpha.compare.json"
+  }
+  compare_fixture README.md
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+  _assert_not_contains 'a clean ancestor dispatch clears the warning' \
+    'Upstream drift' "$out"
+  for protected in .github/workflows/nightly.yml .github/actions/x/action.yml \
+    tools/action.yaml development.lock patches/fix.patch; do
+    compare_fixture "$protected"
+    out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+    _assert_contains "an intervening $protected change keeps the warning" \
+      'Upstream drift needs review' "$out"
+  done
+  compare_fixture README.md
+  lock_fixture() {
+    jq -n --arg pin "$1" --arg patch "$2" '{
+      upstream: {commit: $pin},
+      local_patches: [{file: "fix.patch", sha256: $patch}],
+      patches: []}' >"$3"
+  }
+  lock_fixture "$dispatch_oid" aaa "$advisory_sched/alpha.buildlock.$dispatch_oid"
+  lock_fixture "$head_oid" aaa "$advisory_sched/alpha.buildlock.$head_oid"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+  _assert_not_contains 'a pin move with the same inventory still clears' \
+    'Upstream drift' "$out"
+  lock_fixture "$head_oid" bbb "$advisory_sched/alpha.buildlock.$head_oid"
+  # A malformed inventory whose content mentions a 404 is unreadable
+  # evidence, not an absent lock.
+  printf '{"status":"404","local_patches":[{"file":"a.patch","sha256":123}]}\n' \
+    >"$advisory_sched/alpha.buildlock.$head_oid"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+  _assert_contains 'a malformed build.lock keeps the warning' \
+    'Upstream drift needs review' "$out"
+  # An expired scheduled artifact is unreadable, not absent: it warns
+  # instead of silently clearing, dispatch or no dispatch.
+  rm -f "$advisory_sched/alpha.11.dispatch.json"
+  cat >"$advisory_sched/alpha.artifacts.22.json" <<'JSON'
+{"total_count":1,"artifacts":[{"id":23,"name":"ci-advisory-v1","expired":true,"size_in_bytes":150,"created_at":"2026-01-02T03:04:05Z"}]}
+JSON
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+  _assert_contains 'an expired advisory artifact warns as unreadable' \
+    'advisories could not be read' "$out"
+  cat >"$advisory_sched/alpha.artifacts.22.json" <<'JSON'
+{"total_count":1,"artifacts":[{"id":23,"name":"ci-advisory-v1","expired":false,"size_in_bytes":150}]}
+JSON
+  dispatch_run 600 success main "$dispatch_oid"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+  _assert_contains 'a changed patch inventory keeps the warning' \
+    'Upstream drift needs review' "$out"
+  # Fail-closed coverage: every broken proof keeps the scheduled warning.
+  advisory_zip $'Upstream drift needs review\n'
+  dispatch_zip ''
+  dispatch_run 600 success main "$head_oid"
+  rm -f "$advisory_sched/alpha.artifacts.33.json"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+  _assert_contains 'a dispatch without an artifact keeps the warning' \
+    'Upstream drift needs review' "$out"
+  cat >"$advisory_sched/alpha.artifacts.33.json" <<'JSON'
+{"total_count":1,"artifacts":[{"id":34,"name":"ci-advisory-v1","expired":false,"size_in_bytes":150}]}
+JSON
+  # The dispatch query must stay unfiltered by branch and wide enough for
+  # latest-only selection; the stub would mask either regression.
+  _assert_contains 'dispatch query is latest-only shaped' \
+    'event=workflow_dispatch -F per_page=10' "$(cat "$gh_log")"
+  if grep -E 'event=workflow_dispatch.*branch=|branch=.*event=workflow_dispatch' \
+    "$gh_log" >/dev/null; then
+    _fail 'dispatch query carries no branch filter'
+  else
+    _pass 'dispatch query carries no branch filter'
+  fi
+  # Only the latest dispatch counts, even when it failed.
+  jq -n --argjson epoch "$recent" --arg sha "$head_oid" '{
+    workflow_runs: [
+      {id: 34, workflow_id: 11, name: "Nightly", conclusion: "failure",
+       status: "completed", created_at: (($epoch + 900) | todateiso8601),
+       updated_at: (($epoch + 900) | todateiso8601), head_branch: "main",
+       head_sha: $sha,
+       html_url: "https://github.test/o/alpha/actions/runs/34"},
+      {id: 33, workflow_id: 11, name: "Nightly", conclusion: "success",
+       status: "completed", created_at: (($epoch + 600) | todateiso8601),
+       updated_at: (($epoch + 600) | todateiso8601), head_branch: "main",
+       head_sha: $sha,
+       html_url: "https://github.test/o/alpha/actions/runs/33"}]}' \
+    >"$advisory_sched/alpha.11.dispatch.json"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+  _assert_contains 'a newer failed dispatch blocks an older clean one' \
+    'Upstream drift needs review' "$out"
+  # Each timestamp must independently be newer.
+  dispatch_times() {
+    jq -n --argjson created "$((recent + $1))" \
+      --argjson updated "$((recent + $2))" --arg sha "$head_oid" '{
+      workflow_runs: [{
+        id: 33, workflow_id: 11, name: "Nightly", conclusion: "success",
+        status: "completed", created_at: ($created | todateiso8601),
+        updated_at: ($updated | todateiso8601), head_branch: "main",
+        head_sha: $sha,
+        html_url: "https://github.test/o/alpha/actions/runs/33"}]}' \
+      >"$advisory_sched/alpha.11.dispatch.json"
+  }
+  for times in '600 -600' '-600 600' '0 600' '600 0'; do
+    # shellcheck disable=SC2086 # two offsets by design
+    dispatch_times $times
+    out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+    _assert_contains "dispatch times $times keep the warning" \
+      'Upstream drift needs review' "$out"
+  done
+  # A workflow that never published an artifact stays out of supersession:
+  # a drifting dispatch is invisible without the scheduled opt-in.
+  printf '{"total_count":0,"artifacts":[]}\n' >"$advisory_sched/alpha.artifacts.22.json"
+  dispatch_zip $'Dispatch drift\n'
+  dispatch_run 600 success main "$head_oid"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+  _assert_not_contains 'no scheduled artifact, no dispatch advisory' \
+    'Dispatch drift' "$out"
+  _assert_not_contains 'the absent path is taken, not unreadable' \
+    'advisories could not be read' "$out"
+  cat >"$advisory_sched/alpha.artifacts.22.json" <<'JSON'
+{"total_count":1,"artifacts":[{"id":23,"name":"ci-advisory-v1","expired":false,"size_in_bytes":150}]}
+JSON
+  dispatch_zip ''
+  # Compare evidence: every malformed or truncated shape keeps the warning.
+  dispatch_run 600 success main "$dispatch_oid"
+  compare_case() {
+    jq -n --arg base "$dispatch_oid" "$1" \
+      >"$advisory_sched/alpha.compare.json"
+    out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+    _assert_contains "$2" 'Upstream drift needs review' "$out"
+  }
+  # shellcheck disable=SC2016 # jq variables, not shell expansions.
+  compare_case '{status:"diverged",ahead_by:1,total_commits:1,behind_by:1,
+    merge_base_commit:{sha:$base},commits:[{}],files:[{filename:"README.md"}]}' \
+    'a diverged compare keeps the warning'
+  # shellcheck disable=SC2016 # jq variables, not shell expansions.
+  compare_case '{status:"ahead",ahead_by:1,total_commits:1,behind_by:0,
+    merge_base_commit:{sha:"dddddddddddddddddddddddddddddddddddddddd"},
+    commits:[{}],files:[{filename:"README.md"}]}' \
+    'a merge-base mismatch keeps the warning'
+  # shellcheck disable=SC2016 # jq variables, not shell expansions.
+  compare_case '{status:"ahead",ahead_by:251,total_commits:251,behind_by:0,
+    merge_base_commit:{sha:$base},commits:[range(251)|{}],
+    files:[{filename:"README.md"}]}' \
+    'a truncated commit list keeps the warning'
+  # shellcheck disable=SC2016 # jq variables, not shell expansions.
+  compare_case '{status:"ahead",ahead_by:1,total_commits:1,behind_by:0,
+    merge_base_commit:{sha:$base},commits:[{}],
+    files:[range(300)|{filename:"f\(.).md"}]}' \
+    'a truncated file list keeps the warning'
+  # shellcheck disable=SC2016 # jq variables, not shell expansions.
+  compare_case '{status:"ahead",ahead_by:2,total_commits:2,behind_by:0,
+    merge_base_commit:{sha:$base},commits:[{}],
+    files:[{filename:"README.md"}]}' \
+    'an incomplete commit list keeps the warning'
+  # shellcheck disable=SC2016 # jq variables, not shell expansions.
+  compare_case '{status:"ahead",ahead_by:1,total_commits:1,behind_by:0,
+    merge_base_commit:{sha:$base},commits:[{}],
+    files:[{filename:"README.md",previous_filename:"fix.patch"}]}' \
+    'renaming a patch away keeps the warning'
+  # shellcheck disable=SC2016 # jq variables, not shell expansions.
+  compare_case '{status:"ahead",ahead_by:1,total_commits:1,behind_by:0,
+    merge_base_commit:{sha:$base},commits:[{}]}' \
+    'a missing file list keeps the warning'
+  # Lock inventory: one-sided absence, pr-commit change, and reorder all
+  # keep the warning; only an identical inventory clears.
+  compare_fixture README.md
+  lock_fixture "$dispatch_oid" aaa "$advisory_sched/alpha.buildlock.$dispatch_oid"
+  rm -f "$advisory_sched/alpha.buildlock.$head_oid"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+  _assert_contains 'a one-sided build.lock keeps the warning' \
+    'Upstream drift needs review' "$out"
+  jq -n '{local_patches: [], patches: [{commit: "ccc"}]}' \
+    >"$advisory_sched/alpha.buildlock.$dispatch_oid"
+  jq -n '{local_patches: [], patches: [{commit: "ddd"}]}' \
+    >"$advisory_sched/alpha.buildlock.$head_oid"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+  _assert_contains 'a changed pr-commit inventory keeps the warning' \
+    'Upstream drift needs review' "$out"
+  jq -n '{local_patches: [{file: "a.patch", sha256: "1"},
+                          {file: "b.patch", sha256: "2"}], patches: []}' \
+    >"$advisory_sched/alpha.buildlock.$dispatch_oid"
+  jq -n '{local_patches: [{file: "b.patch", sha256: "2"},
+                          {file: "a.patch", sha256: "1"}], patches: []}' \
+    >"$advisory_sched/alpha.buildlock.$head_oid"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+  _assert_contains 'a reordered patch inventory keeps the warning' \
+    'Upstream drift needs review' "$out"
+  # Artifact listing shape/completeness: malformed or truncated evidence
+  # is unreadable, never absent; newest same-name artifact wins, tie errs.
+  rm -f "$advisory_sched/alpha.11.dispatch.json"
+  printf '{}\n' >"$advisory_sched/alpha.artifacts.22.json"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+  _assert_contains 'a malformed artifact listing warns as unreadable' \
+    'advisories could not be read' "$out"
+  cat >"$advisory_sched/alpha.artifacts.22.json" <<'JSON'
+{"total_count":101,"artifacts":[{"id":23,"name":"ci-advisory-v1","expired":false,"size_in_bytes":150,"created_at":"2026-01-02T03:04:05Z"}]}
+JSON
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+  _assert_contains 'a truncated artifact listing warns as unreadable' \
+    'advisories could not be read' "$out"
+  printf '{"total_count":1,"artifacts":[null]}\n' \
+    >"$advisory_sched/alpha.artifacts.22.json"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+  _assert_contains 'a malformed artifact entry warns as unreadable' \
+    'advisories could not be read' "$out"
+  advisory_zip $'Upstream drift needs review\n'
+  cat >"$advisory_sched/alpha.artifacts.22.json" <<'JSON'
+{"total_count":2,"artifacts":[{"id":23,"name":"ci-advisory-v1","expired":false,"size_in_bytes":150,"created_at":"2026-01-02T03:04:05Z"},{"id":24,"name":"ci-advisory-v1","expired":false,"size_in_bytes":150,"created_at":"2026-01-02T03:04:05Z"}]}
+JSON
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
+  _assert_contains 'tied newest artifacts warn as unreadable' \
+    'advisories could not be read' "$out"
+  rm -f "$advisory_sched/alpha.11.dispatch.json" \
+    "$advisory_sched/alpha.compare.json" \
+    "$advisory_sched/alpha.buildlock.$dispatch_oid" \
+    "$advisory_sched/alpha.buildlock.$head_oid" \
+    "$advisory_sched/advisory-34.zip"
 fi
 
 echo "=== bounded repository pagination ==="
@@ -1662,13 +1996,13 @@ JSON
   # epoch comes from created_at so the shell can apply the age cutoff.
   cat >"$fixtures/runs.json" <<'JSON'
 {"total_count":2,"workflow_runs":[
- {"id":21,"workflow_id":21,"name":"Deploy\tcheck","conclusion":null,"status":"in_progress","created_at":"2026-01-02T00:00:00Z","html_url":"https://github.test/o/alpha/actions/runs/21"},
+ {"id":21,"workflow_id":21,"name":"Deploy\tcheck","conclusion":null,"status":"in_progress","created_at":"2026-01-02T00:00:00Z","updated_at":"2026-01-02T01:00:00Z","html_url":"https://github.test/o/alpha/actions/runs/21"},
  {"id":20,"workflow_id":21,"name":"Deploy\tcheck","conclusion":"success","status":"completed","created_at":"2026-01-01T00:00:00Z","html_url":"https://github.test/o/alpha/actions/runs/20"}
 ]}
 JSON
   jq '.workflow_runs |= reverse' "$fixtures/runs.json" >"$fixtures/runs-reversed.json"
   expected_run=$(_rec 21 'Deploy check' in_progress 2026-01-02T00:00:00Z 1767312000 \
-    https://github.test/o/alpha/actions/runs/21 21)
+    https://github.test/o/alpha/actions/runs/21 2026-01-02T01:00:00Z 21)
   printf '{"total_count":0,"workflow_runs":[]}\n' >"$fixtures/no-runs.json"
   printf '{"total_count":0}\n' >"$fixtures/no-runs-field.json"
   cat >"$fixtures/workflows.json" <<'JSON'
@@ -1685,6 +2019,36 @@ JSON
       "" "$(jq -r "$(cat "$sched_jq_capture")" "$fixtures/no-runs.json")"
     _assert_eq "jq program: a listing without a runs array renders nothing" \
       "" "$(jq -r "$(cat "$sched_jq_capture")" "$fixtures/no-runs-field.json")"
+    # The dispatch program picks the latest run by updated_at and renders
+    # nothing on a tie or an unparsable timestamp.
+    cat >"$fixtures/dispatch.json" <<'JSON'
+{"workflow_runs":[
+ {"id":33,"status":"completed","conclusion":"success","created_at":"2026-01-02T00:00:00Z","updated_at":"2026-01-02T01:00:00Z","head_branch":"main","head_sha":"bbbb","html_url":"https://github.test/o/alpha/actions/runs/33"},
+ {"id":32,"status":"completed","conclusion":"success","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T01:00:00Z","head_branch":"main","head_sha":"aaaa","html_url":"https://github.test/o/alpha/actions/runs/32"}]}
+JSON
+    if [[ -s $dispatch_jq_capture ]]; then
+      _assert_eq "jq program: renders the latest dispatch run" \
+        "$(_rec 33 completed success 2026-01-02T00:00:00Z 2026-01-02T01:00:00Z main bbbb https://github.test/o/alpha/actions/runs/33)" \
+        "$(jq -r "$(cat "$dispatch_jq_capture")" "$fixtures/dispatch.json")"
+      _assert_eq "jq program: a tied dispatch listing renders nothing" "" \
+        "$(jq '.workflow_runs[1].updated_at = .workflow_runs[0].updated_at' \
+          "$fixtures/dispatch.json" | jq -r "$(cat "$dispatch_jq_capture")")"
+      _assert_eq "jq program: no dispatch runs renders nothing" "" \
+        "$(printf '{"workflow_runs":[]}' | jq -r "$(cat "$dispatch_jq_capture")")"
+    else
+      _fail "jq program: the dispatch program was captured"
+    fi
+    if [[ -s $compare_jq_capture ]]; then
+      _assert_eq "jq program: renders compare proof and files" \
+        "$(
+          _rec meta ahead 1 1 0 bbbb 1 1
+          _rec file old.patch new.patch
+        )" \
+        "$(printf '%s' '{"status":"ahead","ahead_by":1,"total_commits":1,"behind_by":0,"merge_base_commit":{"sha":"bbbb"},"commits":[{}],"files":[{"filename":"old.patch","previous_filename":"new.patch"}]}' |
+          jq -r "$(cat "$compare_jq_capture")")"
+    else
+      _fail "jq program: the compare program was captured"
+    fi
     _assert_eq "jq program: only active workflows are listed, with their files" \
       $'11 .github/workflows/ci.yml\n13 ' \
       "$(jq -r "$(cat "$workflows_jq_capture")" "$fixtures/workflows.json")"
