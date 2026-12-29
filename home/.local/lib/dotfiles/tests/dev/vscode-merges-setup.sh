@@ -241,6 +241,7 @@ _add_vscode_pre_focus_keybindings() {
                 "command": "cursorDownSelect",
                 "when": "editorTextFocus"
               },
+              {"key": "shift+cmd+z", "command": "-redo"},
               {
                 "key": "cmd+a",
                 "command": "workbench.action.terminal.sendSequence",

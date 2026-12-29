@@ -117,6 +117,10 @@ KEYS
           )
         )] | length' "$keybindings_file")"
 
+      _assert_eq "vscode mac editor: Cmd+Y redoes and Shift+Cmd+Z keeps its default redo" \
+        '[["cmd+y","redo"]]' \
+        "$(jq -c 'map(select(.command == "redo" or .command == "-redo") | [.key, .command])' \
+          "$keybindings_file")"
       _assert_eq "vscode mac terminal: Cmd+V pastes outside nvim" \
         "1" \
         "$(jq '[.[] | select(.key == "cmd+v" and .command == "workbench.action.terminal.paste" and .when == "terminalFocus && !termnav.nvimFocused")] | length' "$keybindings_file")"

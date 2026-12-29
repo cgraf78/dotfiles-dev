@@ -490,6 +490,12 @@
     "dotfiles.retire-proof": "legacy-local:280f7f8"
   },
 
+  // macOS keeps its own redo key beside Cmd+Y.
+  {
+    "key": "shift+cmd+z",
+    "command": "-redo",
+    "dotfiles.retire": true
+  },
   // sendSequence routes through terminal sendText, which rewrites LF to CR.
   // Retire this exact generation so native Ctrl+J can reach xterm instead.
   {
