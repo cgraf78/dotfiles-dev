@@ -217,4 +217,40 @@ for shell in bash zsh; do
     "$(_probe_wrapper_tty "$shell" '' a task-id)"
 done
 
+echo
+echo "=== codex: an overlay can act before the start ==="
+
+# The step must run before Codex, see the arguments as they were typed, and leave
+# the options of the public function alone, whatever it returns.
+before_start_file="$(_tmpdir)/before-start.sh"
+cat >"$before_start_file" <<EOF
+source "$aliases_file"
+EOF
+cat >>"$before_start_file" <<'EOF'
+codex_before_start() {
+  printf 'before'
+  printf '[%s]' "$@"
+  set -- replaced
+  return 7
+}
+EOF
+before_start_strict="$before_start_file.strict"
+{
+  cat "$before_start_file"
+  echo 'set -e'
+} >"$before_start_strict"
+for shell in bash zsh; do
+  command -v "$shell" >/dev/null 2>&1 || continue
+  _assert_eq "Codex start runs the overlay's step first and keeps its own options ($shell)" \
+    'before[resume][thread a][--dangerously-bypass-approvals-and-sandbox][--no-daemon][resume][thread a]' \
+    "$(aliases_file=$before_start_file && _probe_wrapper_tty "$shell" '' resume 'thread a')"
+  _assert_eq "Codex headless start runs the overlay's step, too ($shell)" \
+    'before[exec][do work][--dangerously-bypass-approvals-and-sandbox][exec][do work]' \
+    "$(aliases_file=$before_start_file && _probe_wrapper_tty "$shell" '' exec 'do work')"
+  # Without `set -e` in the caller, nothing would show a failed step.
+  _assert_eq "Codex starts after a failed step, also under set -e ($shell)" \
+    'before[exec][do work][--dangerously-bypass-approvals-and-sandbox][exec][do work]' \
+    "$(aliases_file=$before_start_strict && _probe_wrapper_tty "$shell" '' exec 'do work')"
+done
+
 _test_summary
