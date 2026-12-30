@@ -149,6 +149,7 @@ import os
 import selectors
 import subprocess
 import sys
+import time
 
 shell, aliases, lookup, shared, *args = sys.argv[1:]
 master, slave = os.openpty()
@@ -160,11 +161,22 @@ try:
                                env=env, timeout=5)
     if completed.returncode:
         raise RuntimeError(completed.stderr.decode())
+    # The kernel hands terminal output over in pieces, so one read can end after
+    # what the shell wrote and miss what Codex wrote. The mark goes in last and
+    # shows that everything before it has arrived. Closing the terminal would show
+    # that too, but on macOS a close waits until all output has been read.
+    end_mark = b"<end of output>"
+    os.write(slave, end_mark)
     os.set_blocking(master, False)
+    data = b""
+    deadline = time.monotonic() + 5
     with selectors.DefaultSelector() as poll:
         poll.register(master, selectors.EVENT_READ)
-        data = os.read(master, 65536) if poll.select(1) else b""
-    print(data.decode().strip())
+        while not data.endswith(end_mark):
+            if not poll.select(max(0, deadline - time.monotonic())):
+                raise RuntimeError(f"terminal output has no end: {data!r}")
+            data += os.read(master, 65536)
+    print(data[: -len(end_mark)].decode().strip())
 finally:
     os.close(slave)
     os.close(master)

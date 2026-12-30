@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# nvim-navigation-test - Ctrl-click, F12 and gd go to the definition, in every language.
+#
+# Opens small made-up projects (dev/navigation-cases.lua) in the user's own Neovim setup,
+# with the files of this checkout and private state, and sends it clicks and keys as a
+# terminal does. It needs the installed plugins and language servers, so it runs where
+# they are: `dot test nvim-navigation`. A project whose server is not installed is
+# skipped, and says so.
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
+set -euo pipefail
+export NO_COLOR=1
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
+. "${BASH_SOURCE[0]%/*}/dev/editor.sh" || exit 1
+
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+_editor_find
+# An overlay can add projects. They are in the installed folder.
+shopt -s nullglob
+cases=("$here/dev/navigation-cases.lua" "$EDITOR_HOME"/.local/lib/dotfiles/tests/dev/navigation-cases.d/*.lua)
+shopt -u nullglob
+
+# Print the servers of the projects that are installed. A Neovim that is too old for the
+# setup has to get through this, too: `-l` would open an editor in it, which stays.
+_servers() {
+  HOME=$EDITOR_HOME NVIM_LAUNCHER_FORCE_NEW=1 PATH="$PATH:$EDITOR_DATA/mason/bin" CASES=$(printf '%s\n' "${cases[@]}") \
+    "$EDITOR_NVIM" --headless -u NONE -i NONE -n -c 'lua
+      for file in vim.env.CASES:gmatch("[^\n]+") do
+        for _, project in ipairs(dofile(file)) do
+          local program = (project.needs or {})[1]
+          if program and vim.fn.executable(program) == 1 then
+            print(program)
+          end
+        end
+      end
+    ' -c 'qa!' 2>&1 </dev/null
+}
+# They are what is tried here, so a machine without any says that, whatever else it lacks.
+if [[ -n $EDITOR_NVIM ]]; then
+  servers=$(_servers)
+  [[ -n $servers ]] || _test_skip_suite 'no language server is installed'
+fi
+_editor_require
+for name in jq python3; do
+  command -v "$name" >/dev/null 2>&1 || _test_skip_suite "the editor needs $name"
+done
+_editor_folder
+work=$EDITOR_WORK
+pids=()
+stop_editors() {
+  ((${#pids[@]} == 0)) || kill "${pids[@]}" 2>/dev/null || true
+  wait
+  _editor_stop "$work"
+}
+# shellcheck disable=SC2154 # The trap assigns it.
+trap 'status=$?; stop_editors; _cleanup_on_exit "$status"' EXIT
+_editor_write "$work"
+
+# Several at once, each with its share of the projects.
+editors=5
+for ((share = 0; share < editors; share++)); do
+  # `--` only ends the options of jq here: the arguments of the editor look like some.
+  jq -n --arg nvim "$EDITOR_NVIM" --arg work "$work" --argjson share "$share" --argjson shares "$editors" \
+    --argjson count "${#cases[@]}" '{
+      cases: $ARGS.positional[:$count],
+      editor: ([$nvim] + $ARGS.positional[$count:]),
+      $share, $shares, coverage: ($share == 0),
+      root: "\($work)/projects.\($share)", socket: "\($work)/s\($share)", out: "\($work)/out.\($share)"
+    }' --args -- "${cases[@]}" "${EDITOR_ARGUMENTS[@]}" >"$work/task.$share"
+  mkdir "$work/projects.$share"
+  (_editor_run "$work" "$share" "$EDITOR_NVIM" -u NONE -i NONE -n -l "$here/dev/navigation.lua" "$work/task.$share") \
+    >"$work/log.$share" 2>&1 &
+  pids+=("$!")
+done
+for ((share = 0; share < editors; share++)); do
+  if ! wait "${pids[share]}"; then
+    tail -n 20 "$work/log.$share" || true
+    _fail "editor $share goes through all of its projects"
+  fi
+done
+pids=()
+
+# A server can start a helper that leaves its session. It has to end with the editor. The
+# setup has one too, which waits 10 seconds and more for the end of its editor.
+deadline=$((SECONDS + 30))
+while left=$(_editor_processes "$work") && [[ -n $left ]] && ((SECONDS < deadline)); do sleep 0.1; done
+if [[ -z $left ]]; then
+  _pass "nothing keeps running after the editors"
+else
+  _fail "nothing keeps running after the editors: $(ps -o pid=,ppid=,etime=,args= -p "${left//$'\n'/,}")"
+fi
+
+tried=0 skipped=()
+while IFS=$'\t' read -r status what; do
+  case $status in
+    ok) _pass "$what" ;;
+    skip) skipped+=("$what") ;;
+    *) _fail "$what" ;;
+  esac
+  [[ $what != *:\ click* ]] || tried=1
+done < <(cat "$work"/out.*)
+((${#skipped[@]} == 0)) || printf '  NOTE: not tried: %s\n' "${skipped[@]}"
+# Without any language server, the checks above say nothing about the jumps.
+((tried || FAIL)) || _test_skip_suite 'no language server is installed'
+_test_summary

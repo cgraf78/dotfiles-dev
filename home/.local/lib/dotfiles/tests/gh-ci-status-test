@@ -749,6 +749,117 @@ JSON
   out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run 2>&1)
   _assert_contains 'a reordered patch inventory keeps the warning' \
     'Upstream drift needs review' "$out"
+  # Failed scheduled runs: the same proof clears the failure itself, not
+  # only its advisory, and every broken proof keeps it red.
+  sched_conclusion() {
+    jq -n --argjson epoch "$recent" --arg conclusion "$1" '{
+      workflow_runs: [{
+        id: 22, workflow_id: 11, name: "Nightly", conclusion: $conclusion,
+        status: "completed", created_at: ($epoch | todateiso8601),
+        updated_at: ($epoch | todateiso8601), head_branch: "main",
+        head_sha: "cccccccccccccccccccccccccccccccccccccccc",
+        html_url: "https://github.test/o/alpha/actions/runs/11"
+      }]}' >"$advisory_sched/alpha.11.json"
+  }
+  advisory_zip ''
+  dispatch_zip ''
+  sched_conclusion failure
+  dispatch_run 600 success main "$head_oid"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run --porcelain 2>&1)
+  _assert_exit 'a superseded scheduled failure does not fail the run' 0 "$?"
+  _assert_contains 'a clean dispatch at the current head clears the failure' \
+    $'sched\tpass\talpha\tNightly\tsuccess' "$out"
+  _assert_contains 'the cleared row carries the dispatch URL' \
+    'https://github.test/o/alpha/actions/runs/33' "$out"
+  _assert_not_contains 'the cleared failure is not reported red' \
+    $'sched\tfail\talpha' "$out"
+  sched_conclusion timed_out
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run --porcelain 2>&1)
+  _assert_exit 'a superseded scheduled timeout does not fail the run' 0 "$?"
+  _assert_contains 'a clean dispatch clears the timeout' \
+    $'sched\tpass\talpha\tNightly\tsuccess' "$out"
+  sched_conclusion failure
+  dispatch_run -600 success main "$head_oid"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run --porcelain 2>&1)
+  _assert_exit 'an older dispatch keeps the scheduled failure red' 1 "$?"
+  _assert_contains 'an older dispatch does not clear the failure' \
+    $'sched\tfail\talpha\tNightly\tfailure' "$out"
+  dispatch_run 600 failure main "$head_oid"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run --porcelain 2>&1)
+  _assert_contains 'a failed dispatch does not clear the failure' \
+    $'sched\tfail\talpha\tNightly\tfailure' "$out"
+  dispatch_run 600 success other "$head_oid"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run --porcelain 2>&1)
+  _assert_contains 'a dispatch on another branch does not clear the failure' \
+    $'sched\tfail\talpha\tNightly\tfailure' "$out"
+  dispatch_run 600 success main "$dispatch_oid"
+  compare_fixture .github/workflows/nightly.yml
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run --porcelain 2>&1)
+  _assert_contains 'an intervening workflow change does not clear the failure' \
+    $'sched\tfail\talpha\tNightly\tfailure' "$out"
+  compare_fixture README.md
+  lock_fixture "$dispatch_oid" aaa "$advisory_sched/alpha.buildlock.$dispatch_oid"
+  lock_fixture "$head_oid" aaa "$advisory_sched/alpha.buildlock.$head_oid"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run --porcelain 2>&1)
+  _assert_exit 'a clean ancestor dispatch clears the failure' 0 "$?"
+  _assert_contains 'the ancestor-cleared failure reads as a pass' \
+    $'sched\tpass\talpha\tNightly\tsuccess' "$out"
+  # A drifting dispatch that clears the failure still surfaces its
+  # advisory: clearing the red never hides the warning.
+  dispatch_zip $'Dispatch drift\n'
+  dispatch_run 600 success main "$head_oid"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run --failing --porcelain 2>&1)
+  _assert_contains 'a clearing dispatch still surfaces its advisory' \
+    $'advisory\twarning\talpha\tNightly\tDispatch drift' "$out"
+  dispatch_zip ''
+  sched_conclusion startup_failure
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run --porcelain 2>&1)
+  _assert_exit 'a superseded startup failure does not fail the run' 0 "$?"
+  sched_conclusion failure
+  # An absent dispatch artifact (a workflow that publishes no
+  # advisories) still clears; an unreadable one keeps the failure.
+  rm -f "$advisory_sched/alpha.artifacts.33.json"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run --porcelain 2>&1)
+  _assert_exit 'no dispatch artifact still clears the failure' 0 "$?"
+  cat >"$advisory_sched/alpha.artifacts.33.json" <<'JSON'
+{"total_count":1,"artifacts":[{"id":34,"name":"ci-advisory-v1","expired":true,"size_in_bytes":150,"created_at":"2026-01-02T03:04:05Z"}]}
+JSON
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run --porcelain 2>&1)
+  _assert_exit 'an unreadable dispatch artifact keeps the failure red' 1 "$?"
+  _assert_contains 'the failure stands on unread advisory evidence' \
+    $'sched\tfail\talpha\tNightly\tfailure' "$out"
+  cat >"$advisory_sched/alpha.artifacts.33.json" <<'JSON'
+{"total_count":1,"artifacts":[{"id":34,"name":"ci-advisory-v1","expired":false,"size_in_bytes":150}]}
+JSON
+  dispatch_zip ''
+  # A stale failure is never cleared, however clean the dispatch: the
+  # schedule itself may be dead.
+  jq -n --argjson epoch "$stale" '{
+    workflow_runs: [{
+      id: 22, workflow_id: 11, name: "Nightly", conclusion: "failure",
+      status: "completed", created_at: ($epoch | todateiso8601),
+      updated_at: ($epoch | todateiso8601), head_branch: "main",
+      head_sha: "cccccccccccccccccccccccccccccccccccccccc",
+      html_url: "https://github.test/o/alpha/actions/runs/11"
+    }]}' >"$advisory_sched/alpha.11.json"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run --porcelain 2>&1)
+  _assert_exit 'a stale failure is not cleared by a dispatch' 1 "$?"
+  _assert_contains 'the stale failure still reports stale' \
+    $'stale\tfail\talpha\tNightly\tfailure' "$out"
+  # Pending scheduled runs are never superseded.
+  jq -n --argjson epoch "$recent" '{
+    workflow_runs: [{
+      id: 22, workflow_id: 11, name: "Nightly", conclusion: null,
+      status: "in_progress", created_at: ($epoch | todateiso8601),
+      updated_at: ($epoch | todateiso8601), head_branch: "main",
+      head_sha: "cccccccccccccccccccccccccccccccccccccccc",
+      html_url: "https://github.test/o/alpha/actions/runs/11"
+    }]}' >"$advisory_sched/alpha.11.json"
+  out=$(RECORDS=$advisory_records SCHED_DIR=$advisory_sched run --porcelain 2>&1)
+  _assert_contains 'a pending scheduled run is not superseded' \
+    $'sched\tpending\talpha\tNightly\tin_progress' "$out"
+  sched_conclusion success
+  advisory_zip $'Upstream drift needs review\n'
   # Artifact listing shape/completeness: malformed or truncated evidence
   # is unreadable, never absent; newest same-name artifact wins, tie errs.
   rm -f "$advisory_sched/alpha.11.dispatch.json"
@@ -1547,7 +1658,7 @@ _sched "$settled_sched" alpha 11 Nightly failure "$recent"
 : >"$gh_log"
 RECORDS="$fixtures/watch" SCHED_DIR=$settled_sched run --watch --interval=1 >/dev/null 2>&1
 _assert_eq "watch: settled scheduled runs are not re-read" "1" \
-  "$(grep -c 'alpha/actions/workflows/11/runs' "$gh_log")"
+  "$(grep -c 'alpha/actions/workflows/11/runs.*event=schedule' "$gh_log")"
 _assert_contains "watch: explains each wait" "2 pending, 0 failing; checking again in 1s" "$out"
 _assert_contains "watch: retries a failed poll" "query failed; retrying" "$out"
 _assert_file_content "watch: re-queries after a failed poll" "3" "$fixtures/counter"
@@ -1768,7 +1879,7 @@ _sched "$plan_sched" unread 1 Run1 failure "$recent"
 out=$(RECORDS=$plan_records SCHED_DIR=$plan_sched run --porcelain 2>&1)
 _assert_eq "schedules: asks only workflows that can have scheduled runs" \
   $'mixed 2\nmixed 4\nmixed 5\nmixed 6\nunread 1' \
-  "$(sed -n 's|.*repos/[^/]*/\([^/]*\)/actions/workflows/\([0-9]*\)/runs.*|\1 \2|p' "$gh_log" | sort)"
+  "$(grep 'event=schedule' "$gh_log" | sed -n 's|.*repos/[^/]*/\([^/]*\)/actions/workflows/\([0-9]*\)/runs.*|\1 \2|p' | sort)"
 _assert_eq "schedules: reports the runs of exactly those" $'Run1\nRun2\nRun4\nRun5\nRun6' \
   "$(grep "^sched$tab" <<<"$out" | cut -f 4 | sort)"
 out=$(RECORDS=$plan_records SCHED_DIR=$plan_sched run 2>&1)

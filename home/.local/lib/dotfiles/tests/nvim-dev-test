@@ -999,6 +999,19 @@ output=$(_nvim_lua '
   for _, server in ipairs({ "bashls", "biome", "cssls", "dockerls", "jsonls", "superhtml", "taplo", "yamlls" }) do
     assert(type(servers[server]) == "table", "missing " .. server)
   end
+  -- Whatever is installed: the default command is the one that finds build stages.
+  vim.fn.executable = function() return 1 end
+  specs = dofile(vim.fn.expand("~/.config/nvim/lua/plugins/coding.lua"))
+  for _, spec in ipairs(specs) do
+    if spec[1] == "neovim/nvim-lspconfig" then
+      assert(spec.opts.servers.dockerls.cmd == nil)
+      assert(spec.opts.servers.docker_compose_language_service.enabled == false)
+      -- Without this, a click right after opening a file goes to the import line. A small
+      -- project is often loaded too fast to show it.
+      local vtsls = spec.opts.servers.vtsls.settings
+      assert(vtsls.typescript.tsserver.useSyntaxServer == "never")
+    end
+  end
   assert(servers.jsonls.settings.json.schemas[1].name == "json")
   assert(servers.taplo.settings.evenBetterToml.schema.associations["*.toml"] == "schema")
   -- LazyVim skips its own setup of a server when this returns something.
@@ -1138,6 +1151,7 @@ _assert_eq 'Dev workspace detects repository roots and supplies bare-repo Lazygi
   'workspace-lazygit-ok' "$output"
 
 echo '=== Diffview behavior ==='
+# shellcheck disable=SC2016 # backticks in names of files
 output=$(_nvim_lua '
   local cycle = function() end
   package.loaded["diffview.actions"] = { cycle_layout = cycle }
@@ -1147,12 +1161,31 @@ output=$(_nvim_lua '
     if key[1] == "<leader>df" then current_file = key[2] end
   end
   assert(type(current_file) == "function")
-  local commands = {}
+  local run, commands = vim.cmd, {}
   local escaped_file = vim.fn.fnameescape("path with spaces.lua")
   vim.fn.expand = function() return "path with spaces.lua" end
   vim.cmd = function(command) table.insert(commands, command) end
   current_file()
-  assert(commands[1] == "DiffviewOpen -- " .. escaped_file)
+  assert(vim.deep_equal(commands[1], { cmd = "DiffviewOpen", args = { "--", escaped_file } }))
+  -- With the real vim.cmd, a name is one argument, whatever it looks like.
+  vim.cmd = run
+  vim.cmd.cd(vim.env.TMPDIR)
+  local calls = {}
+  vim.api.nvim_create_user_command("DiffviewOpen", function(call)
+    table.insert(calls, call.args)
+  end, { nargs = "*" })
+  local names = {
+    "a`touch RAN`b",
+    "`=writefile([], \"RAN\")`",
+    "a|call writefile([], \"RAN\")",
+    "a\ncall writefile([], \"RAN\")",
+  }
+  for index, name in ipairs(names) do
+    vim.fn.expand = function() return name end
+    current_file()
+    assert(#calls == index and calls[index] == "-- " .. vim.fn.fnameescape(name), vim.inspect(calls))
+  end
+  assert(vim.fn.filereadable("RAN") == 0, "a name was run")
   local opts = spec.opts()
   assert(opts.view.default.layout == "diff2_vertical")
   local function mapping(maps, lhs)
@@ -1406,4 +1439,122 @@ output=$(_nvim_lua '
   vim.api.nvim_exec_autocmds("User", { pattern = "VeryLazy" })
 ')
 _assert_eq 'Workspace dev spec re-import keeps a single keymap hook' 'setup' "$output"
+# VS Code gets the shell files of HOME as one pattern in a settings file. Neovim's
+# are a table in the editor overlay, and it asks the repositories for libraries.
+VSCODE_SETTINGS=$DOT_TEST_SOURCE_HOME/.vscode/settings.json
+export VSCODE_SETTINGS
+WORKSPACE_POLICY=$DOT_TEST_SOURCE_HOME/.config/nvim/lua/config/nvim-workspace.lua
+[[ -r $WORKSPACE_POLICY ]] || WORKSPACE_POLICY=$DOT_TEST_HOST_HOME/.config/nvim/lua/config/nvim-workspace.lua
+export WORKSPACE_POLICY
+if [[ -r $WORKSPACE_POLICY ]]; then
+  output=$(_nvim_lua '
+    local shell = dofile(vim.env.WORKSPACE_POLICY).options().shell
+    local text = table.concat(vim.fn.readfile(vim.env.VSCODE_SETTINGS), "\n")
+    local pattern = vim.json.decode(text)["bashIde.globPattern"]
+    local have = vim.split(assert(pattern:match("^{(.*)}$")), ",", { plain = true })
+    local want = vim.list_extend(vim.deepcopy(shell.home_files), shell.home_globs)
+    for _, dir in ipairs(shell.home_dirs) do
+      table.insert(want, dir.glob)
+    end
+    for _, entry in ipairs(want) do
+      if not vim.tbl_contains(have, entry) then print("not in VS Code: " .. entry) end
+    end
+    print("compared " .. (#want > 6 and "lists" or "nothing"))
+  ')
+  _assert_eq 'VS Code indexes the shell files that Neovim searches for HOME' 'compared lists' "$output"
+else
+  echo '  SKIP: VS Code indexes the shell files that Neovim searches for HOME: no editor overlay installed'
+fi
+
+# Every way to load a library that the dotfiles use, in one fixture each.
+SHELL_SOURCES_LUA=$(cd -- "${BASH_SOURCE[0]%/*}" && pwd)/dev/shell-sources.lua
+export SHELL_SOURCES_LUA
+SHELL_SOURCES_HOME=$(_tmpdir)
+export SHELL_SOURCES_HOME
+mkdir -p "$SHELL_SOURCES_HOME"/{.config/shell/env.d,.local/bin,.local/lib/{listed,new/deep,tests}}
+# shellcheck disable=SC2016 # code for the fixtures
+shell_forms=(
+  '. "$HOME/.local/lib/new/%s.sh"'
+  '. "${HOME}/.local/lib/new/%s.sh"'
+  '. "$HOME"/.local/lib/new/%s.sh'
+  'source ~/.local/lib/new/%s.sh || return'
+  '. "$_folder/%s.sh"'
+  '. "$_root/$_folder/%s.sh"'
+  '. "${_library:-$HOME/.local/lib/new/%s.sh}"'
+  '_library=$HOME/.local/lib/new/%s.sh; . "${_library}"'
+  '. "${BASH_SOURCE[0]%%/*}/../../../.local/lib/new/%s.sh"'
+  '. "$(dirname "${BASH_SOURCE[0]}")/../../../.local/lib/new/%s.sh"'
+  '. "$(cd "$(dirname "$0")" && pwd)/%s.sh"'
+  '. "${${(%%):-%%x}:a:h:h:h:h}/.local/lib/new/%s.sh"'
+  'for _name in "$HOME/.local/lib/new/%s.sh"; do . "$_name"; done'
+  'if false; then :; elif . "$HOME/.local/lib/new/%s.sh"; then :; fi'
+  'builtin . "$HOME/.local/lib/new/%s.sh"'
+  'case x in x) . "$HOME/.local/lib/new/%s.sh" ;; esac'
+  'declare -F name >/dev/null || . "$HOME/.local/lib/new/%s.sh" 2>/dev/null'
+  '{ . "$HOME/.local/lib/new/%s.sh" && true; } || return'
+)
+shell_files=(.bashrc .local/bin/tool .local/lib/listed/listed.sh .local/lib/new/{data,unused,deep/all}.sh
+  .local/lib/tests/helper.sh)
+expected=""
+for index in "${!shell_forms[@]}"; do
+  name=form$index
+  file=.config/shell/env.d/$name.sh
+  # shellcheck disable=SC2059 # each form is a format
+  printf "${shell_forms[index]}\\n" "$name" >"$SHELL_SOURCES_HOME/$file"
+  printf '%s() {\n  :\n}\n' "$name" >"$SHELL_SOURCES_HOME/.local/lib/new/$name.sh"
+  shell_files+=("$file" ".local/lib/new/$name.sh")
+  expected+=".local/lib/new/$name.sh (from $file)"$'\n'
+done
+for file in .local/lib/{listed/listed,tests/helper,new/unused,new/deep/all}.sh; do
+  printf 'function_of_%s() {\n  :\n}\n' "$(basename "$file" .sh)" >"$SHELL_SOURCES_HOME/$file"
+done
+printf 'value=1\n' >"$SHELL_SOURCES_HOME/.local/lib/new/data.sh"
+cat >"$SHELL_SOURCES_HOME/.bashrc" <<'EOF'
+# shellcheck shell=bash
+. "$HOME/.local/lib/listed/listed.sh"
+. "$HOME/.local/lib/new/data.sh"
+. "$HOME/.local/lib/new/missing.sh"
+# . "$HOME/.local/lib/new/unused.sh"
+EOF
+cat >"$SHELL_SOURCES_HOME/.local/bin/tool" <<'EOF'
+#!/usr/bin/env bash
+for library in "${0%/*}"/../lib/new/deep/*.sh; do . "$library"; done
+EOF
+expected+=".local/lib/new/deep/all.sh (from .local/bin/tool)"
+output=$(SHELL_SOURCES_FILES=$(printf '%s\n' "${shell_files[@]}") _nvim_lua '
+  local missing, count = dofile(vim.env.SHELL_SOURCES_LUA).unlisted(
+    vim.env.SHELL_SOURCES_HOME,
+    "{.bashrc,.config/shell/**/*@(.sh|.zsh),.local/lib/listed/*.sh}",
+    vim.split(vim.env.SHELL_SOURCES_FILES, "\n")
+  )
+  print(table.concat(missing, "\n"))
+  print(count)
+')
+_assert_eq 'The check names each loaded library that VS Code does not index' \
+  "$(LC_ALL=C sort <<<"$expected")"$'\n20' "$output"
+
+# The installed files, with the overlays that belong together in every dev profile: of
+# the home under test where that is a complete one, as in the test of the installed
+# profiles, or else of this account.
+installed_home=""
+for candidate in "${DOT_TEST_SOURCE_HOME:-}" "${DOT_TEST_HOST_HOME:-}"; do
+  if [[ -n $candidate && -d $candidate/.dotfiles-dev && (-d $candidate/.dotfiles || -e $candidate/.git) ]]; then
+    installed_home=$candidate
+    break
+  fi
+done
+if [[ -n $installed_home ]]; then
+  output=$(SHELL_SOURCES_HOME=$installed_home _nvim_lua '
+    local sources, home = dofile(vim.env.SHELL_SOURCES_LUA), vim.env.SHELL_SOURCES_HOME
+    local text = table.concat(vim.fn.readfile(vim.env.VSCODE_SETTINGS), "\n")
+    local glob = vim.json.decode(text)["bashIde.globPattern"]
+    local missing, count = sources.unlisted(home, glob, sources.installed_files(home, { "nvim", "dev" }))
+    print(table.concat(missing, "\n") .. (count > 3 and "all of them" or "found nothing"))
+  ')
+  _assert_eq 'VS Code indexes every library that the installed shell files load' 'all of them' "$output"
+else
+  # The test of the installed profiles allows no skip that names Neovim.
+  echo '  SKIP: Neovim: VS Code indexes every library that the installed shell files load: no installed dotfiles'
+fi
+
 _test_summary
