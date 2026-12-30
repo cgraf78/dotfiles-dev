@@ -4,13 +4,6 @@ local schema_policy = require("config.schema-policy")
 
 language_policy.add_filetypes()
 
-local function docker_cmd()
-  if vim.fn.executable("docker-language-server") == 1 then
-    return { "docker-language-server", "--stdio" }
-  end
-  return nil
-end
-
 -- Checkrun's rules for a linter, for where a project has none of its own.
 local function fallback(policy)
   return require("config.checkrun-nvim").config_fallback(policy)
@@ -83,13 +76,13 @@ return {
         -- The CMake server often hangs when Neovim asks it to end, and stays behind when the
         -- editor is gone. It has nothing to save, so end it at once.
         neocmake = { exit_timeout = true },
-        -- Override the default npm-based docker-langserver with Docker's
-        -- official Go binary when shdeps/brew provides it. Otherwise leave
-        -- the default command intact so Mason's fallback can provide
-        -- docker-langserver.
-        dockerls = {
-          cmd = docker_cmd(),
-        },
+        -- This keeps the default, `docker-langserver`. Docker's own server,
+        -- `docker-language-server`, does not know the stages of a Dockerfile, so it finds
+        -- no definitions there.
+        dockerls = {},
+        -- It starts only for a file type that nothing sets. The YAML server takes Compose
+        -- files, with their schema.
+        docker_compose_language_service = { enabled = false },
         jsonls = {
           settings = {
             json = {

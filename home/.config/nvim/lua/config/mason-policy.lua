@@ -15,7 +15,6 @@ local lsp_server_packages = {
   biome = "biome",
   clangd = "clangd",
   cssls = "css-lsp",
-  docker_compose_language_service = "docker-compose-language-service",
   dockerls = "dockerfile-language-server",
   gopls = "gopls",
   jsonls = "json-lsp",
