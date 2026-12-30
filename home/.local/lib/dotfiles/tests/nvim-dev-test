@@ -1060,6 +1060,80 @@ _bash_server_case 'and none on a later one' 'server start' v22.1.0 '#!/usr/bin/e
 _bash_server_case 'another launcher stays as it is' 'as before' v16.20.2 '#!/usr/bin/env bash'
 _bash_server_case 'without a server, nothing changes' 'as before' v16.20.2 ''
 
+# Attach files to a server that asks for its settings once it has them all, as the Bash
+# server does. Prints what it gets from then on.
+_bash_files_case() {
+  local label=$1 want=$2 files=$3
+  output=$(FILES=$files _nvim_lua '
+    local config = { name = "bashls", handlers = { other = print } }
+    require("config.bash-server").setup("bashls", config)
+    assert(config.handlers.other == print, "the other handlers stay")
+    local said, opened, answered = {}, {}, false
+    -- Ends the start of the server.
+    local begin
+    config.settings = { bashIde = { globPattern = "*.sh" } }
+    config.cmd = function(dispatchers)
+      local closing = false
+      return {
+        request = function(method, _, callback)
+          if method == "initialize" then
+            begin = function() callback(nil, { capabilities = { textDocumentSync = 1 } }) end
+          else
+            vim.schedule(function() callback(nil, vim.NIL) end)
+          end
+          return true, 1
+        end,
+        notify = function(method, params)
+          local document = params and params.textDocument
+          if method == "initialized" then
+            vim.schedule(function()
+              local item = { section = "bashIde" }
+              local answer = dispatchers.server_request("workspace/configuration", { items = { item } })
+              assert(answer[1].globPattern == "*.sh", "the server gets its settings")
+              answered = true
+            end)
+          elseif method == "textDocument/didOpen" then
+            opened[document.uri] = document
+          elseif method == "textDocument/didChange" then
+            assert(answered, "a file came before the settings")
+            local first = opened[document.uri]
+            assert(params.contentChanges[1].text == first.text, "the text is another one")
+            assert(document.version == first.version, "the version is another one")
+            said[#said + 1] = vim.fs.basename(document.uri)
+          end
+          return true
+        end,
+        is_closing = function() return closing end,
+        terminate = function() closing = true end,
+      }
+    end
+    local folder = vim.fn.tempname()
+    vim.fn.mkdir(folder, "p")
+    config.root_dir = folder
+    local texts = { unix = "echo 1\n", dos = "echo 1\r\necho 2\r\n", cut = "echo 1\necho 2", empty = "" }
+    for name in vim.env.FILES:gmatch("%S+") do
+      local file = assert(io.open(folder .. "/" .. name, "wb"))
+      file:write(texts[name])
+      file:close()
+      vim.cmd.edit(folder .. "/" .. name)
+      vim.bo.bufhidden = "hide"
+      assert(vim.lsp.start(config))
+    end
+    begin()
+    assert(vim.wait(5000, function() return answered end, 5), "the server does not start")
+    -- What the answer has caused is in the queue already.
+    local through = false
+    vim.schedule(function() through = true end)
+    assert(vim.wait(5000, function() return through end, 5))
+    table.sort(said)
+    print(#said > 0 and table.concat(said, " ") or "nothing")
+  ')
+  _assert_eq "$label" "$want" "$output"
+}
+_bash_files_case 'the Bash server gets every file that was open at its start' \
+  'cut dos empty unix' 'unix dos cut empty'
+_bash_files_case 'a single file only once' 'nothing' 'unix'
+
 echo '=== Mason fallback policy ==='
 output=$(_nvim_lua '
   local policy = require("config.mason-policy")

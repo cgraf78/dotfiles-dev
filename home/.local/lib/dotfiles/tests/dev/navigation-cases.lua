@@ -5,6 +5,8 @@
 -- server               the language server that must attach, by its name in Neovim
 -- without_definitions  servers that attach too, but do not offer this
 -- open                 the file to start with, if it is not the one of the first case
+-- held                 the server, the first of `needs`, starts only after the first click, as
+--                      on a slow machine: the file of that click is open then, too
 -- no_repository        the project is no Git repository
 -- files                their text by path; @ROOT@ is the folder of the project
 -- directory            instead of `files`: a folder that is there already. Nothing is written,
@@ -248,6 +250,47 @@ shared_step x
         file = "bin/run",
         at = ". ../lib/«common».sh",
         to = { { file = "lib/common.sh" } },
+      },
+    },
+  },
+  {
+    -- The server gets two files at once here, and reads by itself only the last one.
+    name = "shell, slow start",
+    needs = { "bash-language-server" },
+    server = "bashls",
+    held = true,
+    files = {
+      ["bin/run"] = [[
+#!/usr/bin/env bash
+. ../lib/common.sh
+
+local_helper() {
+  echo 1
+}
+
+local_helper
+shared_step now
+]],
+      ["lib/common.sh"] = [[
+# shellcheck shell=bash
+shared_step() {
+  echo "$1"
+}
+]],
+    },
+    cases = {
+      {
+        kind = "same file",
+        file = "bin/run",
+        at = "«local_helper»",
+        to = { { file = "bin/run", text = "local_helper() {" } },
+        nth_line = 8,
+      },
+      {
+        kind = "other file",
+        file = "bin/run",
+        at = "«shared_step» now",
+        to = { { file = "lib/common.sh", text = "shared_step() {" } },
       },
     },
   },

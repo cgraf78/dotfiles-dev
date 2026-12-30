@@ -47,7 +47,8 @@ local Editor = {}
 local opened = 0
 Editor.__index = Editor
 
-function Editor.open(file, directory, read_only)
+-- `programs` is a folder with programs to use before all others.
+function Editor.open(file, directory, read_only, programs)
   local self = setmetatable({}, Editor)
   opened = opened + 1
   local socket = task.socket .. "." .. opened
@@ -58,7 +59,11 @@ function Editor.open(file, directory, read_only)
   vim.list_extend(command, { "--listen", socket, file })
   -- In a terminal buffer, which answers what Neovim asks a terminal.
   vim.api.nvim_win_set_buf(0, vim.api.nvim_create_buf(false, true))
-  self.terminal = vim.fn.jobstart(command, { term = true, cwd = directory })
+  self.terminal = vim.fn.jobstart(command, {
+    term = true,
+    cwd = directory,
+    env = programs and { PATH = programs .. ":" .. vim.env.PATH } or nil,
+  })
   assert(self.terminal > 0, "Neovim does not start")
   self.job = assert(
     Editor.wait(20000, function()
@@ -200,6 +205,24 @@ local function write(name, project)
     vim.fn.writefile({ "ref: refs/heads/main" }, root .. "/.git/HEAD")
   end
   return assert(vim.uv.fs_realpath(root))
+end
+
+-- Put `program` into a folder so that it starts only once the file `go` is there. Returns the
+-- folder, and `go`.
+local function hold(name, program)
+  -- The setup starts a script for node in its own way, so it has to see that one.
+  local first = vim.fn.readfile(vim.fn.exepath(program), "", 1)[1] or ""
+  program = first:find("^#!.*node") and "node" or program
+  local folder = vim.fs.joinpath(task.root, (name:gsub("%W+", "-")) .. ".held")
+  local held, go = vim.fs.joinpath(folder, program), vim.fs.joinpath(folder, "go")
+  vim.fn.mkdir(folder, "p")
+  vim.fn.writefile({
+    "#!/bin/sh",
+    ("until [ -e '%s' ]; do sleep 0.1; done"):format(go),
+    ("exec '%s' \"$@\""):format(vim.fn.exepath(program)),
+  }, held)
+  vim.fn.setfperm(held, "rwx------")
+  return folder, go
 end
 
 -- `text` is a part of a line with the clicked place between « and ».
@@ -438,11 +461,18 @@ local function check(project)
   else
     root = write(project.name, project)
   end
-  local editor = Editor.open(vim.fs.joinpath(root, file), root, project.directory ~= nil)
+  local programs, go
+  if project.held then
+    programs, go = hold(project.name, project.needs[1])
+  end
+  local editor = Editor.open(vim.fs.joinpath(root, file), root, project.directory ~= nil, programs)
   local ok, message = pcall(function()
     editor.noted = #read_log(editor)
     if project.server and not project.directory then
       check_first_click(editor, root, project)
+    end
+    if go then
+      vim.fn.writefile({}, go)
     end
     if check_servers(editor, project) then
       check_cases(editor, root, project)
