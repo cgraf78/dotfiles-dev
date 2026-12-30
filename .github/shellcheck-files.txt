@@ -102,6 +102,7 @@ program	home/.local/lib/dotfiles/tests/dev/clean-env.sh
 program	home/.local/lib/dotfiles/tests/dev/codex-merges.sh
 program	home/.local/lib/dotfiles/tests/dev/doctor.sh
 program	home/.local/lib/dotfiles/tests/dev/dot-offline-setup.sh
+program	home/.local/lib/dotfiles/tests/dev/editor.sh
 program	home/.local/lib/dotfiles/tests/dev/helpers.sh
 program	home/.local/lib/dotfiles/tests/dev/launchers.sh
 program	home/.local/lib/dotfiles/tests/dev/load-merge-api.sh
@@ -131,6 +132,7 @@ program	home/.local/lib/dotfiles/tests/hive-memory-config-test
 program	home/.local/lib/dotfiles/tests/lua-dev-test
 program	home/.local/lib/dotfiles/tests/mise-refresh-workflow-test
 program	home/.local/lib/dotfiles/tests/nvim-dev-test
+program	home/.local/lib/dotfiles/tests/nvim-navigation-test
 program	home/.local/lib/dotfiles/tests/pi-guarded-test
 program	home/.local/lib/dotfiles/tests/pi-keybindings-test
 program	home/.local/lib/dotfiles/tests/profile-deactivate-test

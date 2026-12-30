@@ -13,37 +13,23 @@ set -euo pipefail
 export NO_COLOR=1
 . "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
 . "${BASH_SOURCE[0]%/*}/dev/surfaces.sh" || exit 1
+. "${BASH_SOURCE[0]%/*}/dev/editor.sh" || exit 1
 
 root=$(_dev_repo_root)/home
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 work=$(cd -- "$(_tmpdir)" && pwd -P)
-host_home=${DOT_TEST_HOST_HOME:-$HOME}
-nvim=${NVIM_TEST_BIN:-$(HOME=$host_home command -v nvim || true)}
-data=$host_home/.local/share/nvim
 
 checkrun_root=$(_surfaces_provider checkrun "${DOT_TEST_CHECKRUN_ROOT:-}" bin/checkrun) ||
   _surfaces_skip 'the editor needs Checkrun (installed or a provider checkout)' checkrun
-[[ -n $nvim && -d $data/lazy/LazyVim && -r $host_home/.config/nvim/init.lua ]] ||
-  _test_skip_suite 'the editor needs Neovim with its installed plugins'
+_editor_find
+_editor_require
 for name in jq python3 diff; do
   command -v "$name" >/dev/null 2>&1 || _test_skip_suite "the editor needs $name"
 done
 files=()
 _surfaces_write "$checkrun_root" "$work"
 
-# Settings are copied, so that nothing can write through a link. Plugins and
-# language servers are programs, and stay where they are.
-mkdir -p "$work"/{config,data/nvim,state/dot/overlays/dev,tmp}
-mkdir -m 700 "$work/run"
-cp -RL "$host_home/.config/nvim" "$work/config/nvim"
-cp -R "$root/.config/nvim/." "$work/config/nvim/"
-for name in git mise sley; do
-  [[ ! -d $host_home/.config/$name ]] || cp -RL "$host_home/.config/$name" "$work/config/$name"
-done
-# The setup installs missing parsers into `site`, so that is a copy, and no plugin and
-# no server is installed below.
-ln -s "$data/lazy" "$work/data/nvim/lazy"
-[[ ! -d $data/site ]] || cp -RL "$data/site" "$work/data/nvim/site"
+_editor_write "$work"
 export CHECKRUN_CONFIG_DIR=$root/.config/checkrun
 # Schemas have a suite of their own, and can need the network.
 CHECKRUN_SCHEMA_LINT=$(type -P true)
@@ -81,21 +67,8 @@ for ((share = 0; share < editors; share++)); do
     --args "${files[@]}" >"$work/task.$share"
 done
 
-# Keep the real home: the setup finds its providers there. Everything that it writes
-# goes to the folders above. Each has a cache of its own, because editors that start
-# together can read the compiled Lua files of each other half written.
 edit() {
-  local run=$work/run/$1
-  mkdir -m 700 "$run"
-  cp -R "$work/state" "$run/state"
-  cd -- "$work/repo" && exec env -u TMUX -u HERDR_SOCKET_PATH -u HERDR_CLIENT_SOCKET_PATH \
-    HOME="$host_home" TMPDIR="$work/tmp" TERM=xterm-256color NO_TMUX=1 NO_MUX=1 \
-    NVIM_LAUNCHER_FORCE_NEW=1 MISE_TRUSTED_CONFIG_PATHS="$work:$host_home" \
-    PATH="$PATH:$data/mason/bin" MISE_DATA_DIR="${MISE_DATA_DIR:-$host_home/.local/share/mise}" MISE_OFFLINE=1 \
-    XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" \
-    XDG_CACHE_HOME="$run/cache" XDG_STATE_HOME="$run/state" XDG_RUNTIME_DIR="$run" SURFACES_TASK="$work/task.$1" \
-    python3 "$here/dev/run-editor.py" 150 "$$" "$nvim" -n -i NONE \
-    --cmd 'lua vim.g.disable_session_restore = true; vim.g.plugin_install_disabled = true; vim.g.mason_disabled = true' \
+  cd -- "$work/repo" && SURFACES_TASK=$work/task.$1 _editor_run "$work" "$1" "$EDITOR_NVIM" "${EDITOR_ARGUMENTS[@]}" \
     --cmd "luafile $here/dev/surfaces.lua" >"$work/editor.$1.log" 2>&1
 }
 pids=()
@@ -144,7 +117,7 @@ _assert_eq "Neovim saves the bytes of checkrun format" "" \
 # A server that this host has must start, or the comparison above says little.
 lost=
 while read -r filetype server; do
-  PATH="$PATH:$data/mason/bin" type -P "$server" >/dev/null || continue
+  PATH="$PATH:$EDITOR_DATA/mason/bin" type -P "$server" >/dev/null || continue
   [[ $(jq --arg filetype "$filetype" '[.files[] | select(.filetype == $filetype) | .servers] | add' \
     "$work/found") != 0 ]] || lost+="$server "
 done <<'EOF'
