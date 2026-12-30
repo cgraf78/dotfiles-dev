@@ -61,7 +61,8 @@
         "type": "object",
         "required": [
           "Name",
-          "Query"
+          "Query",
+          "Diagnostic"
         ],
         "properties": {
           "Name": {
@@ -70,7 +71,7 @@
           "Query": {
             "type": "string"
           },
-          "Diags": {
+          "Diagnostic": {
             "type": "array",
             "items": {
               "type": "object",
