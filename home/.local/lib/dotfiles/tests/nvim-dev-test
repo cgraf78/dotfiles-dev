@@ -999,6 +999,15 @@ output=$(_nvim_lua '
   for _, server in ipairs({ "bashls", "biome", "cssls", "dockerls", "jsonls", "superhtml", "taplo", "yamlls" }) do
     assert(type(servers[server]) == "table", "missing " .. server)
   end
+  -- Whatever is installed: the default command is the one that finds build stages.
+  vim.fn.executable = function() return 1 end
+  specs = dofile(vim.fn.expand("~/.config/nvim/lua/plugins/coding.lua"))
+  for _, spec in ipairs(specs) do
+    if spec[1] == "neovim/nvim-lspconfig" then
+      assert(spec.opts.servers.dockerls.cmd == nil)
+      assert(spec.opts.servers.docker_compose_language_service.enabled == false)
+    end
+  end
   assert(servers.jsonls.settings.json.schemas[1].name == "json")
   assert(servers.taplo.settings.evenBetterToml.schema.associations["*.toml"] == "schema")
   -- LazyVim skips its own setup of a server when this returns something.
