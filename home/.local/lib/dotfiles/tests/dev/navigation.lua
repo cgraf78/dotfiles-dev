@@ -345,22 +345,50 @@ local function check_servers(editor, project)
   return usable
 end
 
--- Whether the text of a case is still in its file. Only a project written here is sure to
--- have it.
-local function is_there(root, project, case)
-  if
-    not project.directory or pcall(find, vim.fs.joinpath(root, case.file), case.at, case.nth_line)
-  then
+-- Whether a target is still in its file. One outside of the project belongs to a server.
+local function has_target(root, target)
+  if target.file:find("^%*?/") then
     return true
   end
-  report("skip", ("%s, %s: not checked, the text is gone"):format(project.name, case.kind))
-  return false
+  local ok, lines = pcall(vim.fn.readfile, vim.fs.joinpath(root, target.file))
+  return ok
+    and vim.iter(lines):any(function(line)
+      return line:find(target.text or "", 1, true) ~= nil
+    end)
+end
+
+-- Whether a case can show anything.
+local function is_usable(root, project, case)
+  local path = vim.fs.joinpath(root, case.file)
+  local found, number = pcall(find, path, case.at, case.nth_line)
+  local there = found
+    and (
+      not case.to
+      or vim.iter(case.to):any(function(target)
+        return has_target(root, target)
+      end)
+    )
+  if not there then
+    -- Only a project that is written here is sure to have its text.
+    local status = project.directory and "skip" or "fail"
+    report(status, ("%s, %s: not checked, the text is gone"):format(project.name, case.kind))
+    return false
+  end
+  local start = { file = path, text = vim.fn.readfile(path)[number] }
+  if matches(root, case.to, start) then
+    report(
+      "fail",
+      ("%s, %s: the clicked line counts as the target"):format(project.name, case.kind)
+    )
+    return false
+  end
+  return true
 end
 
 local function check_cases(editor, root, project)
   local limit = first_answer
   local cases = vim.tbl_filter(function(case)
-    return is_there(root, project, case)
+    return is_usable(root, project, case)
   end, project.cases or {})
   for _, case in ipairs(cases) do
     for _, key in ipairs({ "click", "F12", "gd" }) do
