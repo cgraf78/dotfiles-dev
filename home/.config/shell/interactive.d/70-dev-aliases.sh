@@ -56,7 +56,13 @@ __codex_local_tui() {
   done
 }
 
+# An overlay that has something to do before Codex starts defines the function
+# codex_before_start. It gets the arguments of the call, and Codex starts whatever
+# it returns. A codex() of its own would lose every option that is added here.
 codex() {
+  if typeset -f codex_before_start >/dev/null 2>&1; then
+    codex_before_start "$@" || :
+  fi
   # Shared Codex backends execute lifecycle hooks without the TUI's terminal.
   # Keep interactive local work in the foreground so AgentGuard can prove
   # pane ownership; never guess a thread's pane from cwd or process recency.

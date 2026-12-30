@@ -41,6 +41,10 @@ unchanged. This integration requires a Codex version supporting `--no-daemon`
 to retain the shared backend, including with older binaries; detached hooks
 then deliberately omit pane marks rather than claiming an unrelated terminal.
 
+An overlay that has to do something before Codex starts defines the shell function
+`codex_before_start`. The `codex` function calls it with the arguments of the call
+and starts Codex whatever it returns, so the overlay needs no `codex` of its own.
+
 Run both public-boundary scans with this repository's allowlist:
 
 ```bash
