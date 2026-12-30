@@ -1,0 +1,248 @@
+#!/usr/bin/env bash
+# pi-keybindings-test - the keys that the pi hook sets in Pi's own settings.
+
+# shellcheck disable=SC2016 # `$schema` is a key.
+# shellcheck disable=SC2088 # The hook names the file with a tilde.
+# shellcheck disable=SC2329 # The sourced hook calls these.
+
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
+set -o pipefail
+export NO_COLOR=1
+
+# shellcheck source=helpers.sh
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
+
+library=$(_dev_repo_root)/home/.local/lib/dotfiles/merge-hooks.d
+_test_load_dot_merge_api || {
+  _fail 'pi keys: standalone dot checkout is available'
+  _test_summary
+}
+HOME=$(_tmpdir)
+export HOME
+dot_hook_source() {
+  case $1 in
+    merge-hooks.d/lib/pi-keybindings.sh)
+      # shellcheck source=/dev/null
+      . "${library%/merge-hooks.d}/$1"
+      ;;
+    *) return 0 ;;
+  esac
+}
+# What the hook sees: whether Pi and jq are there, and how the other half ends.
+has_pi=1 has_jq=1 adapter_status=0
+_dot_tool_any_command() { [[ $* == pi && $has_pi == 1 ]]; }
+dot_json_available() { [[ $has_jq == 1 ]]; }
+_merge_hook_agentguard_adapter() { return "$adapter_status"; }
+dot_hook_warn() { printf '%s\n' "$*"; }
+
+# shellcheck source=/dev/null
+. "$library/pi.sh"
+
+agent=$HOME/.pi/agent
+file=$agent/keybindings.json
+reset() {
+  rm -rf "$HOME/.pi"
+  mkdir -p "$agent"
+}
+# Run the hook; set `status` and `output`.
+run() {
+  status=0
+  output=$(merge 2>&1) || status=$?
+}
+content() { jq -cS . "$file" 2>/dev/null; }
+only_file() { (cd "$agent" && find . ! -name . -print | sort | tr '\n' ' '); }
+# Whether the file is still the one that was marked: a replaced file has another
+# inode. The mark must not be empty, or two failures would look the same.
+inode_of() { stat -c %i "$file" 2>/dev/null || stat -f %i "$file"; }
+mark_file() { marked=$(inode_of); }
+replaced() {
+  [[ -n $marked ]] || echo unmarked
+  [[ $(inode_of) == "$marked" ]] && echo same || echo new
+}
+own='{"app.session.deleteNoninvasive":[],"tui.editor.deleteWordBackward":["ctrl+w","alt+backspace","ctrl+backspace"]}'
+
+echo "=== pi keys: adding ==="
+rm -rf "$HOME/.pi"
+has_pi=0
+run
+_assert_exit 'without Pi the hook succeeds' 0 "$status"
+_assert_file_missing 'without Pi nothing is written' "$HOME/.pi"
+has_pi=1 has_jq=0
+run
+_assert_exit 'without jq the hook succeeds' 0 "$status"
+_assert_file_missing 'without jq nothing is written' "$file"
+has_jq=1
+run
+_assert_exit 'without a file the hook succeeds' 0 "$status"
+_assert_eq 'without a file it says nothing' '' "$output"
+_assert_eq 'without a file it writes both entries' "$own" "$(content)"
+_assert_eq 'it leaves nothing else behind' './keybindings.json ' "$(only_file)"
+mark_file
+run
+_assert_eq 'a second run does not replace the file' same "$(replaced)"
+
+reset
+printf '{"app.session.new":"ctrl+shift+n","$schema":"x"}\n' >"$file"
+mark_file
+run
+_assert_exit 'beside own entries the hook succeeds' 0 "$status"
+_assert_eq 'and the file is a new one' new "$(replaced)"
+_assert_eq 'own entries stay' 'ctrl+shift+n x' \
+  "$(jq -r '"\(.["app.session.new"]) \(.["$schema"])"' "$file")"
+_assert_eq 'both entries come beside them' "$own" \
+  "$(jq -cS 'del(.["app.session.new"], .["$schema"])' "$file")"
+
+reset
+printf '{"tui.editor.deleteWordBackward":"ctrl+w"}\n' >"$file"
+run
+_assert_eq 'an own value for the same action stays' 'ctrl+w []' \
+  "$(jq -r '"\(.["tui.editor.deleteWordBackward"]) \(.["app.session.deleteNoninvasive"])"' "$file")"
+
+reset
+printf '{"tui.editor.deleteWordBackward" :"ctrl+w", "app.session.deleteNoninvasive": null}' >"$file"
+mark_file
+run
+_assert_eq 'a file with both actions is not touched, whatever its layout' same "$(replaced)"
+
+reset
+printf '{"deleteWordBackward":"ctrl+w"}\n' >"$file"
+run
+_assert_eq "an own value under Pi's earlier name stays the only one" \
+  '{"app.session.deleteNoninvasive":[],"deleteWordBackward":"ctrl+w"}' "$(content)"
+
+reset
+PI_CODING_AGENT_DIR=$HOME/other run
+_assert_eq 'the directory of a single run of Pi is not used' "$own" "$(content)"
+_assert_file_missing 'and not created' "$HOME/other"
+
+echo "=== pi keys: files that stay as they are ==="
+for text in '' '{"a": ' '[]' 'null' '"text"' '{} {}' $'// note\n{}'; do
+  reset
+  printf '%s' "$text" >"$file"
+  run
+  _assert_exit "[$text] the hook fails" 1 "$status"
+  _assert_contains "[$text] the hook names the file" '~/.pi/agent/keybindings.json' "$output"
+  _assert_file_content "[$text] the file stays" "$text" "$file"
+  _assert_eq "[$text] nothing else is left behind" './keybindings.json ' "$(only_file)"
+done
+reset
+printf '{}\n' >"$HOME/elsewhere.json"
+ln -s "$HOME/elsewhere.json" "$file"
+run
+_assert_exit 'a link: the hook fails' 1 "$status"
+_assert_eq 'a link and its target stay' "$HOME/elsewhere.json {}" "$(readlink "$file") $(<"$HOME/elsewhere.json")"
+reset
+mkfifo "$file"
+# With a writer, a hook that reads the pipe ends too, and is noticed.
+printf '{}\n' >"$file" &
+writer=$!
+run
+kill "$writer" 2>/dev/null
+wait "$writer" 2>/dev/null
+_assert_exit 'a named pipe: the hook fails' 1 "$status"
+if [[ $(id -u) != 0 ]]; then
+  reset
+  printf '{"a":"b"}\n' >"$file"
+  chmod 000 "$file"
+  run
+  chmod 600 "$file"
+  _assert_exit 'an unreadable file: the hook fails' 1 "$status"
+  _assert_file_content 'an unreadable file stays' '{"a":"b"}' "$file"
+fi
+
+# Root may write there all the same.
+if [[ $(id -u) != 0 ]]; then
+  reset
+  run
+  chmod 500 "$agent"
+  run
+  _assert_exit 'a read-only folder: nothing to change, the hook succeeds' 0 "$status"
+  chmod 700 "$agent"
+  printf '{}\n' >"$file"
+  chmod 500 "$agent"
+  run
+  chmod 700 "$agent"
+  _assert_exit 'a read-only folder: something to change, the hook fails' 1 "$status"
+  _assert_contains 'a read-only folder: the hook names the file' '~/.pi/agent/keybindings.json' "$output"
+fi
+
+# Somebody saves the file after it was read: the real edit, and then that save.
+definition=$(declare -f _pi_keybindings_edit)
+eval "real$definition"
+save_late() {
+  _pi_keybindings_edit() {
+    real_pi_keybindings_edit "$@"
+    printf '{"late":"save"}\n' >"$file"
+  }
+}
+reset
+printf '{"a":"b"}\n' >"$file"
+save_late
+run
+eval "$definition"
+_assert_exit 'a save during the merge: the hook fails' 1 "$status"
+_assert_file_content 'a save during the merge stays' '{"late":"save"}' "$file"
+_assert_contains 'a save during the merge is named' 'changed just now' "$output"
+
+echo "=== pi keys: beside the guard extension ==="
+reset
+adapter_status=1
+run
+_assert_exit 'without the extension the hook fails' 1 "$status"
+_assert_eq 'without the extension the keys are still written' "$own" "$(content)"
+adapter_status=0
+
+echo "=== pi keys: taking them out ==="
+pi_keybindings_remove
+_assert_exit 'leaving the profile succeeds' 0 "$?"
+_assert_file_missing 'a file with nothing else goes' "$file"
+pi_keybindings_remove
+_assert_exit 'leaving the profile without a file succeeds' 0 "$?"
+jq '. + {"app.session.new": "ctrl+shift+n", "app.session.deleteNoninvasive": "ctrl+x"}' <<<"$own" >"$file"
+pi_keybindings_remove
+_assert_eq 'own and changed entries stay' \
+  '{"app.session.deleteNoninvasive":"ctrl+x","app.session.new":"ctrl+shift+n"}' "$(content)"
+for text in '{"a":"b"}' '{}' '{"a": '; do
+  printf '%s' "$text" >"$file"
+  pi_keybindings_remove
+  _assert_exit "[$text] leaving the profile succeeds" 0 "$?"
+  _assert_file_content "[$text] without our entries the file stays" "$text" "$file"
+done
+ln -sf "$HOME/elsewhere.json" "$file"
+printf '%s\n' "$own" >"$HOME/elsewhere.json"
+pi_keybindings_remove
+_assert_exit 'a link: leaving the profile succeeds' 0 "$?"
+_assert_file_content 'a link: its target stays' "$own" "$HOME/elsewhere.json"
+rm -f "$file"
+if [[ $(id -u) != 0 ]]; then
+  printf '%s\n' "$own" >"$file"
+  chmod 000 "$file"
+  pi_keybindings_remove
+  _assert_exit 'an unreadable file does not keep anybody in the profile' 0 "$?"
+  chmod 600 "$file"
+fi
+for text in "$own" "${own%?},\"a\":\"b\"}"; do
+  printf '%s\n' "$text" >"$file"
+  save_late
+  status=0
+  output=$(pi_keybindings_remove 2>&1) || status=$?
+  eval "$definition"
+  _assert_exit "[${text: -9}] a save while leaving is a failure" 1 "$status"
+  _assert_contains "[${text: -9}] and named" ' out of ~/.pi/agent/keybindings.json' "$output"
+  _assert_file_content "[${text: -9}] and stays" '{"late":"save"}' "$file"
+done
+# A write that was cut off left the file moved aside. Taking its generation puts
+# it back, so that has to come before the look for the file.
+rm -f "$file"
+definition=$(declare -f dot_file_generation)
+eval "real_$definition"
+dot_file_generation() {
+  [[ -e $1 ]] || printf '%s\n' "${own%?},\"a\":\"b\"}" >"$1"
+  real_dot_file_generation "$1"
+}
+pi_keybindings_remove
+eval "$definition"
+_assert_eq 'a file that comes back while leaving loses our entries too' '{"a":"b"}' "$(content)"
+_assert_eq 'taking out leaves nothing else behind' './keybindings.json ' "$(only_file)"
+
+_test_summary

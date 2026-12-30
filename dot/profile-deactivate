@@ -24,6 +24,9 @@ _DEV_DEACTIVATE_CARGO_JOBS_LIBRARY=$REPLY
 dot_retiring_overlay_file \
   home/.local/lib/dotfiles/merge-hooks.d/lib/grok-skill.sh || return
 _DEV_DEACTIVATE_GROK_SKILL_LIBRARY=$REPLY
+dot_retiring_overlay_file \
+  home/.local/lib/dotfiles/merge-hooks.d/lib/pi-keybindings.sh || return
+_DEV_DEACTIVATE_PI_KEYBINDINGS_LIBRARY=$REPLY
 # shellcheck source=/dev/null
 . "$_DEV_DEACTIVATE_PROFILE_STATE_LIBRARY" ||
   return
@@ -43,6 +46,10 @@ _DEV_DEACTIVATE_GROK_SKILL_LIBRARY=$REPLY
 # And the link to dev's Grok skill, to the grok-skill merge hook.
 # shellcheck source=/dev/null
 . "$_DEV_DEACTIVATE_GROK_SKILL_LIBRARY" ||
+  return
+# And the keys in Pi's settings, to the pi merge hook.
+# shellcheck source=/dev/null
+. "$_DEV_DEACTIVATE_PI_KEYBINDINGS_LIBRARY" ||
   return
 
 # Resolve provider assets against the retiring overlay's declaration set. By
@@ -261,6 +268,7 @@ deactivate() {
     "$HOME/.config/opencode/plugins/dotfiles-agentguard.js" || status=1
   _dev_deactivate_adapter pi \
     "$HOME/.pi/agent/extensions/dotfiles-agentguard.js" || status=1
+  pi_keybindings_remove || status=1
   _dev_deactivate_gstack || status=1
   _dev_deactivate_superpowers || status=1
   _dev_deactivate_checkrun_nvim || status=1

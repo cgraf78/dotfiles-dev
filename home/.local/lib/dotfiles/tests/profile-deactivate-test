@@ -37,6 +37,8 @@ printf '%s\n%s\n' '// agentguard-managed:opencode-plugin' 'managed' \
 printf '%s\n%s\n' '// agentguard-managed:pi-extension' 'managed' \
   >"$HOME/.pi/agent/extensions/dotfiles-agentguard.js"
 printf 'mine\n' >"$HOME/.pi/agent/extensions/other.js"
+printf '{"app.session.new":"ctrl+shift+n","app.session.deleteNoninvasive":[]}\n' \
+  >"$HOME/.pi/agent/keybindings.json"
 cat >"$HOME/bin/gstack-register" <<'EOF'
 #!/usr/bin/env bash
 [[ ${1:-} == uninstall ]]
@@ -193,6 +195,8 @@ else
 fi
 _assert_eq 'profile deactivation keeps other Pi extensions' \
   'mine' "$(cat "$HOME/.pi/agent/extensions/other.js")"
+_assert_eq "profile deactivation takes only Dot's keys out of Pi's settings" \
+  '{"app.session.new":"ctrl+shift+n"}' "$(jq -c . "$HOME/.pi/agent/keybindings.json")"
 _assert_eq "profile deactivation removes the superpowers links and keeps the user's skills" \
   superpowers-mine "$(cd "$HOME/.pi/agent/skills" && printf '%s\n' *)"
 _assert_file_missing 'profile deactivation removes the generated superpowers skills' \
@@ -244,6 +248,15 @@ _assert_eq 'profile deactivation preserves an unmanaged OpenCode file' \
   unmanaged "$(<"$HOME/.config/opencode/plugins/dotfiles-agentguard.js")"
 _assert_eq 'profile deactivation preserves an unmanaged Pi file' \
   unmanaged "$(<"$HOME/.pi/agent/extensions/dotfiles-agentguard.js")"
+# shellcheck disable=SC2329 # Invoked by the deactivation below.
+if (
+  pi_keybindings_remove() { return 1; }
+  deactivate
+); then
+  _fail "profile deactivation hides that Pi's keys could not be taken out"
+else
+  _pass "profile deactivation reports that Pi's keys could not be taken out"
+fi
 
 printf '%s\n' '[ui]' '# dot-managed:hgrc:sley begin' '[hooks]' 'own = 1' >"$HOME/.hgrc"
 damaged_hgrc=$(<"$HOME/.hgrc")

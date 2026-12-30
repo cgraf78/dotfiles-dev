@@ -63,6 +63,7 @@ program	home/.local/lib/dotfiles/merge-hooks.d/lib/cargo-jobs.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/lib/checkrun-nvim.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/lib/codex/api.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/lib/grok-skill.sh
+program	home/.local/lib/dotfiles/merge-hooks.d/lib/pi-keybindings.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/lib/profile-state.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/lib/superpowers-sync
 program	home/.local/lib/dotfiles/merge-hooks.d/mise.sh
@@ -131,6 +132,7 @@ program	home/.local/lib/dotfiles/tests/lua-dev-test
 program	home/.local/lib/dotfiles/tests/mise-refresh-workflow-test
 program	home/.local/lib/dotfiles/tests/nvim-dev-test
 program	home/.local/lib/dotfiles/tests/pi-guarded-test
+program	home/.local/lib/dotfiles/tests/pi-keybindings-test
 program	home/.local/lib/dotfiles/tests/profile-deactivate-test
 program	home/.local/lib/dotfiles/tests/profile-state-test
 program	home/.local/lib/dotfiles/tests/schema-associations-test
