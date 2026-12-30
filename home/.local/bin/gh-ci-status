@@ -51,10 +51,10 @@ and its final head has the same tree and a result other than EXPECTED.
 Repositories without a current CI result report "none" and never fail the run. Scheduled runs
 older than 45 days, from inactive workflows, from workflows whose file no
 longer has a schedule, or cancelled/skipped are ignored. A newer successful
-workflow_dispatch run of a workflow that publishes advisories replaces its
-scheduled advisory when it ran on the default branch at the current head, or
-at an ancestor no protected file changed since; anything ambiguous keeps the
-scheduled advisory.
+workflow_dispatch run replaces a failed scheduled run's result, and the
+scheduled advisory of a workflow that publishes advisories, when it ran on
+the default branch at the current head, or at an ancestor no protected file
+changed since; anything ambiguous keeps the scheduled result.
 A run older than --stale-days from an active workflow fails as stale, so a
 schedule that suddenly stops cannot keep reporting its last pass as ok.
 
@@ -623,12 +623,13 @@ _advisory_messages() {
   _gh api "repos/$_owner/$repo/actions/artifacts/$id/zip" | _read_advisory_archive
 }
 
-# A scheduled advisory is evidence from when the schedule last ran. A manual
-# rerun (workflow_dispatch) of the same workflow after a fix is newer
-# evidence, and without supersession its clean result would leave the stale
-# warning standing until the next scheduled run. The dispatch replaces the
-# scheduled advisory, in either direction, only when every part of the proof
-# holds; any ambiguity keeps the scheduled result:
+# A scheduled result or advisory is evidence from when the schedule last
+# ran. A manual rerun (workflow_dispatch) of the same workflow after a fix
+# is newer evidence, and without supersession its clean result would leave
+# a stale failure or warning standing until the next scheduled run. The
+# dispatch replaces the scheduled advisory, in either direction, and clears
+# a failed scheduled run, only when every part of the proof holds; any
+# ambiguity keeps the scheduled result:
 # - it is the latest dispatch run by updated_at (a tie or an unparsable
 #   timestamp is ambiguous), completed successfully, and newer than the
 #   scheduled run in both created_at and updated_at;
@@ -643,7 +644,9 @@ _advisory_messages() {
 #   commit has no inventory to change.
 # The compare and lock evidence is fail-closed: truncated commit/file lists
 # (the compare API caps them at 250 and 300), a diverged or behind head, or
-# an unreadable dispatch artifact all leave the scheduled advisory standing.
+# an unreadable dispatch artifact all leave the scheduled result standing.
+# Pending scheduled runs are never superseded: they are still producing
+# their own evidence.
 # shellcheck disable=SC2016 # jq variables, not shell expansions.
 _dispatch_jq='
 def rec: map(tostring | gsub("[[:cntrl:]]"; " ")) | join("\u001f");
@@ -1170,8 +1173,9 @@ _workflow_window=8
 # (head commit $7) to file $6 as a sched record, or a stale record when it
 # is older than epoch $5, followed by its advisories; nothing when the run
 # is older than epoch $4 or missing. A newer dispatch run may supersede
-# the advisories (see _superseding_dispatch). A cancelled or skipped run is written as a sched record at any
-# age, which the summary then ignores. Creates $6.done only when the
+# the advisories, and clear a failed run (see _superseding_dispatch). A
+# cancelled or skipped run is written as a sched record at any age, which
+# the summary then ignores. Creates $6.done only when the
 # workflow was read, so a block that failed or never ran reads as an error,
 # never as a workflow without runs. Advisories are read as soon as their run
 # is known instead of after every workflow of the repository returns.
@@ -1182,6 +1186,7 @@ _workflow_window=8
 _fetch_workflow_one() {
   local repo=$1 branch=$2 id=$3 cutoff=$4 stale_cutoff=$5 out=$6 oid=$7
   local line name raw created epoch url updated run workflow_id=$id
+  local dispatch dispatch_run dispatch_url messages status message
   # -X GET is required: gh switches to POST whenever fields are passed.
   line=$(_gh api -X GET "repos/$_owner/$repo/actions/workflows/$id/runs" \
     -f event=schedule -f branch="$branch" -F per_page=5 \
@@ -1198,6 +1203,36 @@ _fetch_workflow_one() {
   # A threshold at or above 45 days leaves no age that is both fresh enough
   # to report and old enough to be stale, which disables stale detection.
   _sched_state "$raw"
+  # A failed scheduled run is older evidence than a newer successful
+  # dispatch of the same workflow on the current head (or a clean
+  # ancestor): when the supersession proof holds, the dispatch is the
+  # result, advisories included, and the failure does not stand until
+  # the next schedule. Any failed proof keeps the scheduled failure.
+  # A stale failure is never cleared: the schedule itself may be dead,
+  # and a dispatch merely newer than it proves nothing about that.
+  # An unreadable dispatch advisory artifact also keeps the failure:
+  # the warning it might hold is unread evidence. Pending runs are
+  # never superseded.
+  if [[ $raw == failure || $raw == timed_out ||
+    $raw == startup_failure ]] && ((epoch >= stale_cutoff)); then
+    if dispatch=$(_superseding_dispatch "$repo" "$branch" "$oid" \
+      "$workflow_id" "$created" "$updated"); then
+      IFS=$_sep read -r dispatch_run dispatch_url <<<"$dispatch"
+      messages=$(_advisory_messages "$repo" "$dispatch_run")
+      status=$?
+      if ((status == 0 || status == 2)); then
+        printf '%s\n' "sched$_sep$repo$_sep$name$_sep""success$_sep$created$_sep$dispatch_url" >>"$out" ||
+          return 0
+        while IFS= read -r message; do
+          [[ -n $message ]] || continue
+          printf '%s\n' "advisory$_sep$repo$_sep$name$_sep$message$_sep$dispatch_url" >>"$out" ||
+            return 0
+        done <<<"$messages"
+        : >"$out.done"
+        return 0
+      fi
+    fi
+  fi
   if [[ $REPLY != none ]] && ((epoch < stale_cutoff)); then
     printf '%s\n' "stale$_sep$repo$_sep$name$_sep$raw$_sep$created$_sep$url" >>"$out" ||
       return 0
