@@ -1151,6 +1151,7 @@ _assert_eq 'Dev workspace detects repository roots and supplies bare-repo Lazygi
   'workspace-lazygit-ok' "$output"
 
 echo '=== Diffview behavior ==='
+# shellcheck disable=SC2016 # backticks in names of files
 output=$(_nvim_lua '
   local cycle = function() end
   package.loaded["diffview.actions"] = { cycle_layout = cycle }
@@ -1160,12 +1161,31 @@ output=$(_nvim_lua '
     if key[1] == "<leader>df" then current_file = key[2] end
   end
   assert(type(current_file) == "function")
-  local commands = {}
+  local run, commands = vim.cmd, {}
   local escaped_file = vim.fn.fnameescape("path with spaces.lua")
   vim.fn.expand = function() return "path with spaces.lua" end
   vim.cmd = function(command) table.insert(commands, command) end
   current_file()
   assert(vim.deep_equal(commands[1], { cmd = "DiffviewOpen", args = { "--", escaped_file } }))
+  -- With the real vim.cmd, a name is one argument, whatever it looks like.
+  vim.cmd = run
+  vim.cmd.cd(vim.env.TMPDIR)
+  local calls = {}
+  vim.api.nvim_create_user_command("DiffviewOpen", function(call)
+    table.insert(calls, call.args)
+  end, { nargs = "*" })
+  local names = {
+    "a`touch RAN`b",
+    "`=writefile([], \"RAN\")`",
+    "a|call writefile([], \"RAN\")",
+    "a\ncall writefile([], \"RAN\")",
+  }
+  for index, name in ipairs(names) do
+    vim.fn.expand = function() return name end
+    current_file()
+    assert(#calls == index and calls[index] == "-- " .. vim.fn.fnameescape(name), vim.inspect(calls))
+  end
+  assert(vim.fn.filereadable("RAN") == 0, "a name was run")
   local opts = spec.opts()
   assert(opts.view.default.layout == "diff2_vertical")
   local function mapping(maps, lhs)
