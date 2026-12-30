@@ -500,6 +500,104 @@ project: project/lib
 plain: 
 no project in home: home/.local/lib/dotfiles home/.local/lib/dotfiles/three
 no project in empty: ' "$output"
+
+# shellcheck disable=SC2016 # The names of two folders, with a command that nothing may run.
+hostile='run`touch was-run`' hostile_library='python3`touch was-run`'
+mkdir -p "$python_dir"/{own-lib/lib,empty-env/.venv,space/{one,two},linked/member,outside/repo/member,no-repo/member} \
+  "$python_dir"/{json,toml}
+# $1: the environment, $2: where its packages are
+_environment() {
+  mkdir -p "$python_dir/$1/bin" "$python_dir/$1/$2/site-packages"
+  : >"$python_dir/$1/pyvenv.cfg"
+  # shellcheck disable=SC2016
+  printf '#!/bin/sh\ntouch "$PYTHON_DIR/was-run"\n' >"$python_dir/$1/bin/python"
+  chmod +x "$python_dir/$1/bin/python"
+}
+for environment in dot/.venv plain-name/venv both/.venv both/venv no-env/venv own-lib/.venv space/venv \
+  space/two/.venv linked/.venv outside/.venv no-repo/.venv json/.venv toml/.venv "$hostile/.venv" '[1]/.venv'; do
+  _environment "$environment" lib/python3.12
+done
+mkdir "$python_dir/no-env/.venv"
+_environment lib64/.venv lib64/python3.9
+_environment two-libs/.venv lib/python3.12
+ln -s lib "$python_dir/two-libs/.venv/lib64"
+_environment library/.venv "lib/$hostile_library"
+mkdir "$python_dir"/{space,outside/repo}/.git
+# As in a worktree or a submodule.
+echo 'gitdir: /nowhere' >"$python_dir/linked/.git"
+echo '{ "venvPath": ".", "venv": "other" }' >"$python_dir/json/pyrightconfig.json"
+printf '[tool.pyright]\nvenvPath = "."\nvenv = "other"\n' >"$python_dir/toml/pyproject.toml"
+output=$(PYTHON_DIR=$python_dir HOSTILE=$hostile _nvim_lua '
+  local base = vim.env.PYTHON_DIR .. "/"
+  vim.cmd.cd(base)
+  vim.env.HOME = base .. "empty"
+  local function show(root, active, conda, chosen)
+    vim.env.VIRTUAL_ENV, vim.env.CONDA_PREFIX = active, conda
+    local config = require("config.pyright").config()
+    config.root_dir = root and base .. root
+    config.settings.python.pythonPath = chosen
+    config.before_init({}, config)
+    local paths = vim.tbl_map(function(dir)
+      return (dir:sub(#base + 1):gsub("lib/python3.12/site%-packages", "PACKAGES"))
+    end, config.settings.python.analysis.extraPaths)
+    print((root or "no project") .. ": " .. table.concat(paths, " ") .. "."
+      .. (config.settings.python.pythonPath and " chosen" or ""))
+  end
+  for _, root in ipairs({ "dot", "plain-name", "both", "empty-env", "no-env", "own-lib", "lib64", "two-libs",
+    "space/one", "space/two", "linked/member", "outside/repo/member", "no-repo/member", "json", "toml", "[1]" }) do
+    show(root)
+  end
+  show()
+  show("dot", "/activated")
+  show("dot", nil, "/activated")
+  show("dot", nil, nil, "/chosen/python")
+  vim.env.VIRTUAL_ENV, vim.env.CONDA_PREFIX = nil, nil
+  for _, line in ipairs({ "  venv = 1", "pyright = { a = 1, venv = 1 }", "pyright.venv = 1", "\"venv\"=1",
+    "# venv = 1", "venvPath = 1", "myvenv = 1" }) do
+    vim.fn.writefile({ "[tool.pyright]", line }, base .. "toml/pyproject.toml")
+    show("toml")
+  end
+  -- Their output has the names of the folders.
+  local config = require("config.pyright").config()
+  vim.env.VIRTUAL_ENV, vim.env.CONDA_PREFIX = nil, nil
+  for _, root in ipairs({ vim.env.HOSTILE, "library" }) do
+    config.root_dir = base .. root
+    config.before_init({}, config)
+    print("hostile: " .. #config.settings.python.analysis.extraPaths)
+  end
+')
+_assert_eq 'Pyright: a project finds the packages of its environment' \
+  'dot: dot/.venv/PACKAGES.
+plain-name: plain-name/venv/PACKAGES.
+both: both/.venv/PACKAGES.
+empty-env: .
+no-env: no-env/venv/PACKAGES.
+own-lib: own-lib/lib own-lib/.venv/PACKAGES.
+lib64: lib64/.venv/lib64/python3.9/site-packages.
+two-libs: two-libs/.venv/PACKAGES.
+space/one: space/venv/PACKAGES.
+space/two: space/two/.venv/PACKAGES.
+linked/member: linked/.venv/PACKAGES.
+outside/repo/member: .
+no-repo/member: .
+json: .
+toml: .
+[1]: [1]/.venv/PACKAGES.
+no project: .
+dot: .
+dot: .
+dot: . chosen
+toml: .
+toml: .
+toml: .
+toml: .
+toml: toml/.venv/PACKAGES.
+toml: toml/.venv/PACKAGES.
+toml: toml/.venv/PACKAGES.
+hostile: 1
+hostile: 1' "$output"
+_assert_eq 'Pyright: and nothing of the project runs' no "$([[ -e $python_dir/was-run ]] && echo yes || echo no)"
+
 echo '=== Format time limit ==='
 # Each case formats a file with a small shell program in place of the formatter,
 # which gets the copy as $1. `format` waits as conform.nvim does and returns
