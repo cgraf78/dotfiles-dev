@@ -80,6 +80,9 @@ return {
         biome = {},
         cssls = {},
         superhtml = {},
+        -- The CMake server often hangs when Neovim asks it to end, and stays behind when the
+        -- editor is gone. It has nothing to save, so end it at once.
+        neocmake = { exit_timeout = true },
         -- Override the default npm-based docker-langserver with Docker's
         -- official Go binary when shdeps/brew provides it. Otherwise leave
         -- the default command intact so Mason's fallback can provide
