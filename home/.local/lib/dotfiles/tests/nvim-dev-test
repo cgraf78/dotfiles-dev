@@ -1152,7 +1152,7 @@ output=$(_nvim_lua '
   vim.fn.expand = function() return "path with spaces.lua" end
   vim.cmd = function(command) table.insert(commands, command) end
   current_file()
-  assert(commands[1] == "DiffviewOpen -- " .. escaped_file)
+  assert(vim.deep_equal(commands[1], { cmd = "DiffviewOpen", args = { "--", escaped_file } }))
   local opts = spec.opts()
   assert(opts.view.default.layout == "diff2_vertical")
   local function mapping(maps, lhs)

@@ -11,7 +11,8 @@ return {
           if file == "" then
             vim.cmd("DiffviewOpen")
           else
-            vim.cmd("DiffviewOpen -- " .. vim.fn.fnameescape(file))
+            -- Diffview reads patterns in the name, so that it needs the escaping too.
+            vim.cmd({ cmd = "DiffviewOpen", args = { "--", vim.fn.fnameescape(file) } })
           end
         end,
         desc = "Diff current file",
