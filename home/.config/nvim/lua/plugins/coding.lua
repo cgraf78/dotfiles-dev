@@ -83,6 +83,11 @@ return {
         -- It starts only for a file type that nothing sets. The YAML server takes Compose
         -- files, with their schema.
         docker_compose_language_service = { enabled = false },
+        -- Otherwise a second process answers while the project loads. It knows one file only,
+        -- and takes an imported name to its `import` line.
+        vtsls = {
+          settings = { typescript = { tsserver = { useSyntaxServer = "never" } } },
+        },
         jsonls = {
           settings = {
             json = {

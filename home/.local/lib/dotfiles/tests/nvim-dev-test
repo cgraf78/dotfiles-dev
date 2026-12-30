@@ -1006,6 +1006,10 @@ output=$(_nvim_lua '
     if spec[1] == "neovim/nvim-lspconfig" then
       assert(spec.opts.servers.dockerls.cmd == nil)
       assert(spec.opts.servers.docker_compose_language_service.enabled == false)
+      -- Without this, a click right after opening a file goes to the import line. A small
+      -- project is often loaded too fast to show it.
+      local vtsls = spec.opts.servers.vtsls.settings
+      assert(vtsls.typescript.tsserver.useSyntaxServer == "never")
     end
   end
   assert(servers.jsonls.settings.json.schemas[1].name == "json")
