@@ -1402,9 +1402,18 @@ output=$(SHELL_SOURCES_FILES=$(printf '%s\n' "${shell_files[@]}") _nvim_lua '
 _assert_eq 'The check names each loaded library that VS Code does not index' \
   "$(LC_ALL=C sort <<<"$expected")"$'\n20' "$output"
 
-# The installed files, with the overlays that belong together in every dev profile.
-if [[ -d $DOT_TEST_HOST_HOME/.dotfiles && -d $DOT_TEST_HOST_HOME/.dotfiles-dev ]]; then
-  output=$(SHELL_SOURCES_HOME=$DOT_TEST_HOST_HOME _nvim_lua '
+# The installed files, with the overlays that belong together in every dev profile: of
+# the home under test where that is a complete one, as in the test of the installed
+# profiles, or else of this account.
+installed_home=""
+for candidate in "${DOT_TEST_SOURCE_HOME:-}" "${DOT_TEST_HOST_HOME:-}"; do
+  if [[ -n $candidate && -d $candidate/.dotfiles-dev && (-d $candidate/.dotfiles || -e $candidate/.git) ]]; then
+    installed_home=$candidate
+    break
+  fi
+done
+if [[ -n $installed_home ]]; then
+  output=$(SHELL_SOURCES_HOME=$installed_home _nvim_lua '
     local sources, home = dofile(vim.env.SHELL_SOURCES_LUA), vim.env.SHELL_SOURCES_HOME
     local text = table.concat(vim.fn.readfile(vim.env.VSCODE_SETTINGS), "\n")
     local glob = vim.json.decode(text)["bashIde.globPattern"]

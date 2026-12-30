@@ -159,7 +159,12 @@ function M.installed_files(home, overlays)
       end
     end
   end
-  add({ home, "--git-dir=" .. home .. "/.dotfiles", "--work-tree=" .. home, "ls-files" }, "")
+  if vim.fn.isdirectory(home .. "/.dotfiles") == 1 then
+    add({ home, "--git-dir=" .. home .. "/.dotfiles", "--work-tree=" .. home, "ls-files" }, "")
+  else
+    -- A home that is an ordinary clone.
+    add({ home, "ls-files" }, "")
+  end
   for _, name in ipairs(overlays) do
     local overlay = home .. "/.dotfiles-" .. name
     if vim.fn.isdirectory(overlay .. "/home") == 1 then
