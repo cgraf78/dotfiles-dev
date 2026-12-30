@@ -6,10 +6,15 @@ large caches, editor extension installs, and shdeps-managed dependency trees.
 
 ## Shell Navigation
 
-`bashIde.globPattern` in `settings.json` mirrors the HOME shell policy in
-`~/.config/nvim/lua/config/nvim-workspace.lua`. When shell files move between
-dotfiles, shdeps hooks, dot runtime helpers, or shdeps-installed `cgraf78`
-repos, update both files together.
+`bashIde.globPattern` in `settings.json` holds the patterns of the HOME shell
+policy in `~/.config/nvim/lua/config/nvim-workspace.lua`, and the libraries that
+those files load. Neovim asks the dotfiles repositories for libraries, but VS
+Code needs them here. `dot test nvim-dev` names a pattern or a library that is
+missing.
+
+Name only folders with nothing else in them: tests define a `curl` and an `rm`,
+some libraries are copies of others, and the language server stops after 500
+files.
 
 Index shdeps-installed bin targets under `~/.local/share/cgraf78/*/bin/*`.
 Do not recursively index `~/.local/bin`; that directory is a facade of symlinks
