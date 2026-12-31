@@ -130,7 +130,7 @@ dot_dev_static_test() {
   check_contains 'Hive Memory hygiene declares its ID' "$hm_playbook" \
     '<!-- agent-rule-id: dev-hive-memory-hygiene -->'
   check_contains 'Hive Memory hygiene has a routed trigger' "$hm_playbook" \
-    '<!-- agent-rule-trigger: Writing, correcting, superseding, reconciling, retagging, scoping, troubleshooting, or auditing durable memory and its retrieval health -->'
+    '<!-- agent-rule-trigger: Scoping, repairing, reconciling, retagging, troubleshooting, or auditing durable memory and its retrieval health -->'
   check_contains 'Hive Memory corrections supersede stale facts' "$hm_playbook" \
     'hm remember --supersedes <id>'
   check_contains 'Hive Memory metadata uses supported commands' "$hm_playbook" \

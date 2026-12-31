@@ -21,5 +21,11 @@ sessions, agents, or machines.
   session ends unless writes are forbidden as above or there is no lasting
   fact to preserve.
 - Do not store secrets or sensitive credentials.
-- Before writing, correcting, or scoping memory, read
-  `~/.config/agent-rules/playbooks.d/hive-memory/hygiene.md`.
+- Before you write a memory, ask: will this help an agent in another session a
+  month from now? If not, put it in the task's notes or state file. Don't store
+  run results, tool versions of a running experiment, or anything the repo, its
+  docs or the agent rules already say. Search `hm` for the subject first, and
+  replace a memory that is no longer true with `--supersedes <id>`. If a fact
+  has a known end, pass `--valid-to`. An order that a coordinator sends to
+  several agents is stored once, by the coordinator. For scope and repairs,
+  read `~/.config/agent-rules/playbooks.d/hive-memory/hygiene.md`.

@@ -1,7 +1,7 @@
 # Durable Memory Hygiene
 
 <!-- agent-rule-id: dev-hive-memory-hygiene -->
-<!-- agent-rule-trigger: Writing, correcting, superseding, reconciling, retagging, scoping, troubleshooting, or auditing durable memory and its retrieval health -->
+<!-- agent-rule-trigger: Scoping, repairing, reconciling, retagging, troubleshooting, or auditing durable memory and its retrieval health -->
 
 Keep durable memory current, discoverable, and narrowly scoped. Search before
 writing so a correction updates prior knowledge instead of creating an
@@ -21,9 +21,8 @@ unresolved contradiction.
 ## Maintain current truth
 
 - Search for existing memories about the subject before adding a new one.
-- When a fact changes, use `hm reconcile` or `hm remember --supersedes <id>` so
-  the old statement is explicitly retired instead of leaving two competing
-  claims.
+- When a fact changes, use `hm remember --supersedes <id>` so the old statement
+  is explicitly retired instead of leaving two competing claims.
 - Use `--valid-from` and `--valid-to` for facts whose applicability has a known
   time boundary.
 - Use `hm retag` or another supported command to correct metadata. Do not
