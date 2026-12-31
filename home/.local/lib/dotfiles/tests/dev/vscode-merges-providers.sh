@@ -428,12 +428,14 @@ EOF
 Linux	$HOME/.vscode-dynamic/extensions	$HOME/.vscode-dynamic/extensions	-
 EOF
     # Args: $1 = provider root shdeps reports, $2 = HOME (default: the
-    # dynamic fixture). VSCODE_TEST_FAIL_COMMIT=1 fails the extension commit.
+    # dynamic fixture). VSCODE_TEST_FAIL_COMMIT=1 fails the extension commit,
+    # VSCODE_TEST_EDITOR_WRITES is how often an editor writes meanwhile.
     _run_vscode_dynamic_merge() {
       # shellcheck disable=SC2016 # The inner shell expands fixture env variables.
       env HOME="${2:-$vscode_dynamic_home}" REAL_HOME="$REAL_HOME" \
         PATH="$vscode_bin:$PATH" VSCODE_TEST_DEP_ROOT="$1" \
         VSCODE_TEST_FAIL_COMMIT="${VSCODE_TEST_FAIL_COMMIT:-0}" \
+        VSCODE_TEST_EDITOR_WRITES="${VSCODE_TEST_EDITOR_WRITES:-0}" \
         DOT_TEST_MV_LOG="$vscode_mv_log" bash -c '
         set -uo pipefail
         . "$REAL_HOME/.local/lib/dotfiles/tests/dev/load-merge-api.sh"
@@ -446,6 +448,19 @@ EOF
         _vscode_present() { return 0; }
         if [[ $VSCODE_TEST_FAIL_COMMIT == 1 ]]; then
           _vscode_commit_tracked() { return 1; }
+        fi
+        if ((${VSCODE_TEST_EDITOR_WRITES:-0} > 0)); then
+          # An editor installs an extension while the merge builds its result.
+          eval "_test_begin() $(declare -f dev_profile_state_begin | tail -n +2)"
+          dev_profile_state_begin() {
+            _test_begin "$@" || return
+            [[ $1 == vscode-extensions ]] && ((VSCODE_TEST_EDITOR_WRITES-- > 0)) || return 0
+            local begin_reply=$REPLY
+            jq --arg id "gallery.extension$VSCODE_TEST_EDITOR_WRITES" \
+              ". + [{identifier: {id: \$id}, version: \"1.0.0\"}]" "$3" >"$3.editor" &&
+              command mv -f "$3.editor" "$3"
+            REPLY=$begin_reply
+          }
         fi
         merge
         printf "merge-rc=%s\n" "$?"
@@ -539,6 +554,84 @@ JSON
         "$vscode_dynamic_ext/extensions.json")"
     _assert_eq "vscode local extensions: newly resolved root is linked" \
       "$vscode_dynamic_moved" "$(readlink "$vscode_dynamic_ext/termnav-moved")"
+
+    # A running editor reloads its registry at every change, and writes it when
+    # it installs something. So an update that changes nothing never replaces
+    # the file, not even for a moment, and one that does keeps those entries.
+    vscode_dynamic_registry=$vscode_dynamic_ext/extensions.json
+    ln "$vscode_dynamic_registry" "$vscode_dynamic_registry.before"
+    vscode_dynamic_output=$(DOT_FORCE=1 \
+      _run_vscode_dynamic_merge "$vscode_dynamic_home/providers-moved")
+    _assert_contains "vscode extension registry: forced repeat merge succeeds" \
+      "merge-rc=0" "$vscode_dynamic_output"
+    _assert_eq "vscode extension registry: forced repeat merge leaves the file in place" \
+      same "$([[ $vscode_dynamic_registry -ef $vscode_dynamic_registry.before ]] && echo same)"
+    rm "$vscode_dynamic_registry.before"
+
+    # The editor caches manifests until the registry has another time.
+    vscode_dynamic_time=$(_tmpfile)
+    touch -t 203001010000 "$vscode_dynamic_registry" "$vscode_dynamic_time"
+    DOT_FORCE=1 _run_vscode_dynamic_merge "$vscode_dynamic_home/providers-moved" >/dev/null
+    _assert_eq "vscode extension registry: known manifests leave its time alone" \
+      same "$([[ $vscode_dynamic_registry -nt $vscode_dynamic_time ||
+        $vscode_dynamic_registry -ot $vscode_dynamic_time ]] || echo same)"
+    # A release arrives after the registry was written, but was built before.
+    touch -t 202001010000 "$vscode_dynamic_moved/package.json"
+    touch -t 202001020000 "$vscode_dynamic_registry" "$vscode_dynamic_time"
+    DOT_FORCE=1 _run_vscode_dynamic_merge "$vscode_dynamic_home/providers-moved" >/dev/null
+    _assert_eq "vscode extension registry: a manifest that arrived makes the editor read again" \
+      new "$([[ $vscode_dynamic_registry -nt $vscode_dynamic_time ]] && echo new)"
+
+    vscode_dynamic_output=$(DOT_FORCE=1 VSCODE_TEST_EDITOR_WRITES=1 \
+      _run_vscode_dynamic_merge "$vscode_dynamic_home/providers-moved")
+    _assert_contains "vscode extension registry: merge starts over after an editor's write" \
+      "merge-rc=0" "$vscode_dynamic_output"
+    _assert_not_contains "vscode extension registry: starting over is no warning" \
+      "warning: $vscode_dynamic_registry" "$vscode_dynamic_output"
+    _assert_eq "vscode extension registry: an extension installed meanwhile stays" \
+      '["cgraf.termnav","gallery.extension0"]' \
+      "$(jq -c '[.[].identifier.id] | sort' "$vscode_dynamic_registry")"
+    vscode_dynamic_output=$(DOT_FORCE=1 VSCODE_TEST_EDITOR_WRITES=9 \
+      _run_vscode_dynamic_merge "$vscode_dynamic_home/providers-moved")
+    _assert_contains "vscode extension registry: endless writes end the merge" \
+      "merge-rc=1" "$vscode_dynamic_output"
+    _assert_contains "vscode extension registry: endless writes are told" \
+      "keeps changing" "$vscode_dynamic_output"
+    _assert_eq "vscode extension registry: endless writes are all kept" \
+      '["cgraf.termnav","gallery.extension0","gallery.extension6","gallery.extension7","gallery.extension8"]' \
+      "$(jq -c '[.[].identifier.id] | sort' "$vscode_dynamic_registry")"
+
+    # The last local extension goes away, and nothing else is registered.
+    jq '[.[] | select(.identifier.id == "cgraf.termnav")]' "$vscode_dynamic_registry" \
+      >"$vscode_dynamic_registry.new"
+    mv -f "$vscode_dynamic_registry.new" "$vscode_dynamic_registry"
+    DOT_FORCE=1 _run_vscode_dynamic_merge "$vscode_dynamic_home/providers-moved" >/dev/null
+    for _ in first repeated; do
+      vscode_dynamic_output=$(DOT_FORCE=1 \
+        _run_vscode_dynamic_merge "$vscode_dynamic_home/providers-none")
+      _assert_contains "vscode extension registry: merge without any provider succeeds" \
+        "merge-rc=0" "$vscode_dynamic_output"
+    done
+    _assert_eq "vscode extension registry: nothing stays registered without a provider" \
+      '[]' "$(cat "$vscode_dynamic_registry" 2>/dev/null || echo '[]')"
+
+    # A host that disables our extensions keeps the file as the editor wrote it.
+    vscode_dynamic_foreign=$vscode_dynamic_home/foreign
+    mkdir -p "$vscode_dynamic_foreign"
+    printf '[{"identifier":{"id":"gallery.one"},"version":"1.0.0"}]' \
+      >"$vscode_dynamic_foreign/extensions.json"
+    ln "$vscode_dynamic_foreign/extensions.json" "$vscode_dynamic_foreign/before"
+    # shellcheck disable=SC2016 # The inner shell expands its fixture variables.
+    env HOME="$vscode_dynamic_home" REAL_HOME="$REAL_HOME" PATH="$vscode_bin:$PATH" \
+      DOT_TEST_MV_LOG="$vscode_mv_log" REGISTRY="$vscode_dynamic_foreign/extensions.json" bash -c '
+      set -euo pipefail
+      . "$REAL_HOME/.local/lib/dotfiles/tests/dev/load-merge-api.sh"
+      # shellcheck source=/dev/null
+      . "$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/vscode.sh"
+      _remove_vscode_extension cgraf.termnav termnav-0.3.0 "$REGISTRY"
+    '
+    _assert_eq "vscode extension registry: removing what is not registered changes nothing" \
+      same "$([[ $vscode_dynamic_foreign/extensions.json -ef $vscode_dynamic_foreign/before ]] && echo same)"
 
     # Shdeps reports canonical paths, so a provider reached through a moved
     # (symlinked) directory resolves outside HOME. The merge still links and

@@ -1118,6 +1118,11 @@ _remove_vscode_extension() {
   fi
 
   [[ -f "$ext_json" ]] || return 0
+  # Leave a registry without this extension alone, whatever its formatting.
+  if jq -e --arg id "$ext_id" 'all(.[]; (.identifier.id // "") != $id)' \
+    "$ext_json" >/dev/null 2>&1; then
+    return 0
+  fi
 
   local tmp
   tmp=$(mktemp)
@@ -1798,12 +1803,27 @@ _vscode_build_managed_extensions() {
   _dev_profile_state_tempdir_remove "$work"
 }
 
+# Reconcile the local extensions of one editor. A running editor writes its
+# registry whenever it installs or updates an extension, so start over when it
+# changed meanwhile: publishing would drop that entry.
 _vscode_merge_extensions_tracked() {
+  local rc _dev_profile_state_retries=1
+  for _ in 1 2 3; do
+    rc=0
+    _vscode_merge_extensions_once "$@" || rc=$?
+    ((rc == 3)) || return "$rc"
+  done
+  dot_hook_warn "    warning: ${1%%	*}/extensions.json keeps changing — left as it is"
+  return 1
+}
+
+# Returns 3, with the registry untouched, when another program changed it.
+_vscode_merge_extensions_once() {
   local line=$1 ext_dir rest cfg_dir opts work managed links next_links
   shift
   local ext_id ext_src disabled_opts ext_name ext_link ext_target legacy_ext_src
   local local_extension cached_extensions=0
-  local index status=0 rollback_status=0
+  local index status=0 rollback_status=0 staged registry_time manifest_time
   local -a local_extensions=()
 
   # merge() passes an explicit snapshot after --. Preserve the historical
@@ -1862,13 +1882,20 @@ _vscode_merge_extensions_tracked() {
     _dev_profile_state_tempdir_remove "$work"
     return 0
   fi
+  # Build the registry beside the live one and publish it once. A running
+  # editor reloads the file at every change and would see our extensions
+  # uninstalled and installed again; and what it writes between two of our
+  # steps would be lost.
   dev_profile_state_begin \
-    vscode-extensions json "$ext_dir/extensions.json" "$managed" || {
+    vscode-extensions json "$ext_dir/extensions.json" "$managed" atomic deferred || {
       _dev_profile_state_tempdir_remove "$work" || true
       return 1
     }
+  staged=$work/staged/extensions.json
+  { mkdir "$work/staged" && cp "$REPLY" "$staged"; } || status=1
 
   for local_extension in ${local_extensions[@]+"${local_extensions[@]}"}; do
+    ((status == 0)) || break
     IFS=$'\t' read -r ext_id ext_src disabled_opts <<<"$local_extension"
     _vscode_opts_intersect "$opts" "$disabled_opts" && continue
     [[ -d $ext_src ]] || continue
@@ -1923,8 +1950,10 @@ _vscode_merge_extensions_tracked() {
         break
       }
     fi
-    _ensure_vscode_extension \
-      "$ext_id" "$ext_name" "$ext_dir/extensions.json" || {
+    # The registry entry takes its version from the folder beside the file.
+    { ln -s "$ext_link" "$work/staged/$ext_name" &&
+      _ensure_vscode_extension \
+        "$ext_id" "$ext_name" "$staged" "$ext_link"; } || {
         status=1
         break
       }
@@ -1939,9 +1968,28 @@ _vscode_merge_extensions_tracked() {
     fi
   done
 
-  if ((status == 0)) && _vscode_commit_tracked "$ext_dir/extensions.json" "$links"; then
-    _dev_profile_state_tempdir_remove "$work"
-    return 0
+  if ((status == 0)); then
+    dev_profile_state_publish_final "$staged" || status=$?
+  fi
+  if ((status == 0)); then
+    if _vscode_commit_tracked "$ext_dir/extensions.json" "$links"; then
+      # The editor keeps the manifests of all extensions in a cache that is
+      # valid while the registry has the same modification time. A provider
+      # updates its extension in place, so make the editor read it again. What
+      # counts is when the manifest arrived (its ctime): the files of a release
+      # keep the older time at which they were built.
+      registry_time=$(_dev_profile_state_stat '%Y' '%m' "$ext_dir/extensions.json") ||
+        registry_time=
+      while IFS= read -r manifest_time; do
+        if [[ -n $registry_time ]] && ((manifest_time >= registry_time)); then
+          touch -c -- "$ext_dir/extensions.json" || true
+          break
+        fi
+      done < <(_dev_profile_state_stat '%Z' '%c' -L "$work/staged"/*/package.json)
+      _dev_profile_state_tempdir_remove "$work"
+      return 0
+    fi
+    status=1
   fi
   dev_profile_state_abort || rollback_status=1
   for ((index = ${#changed_paths[@]} - 1; index >= 0; index--)); do
@@ -1963,6 +2011,7 @@ _vscode_merge_extensions_tracked() {
   _dev_profile_state_tempdir_remove "$work" || true
   ((rollback_status == 0)) ||
     dot_hook_warn "    warning: VS Code extension rollback left recovery state"
+  ((status == 3 && rollback_status == 0)) && return 3
   return 1
 }
 
