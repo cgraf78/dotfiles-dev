@@ -547,9 +547,6 @@
         "model_speeds": {
           "type": "boolean"
         },
-        "tool_updates": {
-          "type": "boolean"
-        },
         "full_codemode": {
           "type": "boolean"
         },
@@ -590,6 +587,9 @@
           "type": "boolean"
         },
         "side_threads": {
+          "type": "boolean"
+        },
+        "remote_gui_plugins": {
           "type": "boolean"
         },
         "video_generate": {
