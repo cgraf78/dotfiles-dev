@@ -22,7 +22,8 @@ source families and private helpers live in this directory.
   controls to provider-native names; explicitly set `VSCODE_EXTS_*` values take
   precedence.
 - `variants.d/` declares VS Code, VS Code Insiders, Cursor, and remote variant
-  targets.
+  targets. The remote row for a plain Linux host works only where a VS Code
+  Server has already made its `extensions` folder; the hook never creates it.
 - `local-extensions.d/` declares provider-owned local extensions that should
   be symlinked into active variants. Each TSV row names the extension ID, the
   shdeps dependency that publishes it, and comma-separated variant options that
