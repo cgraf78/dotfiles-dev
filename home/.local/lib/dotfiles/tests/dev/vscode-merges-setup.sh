@@ -670,7 +670,6 @@ JSON
   mkdir -p "$vscode_home/.config/dot/merge-hooks.d/vscode/variants.d"
   cat >"$vscode_home/.config/dot/merge-hooks.d/vscode/variants.d/80-extra.tsv" <<'EOF'
 # platform	marker	extensions_dir	config_dir	options
-Linux	$HOME/.vscode-server/extensions	$HOME/.vscode-server/extensions	-
 Linux	$HOME/.vscode-nosley/extensions	$HOME/.vscode-nosley/extensions	$HOME/.config/NoSley/User	no-sley
 Linux	$HOME/.vscode-no-termnav/extensions	$HOME/.vscode-no-termnav/extensions	$HOME/.config/NoTermnav/User	no-termnav
 EOF

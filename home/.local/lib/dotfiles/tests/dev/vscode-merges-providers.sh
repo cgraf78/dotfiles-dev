@@ -651,6 +651,152 @@ JSON
     _assert_eq "vscode local extensions: provider outside HOME is linked" \
       "$vscode_dynamic_vscode/termnav-next" \
       "$(readlink "$vscode_outside_home/.vscode-dynamic/extensions/termnav-next")"
+
+    # A Linux host that an editor opens as a remote window, with the
+    # shipped variants. Its list names an old copy of sley-tools that was
+    # installed from a file, a second extension of that kind, and two versions
+    # of one gallery extension, as VS Code can leave them.
+    vscode_server_home=$(_tmpdir)
+    vscode_server_ext=$vscode_server_home/.vscode-server/extensions
+    vscode_server_list=$vscode_server_ext/extensions.json
+    vscode_server_roots=$vscode_server_home/providers
+    vscode_server_config=$vscode_server_home/.config/dot/merge-hooks.d/vscode
+    mkdir -p "$vscode_server_config" \
+      "$vscode_server_ext"/{cgraf.sley-tools-0.0.1,cgraf.term-notify-sound-0.0.1} \
+      "$vscode_server_roots/cgraf78/sley/share/sley/vscode/sley-tools-0.0.1" \
+      "$vscode_server_roots/cgraf78/termnav/share/termnav/vscode/termnav-0.3.0"
+    cp -R "$REAL_HOME/.config/dot/merge-hooks.d/vscode/"{variants.d,local-extensions.d} \
+      "$vscode_server_config/"
+    for vscode_server_folder in \
+      "$vscode_server_ext/cgraf.sley-tools-0.0.1" \
+      "$vscode_server_ext/cgraf.term-notify-sound-0.0.1" \
+      "$vscode_server_roots/cgraf78/sley/share/sley/vscode/sley-tools-0.0.1" \
+      "$vscode_server_roots/cgraf78/termnav/share/termnav/vscode/termnav-0.3.0"; do
+      vscode_server_name=${vscode_server_folder##*/}
+      vscode_server_name=${vscode_server_name#cgraf.}
+      jq -n --arg name "${vscode_server_name%-*}" --arg version "${vscode_server_name##*-}" \
+        '{publisher: "cgraf", name: $name, version: $version}' >"$vscode_server_folder/package.json"
+    done
+    jq -n -c --arg dir "$vscode_server_ext" '
+      def entry($id; $version; $source): {
+        identifier: {id: $id}, version: $version,
+        location: {"$mid": 1, path: "\($dir)/\($id)-\($version)", scheme: "file"},
+        relativeLocation: "\($id)-\($version)", metadata: {source: $source}
+      };
+      [ entry("rust-lang.rust-analyzer"; "0.3.1"; "gallery"),
+        entry("cgraf.sley-tools"; "0.0.1"; "vsix"),
+        entry("cgraf.term-notify-sound"; "0.0.1"; "vsix"),
+        entry("rust-lang.rust-analyzer"; "0.3.2"; "gallery"),
+        entry("golang.go"; "0.58.0"; "gallery") ]' >"$vscode_server_list"
+    # What the list says about everything but our two extensions, in its order,
+    # and which folders those two are loaded from.
+    _vscode_server_others() {
+      jq -cS '[.[] | select(.identifier.id | IN("cgraf.sley-tools", "cgraf.termnav") | not)]' \
+        "$vscode_server_list"
+    }
+    _vscode_server_ours() {
+      jq -c '[.[] | select(.identifier.id | IN("cgraf.sley-tools", "cgraf.termnav"))
+        | "\(.identifier.id) \(.relativeLocation)"] | sort' "$vscode_server_list"
+    }
+    _vscode_server_folders() {
+      (cd "$vscode_server_ext" && cksum cgraf.*/package.json)
+    }
+    vscode_server_others=$(_vscode_server_others)
+    vscode_server_folders=$(_vscode_server_folders)
+    vscode_server_ours='["cgraf.sley-tools sley-tools-0.0.1","cgraf.termnav termnav-0.3.0"]'
+
+    # The host has converged before without the row, so a plain update has to
+    # notice it.
+    vscode_server_variants=$vscode_server_config/variants.d/10-defaults.tsv
+    mv "$vscode_server_variants" "$vscode_server_home/variants"
+    awk -F '\t' '!($1 == "Linux" && $2 == "$HOME/.vscode-server/extensions")' \
+      "$vscode_server_home/variants" >"$vscode_server_variants"
+    _run_vscode_dynamic_merge "$vscode_server_roots" "$vscode_server_home" >/dev/null
+    _assert_eq "vscode remote extensions: nothing is registered without the row" \
+      '["cgraf.sley-tools cgraf.sley-tools-0.0.1"]' "$(_vscode_server_ours)"
+    mv -f "$vscode_server_home/variants" "$vscode_server_variants"
+
+    vscode_server_output=$(_run_vscode_dynamic_merge "$vscode_server_roots" "$vscode_server_home")
+    _assert_contains "vscode remote extensions: merge on a server host succeeds" \
+      "merge-rc=0" "$vscode_server_output"
+    _assert_eq "vscode remote extensions: each is registered once, in place of the old copy" \
+      "$vscode_server_ours" "$(_vscode_server_ours)"
+    _assert_eq "vscode remote extensions: every other entry stays, also a doubled one" \
+      "$vscode_server_others" "$(_vscode_server_others)"
+    _assert_eq "vscode remote extensions: the entry keeps the place of the old copy" \
+      cgraf.sley-tools "$(jq -r '.[1].identifier.id' "$vscode_server_list")"
+    _assert_eq "vscode remote extensions: folders of the editor stay as they are" \
+      "$vscode_server_folders" "$(_vscode_server_folders)"
+
+    ln "$vscode_server_list" "$vscode_server_home/list-before"
+    DOT_FORCE=1 _run_vscode_dynamic_merge "$vscode_server_roots" "$vscode_server_home" >/dev/null
+    _assert_eq "vscode remote extensions: a repeated merge does not write the list" \
+      same "$([[ $vscode_server_list -ef $vscode_server_home/list-before ]] && echo same)"
+
+    # The editor installs an extension, and the providers are removed later.
+    jq -c '. + [{identifier: {id: "gallery.new"}, version: "1.0.0"}]' "$vscode_server_list" \
+      >"$vscode_server_list.new"
+    mv -f "$vscode_server_list.new" "$vscode_server_list"
+    vscode_server_others=$(_vscode_server_others)
+    DOT_FORCE=1 _run_vscode_dynamic_merge "$vscode_server_roots" "$vscode_server_home" >/dev/null
+    _assert_eq "vscode remote extensions: still registered once after the editor wrote" \
+      "$vscode_server_ours" "$(_vscode_server_ours)"
+    _assert_eq "vscode remote extensions: what the editor installed stays" \
+      "$vscode_server_others" "$(_vscode_server_others)"
+    mv "$vscode_server_roots" "$vscode_server_roots.gone"
+    DOT_FORCE=1 _run_vscode_dynamic_merge "$vscode_server_roots" "$vscode_server_home" >/dev/null
+    _assert_eq "vscode remote extensions: removed providers leave no registration" \
+      '[]' "$(_vscode_server_ours)"
+    _assert_eq "vscode remote extensions: removed providers leave no link" "" \
+      "$(cd "$vscode_server_ext" && for link in *; do [[ ! -L $link ]] || echo "$link"; done)"
+    _assert_eq "vscode remote extensions: other entries outlive the providers" \
+      "$vscode_server_others" "$(_vscode_server_others)"
+
+    mv "$vscode_server_roots.gone" "$vscode_server_roots"
+
+    # Someone deleted the list to reset the server. A new one with only our
+    # extensions would make the editor delete all others at its next start.
+    mv "$vscode_server_list" "$vscode_server_home/list"
+    vscode_server_output=$(DOT_FORCE=1 \
+      _run_vscode_dynamic_merge "$vscode_server_roots" "$vscode_server_home")
+    _assert_contains "vscode remote extensions: merge without the list succeeds" \
+      "merge-rc=0" "$vscode_server_output"
+    _assert_file_missing "vscode remote extensions: a missing list is left to the editor" \
+      "$vscode_server_list"
+    mv "$vscode_server_home/list" "$vscode_server_list"
+    _run_vscode_dynamic_merge "$vscode_server_roots" "$vscode_server_home" >/dev/null
+    _assert_eq "vscode remote extensions: registered again once the list is back" \
+      "$vscode_server_ours" "$(_vscode_server_ours)"
+
+    # A folder that this account cannot change must not fail every update.
+    DOT_FORCE=1 _run_vscode_dynamic_merge \
+      "$vscode_server_home/providers-none" "$vscode_server_home" >/dev/null
+    rm -f "$vscode_server_ext"/{sley-tools-0.0.1,termnav-0.3.0}
+    chmod 555 "$vscode_server_ext"
+    vscode_server_output=$(DOT_FORCE=1 \
+      _run_vscode_dynamic_merge "$vscode_server_roots" "$vscode_server_home")
+    chmod 755 "$vscode_server_ext"
+    _assert_contains "vscode remote extensions: a folder without write access is left alone" \
+      "merge-rc=0" "$vscode_server_output"
+
+    # Without a VS Code Server nothing appears, and a server that has no
+    # extensions folder yet does not get one from us.
+    for vscode_server_state in none new; do
+      vscode_server_none=$(_tmpdir)
+      mkdir -p "$vscode_server_none/.config/dot/merge-hooks.d"
+      cp -R "$vscode_server_config" "$vscode_server_none/.config/dot/merge-hooks.d/"
+      [[ $vscode_server_state == none ]] || mkdir "$vscode_server_none/.vscode-server"
+      vscode_server_output=$(_run_vscode_dynamic_merge "$vscode_server_roots" "$vscode_server_none")
+      _assert_contains "vscode remote extensions: merge succeeds, server $vscode_server_state" \
+        "merge-rc=0" "$vscode_server_output"
+      if [[ $vscode_server_state == none ]]; then
+        _assert_file_missing "vscode remote extensions: no folder without a server" \
+          "$vscode_server_none/.vscode-server"
+      else
+        _assert_file_missing "vscode remote extensions: no extensions folder for a new server" \
+          "$vscode_server_none/.vscode-server/extensions"
+      fi
+    done
   else
     echo "  SKIP: VS Code merge provider assertions (jq unavailable)"
   fi

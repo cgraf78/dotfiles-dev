@@ -1339,11 +1339,13 @@ _vscode_record_variant() {
 
   # Config-bearing variants are active only after the app has created its user
   # config dir. Extension-only variants, such as remote VS Code server profiles,
-  # are active when their extension dir already exists.
+  # are active when their extension dir already exists. One that this account
+  # cannot change (made by a privileged installer, for example) is left alone,
+  # like a server root of that kind, or every dot update would fail there.
   if [[ -n "$cfg_dir" ]]; then
     [[ -d "$cfg_dir" ]] || return 0
   else
-    [[ -d "$ext_dir" ]] || return 0
+    [[ -d "$ext_dir" && -O "$ext_dir" && -w "$ext_dir" && -x "$ext_dir" ]] || return 0
   fi
 
   if [[ -n "$opts" ]]; then
@@ -1827,7 +1829,7 @@ _vscode_merge_extensions_once() {
   local line=$1 ext_dir rest cfg_dir opts work managed links next_links
   shift
   local ext_id ext_src disabled_opts ext_name ext_link ext_target legacy_ext_src
-  local local_extension cached_extensions=0
+  local local_extension cached_extensions=0 installed
   local index status=0 rollback_status=0 staged registry_time manifest_time
   local -a local_extensions=()
 
@@ -1850,6 +1852,17 @@ _vscode_merge_extensions_once() {
   cfg_dir=${rest%%	*}
   opts=${rest#*	}
   [[ $opts == "$cfg_dir" ]] && opts=
+
+  # Without its list an editor registers every folder it finds at its next
+  # start, but with one it deletes the folders that are not listed. So never
+  # start a list beside extensions that the editor installed; the update after
+  # the editor's next start adds ours.
+  if [[ ! -e $ext_dir/extensions.json ]]; then
+    for installed in "$ext_dir"/*/package.json; do
+      installed=${installed%/package.json}
+      [[ ! -d $installed || -L $installed ]] || return 0
+    done
+  fi
 
   # Broken and explicitly disabled generations are permanent hygiene, not
   # active-profile ownership. Remove them before capturing the reversible

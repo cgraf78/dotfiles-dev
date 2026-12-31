@@ -5,5 +5,6 @@ Darwin	${VSCODE_APPLICATIONS_DIR}/Cursor.app	$HOME/.cursor/extensions	$HOME/Libr
 Linux	$HOME/.config/Code/User	$HOME/.vscode/extensions	$HOME/.config/Code/User
 Linux	$HOME/.config/Code - Insiders/User	$HOME/.vscode-insiders/extensions	$HOME/.config/Code - Insiders/User
 Linux	$HOME/.config/Cursor/User	$HOME/.cursor/extensions	$HOME/.config/Cursor/User
+Linux	$HOME/.vscode-server/extensions	$HOME/.vscode-server/extensions	-
 Windows	${APPDATA}/Code/User	$HOME/.vscode/extensions	${APPDATA}/Code/User
 WSL	${WSL_APPDATA}/Code/User	$HOME/.vscode-server/extensions	${WSL_APPDATA}/Code/User
