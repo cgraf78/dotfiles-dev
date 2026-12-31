@@ -1396,8 +1396,8 @@ _vscode_install_declared_extensions() {
   # are dotfiles configuration errors. The provider keeps network/gallery
   # failures at exit 0 after warning; exit 2 is reserved for invalid aggregate
   # policy.
-  local rc=0
-  (
+  local rc=0 messages line
+  messages=$(
     # The provider intentionally has no dependency on dotfiles names. Preserve
     # Dot's established WSL and timeout controls at this activation boundary,
     # while letting an explicitly provider-scoped value win. Keep the exports
@@ -1422,8 +1422,13 @@ _vscode_install_declared_extensions() {
       export VSCODE_EXTS_TEST_MODE
     fi
 
-    "$provider" "${args[@]}"
+    "$provider" "${args[@]}" 2>&1
   ) || rc=$?
+  # Dot drops what a successful hook prints. Only its own warnings are shown, so
+  # without this nobody would hear of an extension that cannot be installed.
+  while IFS= read -r line; do
+    [[ -z $line ]] || dot_hook_warn "    $line"
+  done <<<"$messages"
   if [[ "$rc" -eq 2 ]]; then
     dot_hook_warn "    warning: invalid VS Code extension manifest"
     return "$rc"

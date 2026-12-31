@@ -70,6 +70,7 @@ if [[ -n "${DOT_TEST_VSCODE_EXTS_ENV_LOG:-}" ]]; then
     "${VSCODE_EXTS_TEST_MODE-<unset>}" \
     >"$DOT_TEST_VSCODE_EXTS_ENV_LOG"
 fi
+printf '%b' "${DOT_TEST_VSCODE_EXTS_MESSAGES:-}" >&2
 exit "${DOT_TEST_VSCODE_EXTS_STATUS:-0}"
 SH
 chmod +x "$mock_bin/vscode-exts"
@@ -165,6 +166,33 @@ _assert_exit "vscode-exts adapter: unexpected provider failure remains advisory"
   0 "${advisory_rc:-0}"
 _assert_contains "vscode-exts adapter: advisory failure is visible" \
   "VS Code extension install failed" "$(cat "$work/advisory.err")"
+
+# Dot shows only what a hook reports as a warning; plain output of a successful
+# one is dropped. So every message has to go that way, whatever the status.
+for provider_status in 0 2 7; do
+  : >"$work/told"
+  (
+    # shellcheck disable=SC2329 # Called by the hook.
+    dot_hook_warn() { printf '%s\n' "$*" >>"$work/told"; }
+    PATH="$mock_bin:$PATH" \
+      DOT_TEST_VSCODE_EXTS_LOG="$provider_log" \
+      DOT_TEST_VSCODE_EXTS_STATUS=$provider_status \
+      DOT_TEST_VSCODE_EXTS_MESSAGES='warning: one\n\nwarning: two\\t%s' \
+      _vscode_install_declared_extensions
+  ) || true
+  _assert_eq "vscode-exts adapter: messages are warnings of the update (status $provider_status)" \
+    '    warning: one
+    warning: two\t%s' "$(head -n 2 "$work/told")"
+done
+: >"$work/told"
+(
+  # shellcheck disable=SC2329 # Called by the hook.
+  dot_hook_warn() { printf '%s\n' "$*" >>"$work/told"; }
+  PATH="$mock_bin:$PATH" \
+    DOT_TEST_VSCODE_EXTS_LOG="$provider_log" \
+    _vscode_install_declared_extensions
+)
+_assert_eq "vscode-exts adapter: a silent run is no warning" "" "$(cat "$work/told")"
 
 rm -f "$provider_log"
 PATH="$mock_bin:$PATH" \
