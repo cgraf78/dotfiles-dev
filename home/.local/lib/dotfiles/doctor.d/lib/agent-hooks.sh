@@ -26,14 +26,17 @@ _DR_AGENT_HOOK_ENV=(
 # hook's empty event.
 _DR_AGENT_PROBE_BENIGN='{"tool_input":{"command":"dot status"}}'
 _DR_AGENT_PROBE_FORBIDDEN='{"tool_input":{"command":"git status -uall"}}'
+_DR_AGENT_PROBE_EDIT='{"tool_name":"Edit","tool_input":{"file_path":"dot-doctor-probe.txt"}}'
+_DR_AGENT_PROBE_SECRET='{"tool_name":"Edit","tool_input":{"file_path":"dot-doctor-probe/.env"}}'
+_DR_AGENT_PROBE_MCP='{"tool_name":"mcp__dot_doctor__probe","tool_input":{}}'
 _DR_AGENT_PROBE_STOP='{}'
 
 # Run one hook the way agents do. Every command AgentGuard's integration
 # fragments register starts with `env -u BASH_ENV -u ENV`, so the hook never
 # inherits a startup file; a probe that set BASH_ENV instead could pass while
 # the real hook fails. _DR_AGENT_HOOK_ENV names a neutral agent and turns off
-# the hook's side effects, and TMPDIR keeps its scratch files in a private
-# directory.
+# the hook's side effects, and private runtime, state and temporary roots keep
+# its bookkeeping away from live sessions.
 _dr_run_agent_hook() {
   local hook="$1" payload="$2"
   local tmp out_file err_file rc=0
@@ -55,15 +58,14 @@ _dr_run_agent_hook() {
       env -u BASH_ENV -u ENV \
       "${_DR_AGENT_HOOK_ENV[@]}" \
       AGENTGUARD_SESSION_ID="dot-doctor-$$" \
-      TMPDIR="$tmp" \
+      TMPDIR="$tmp" XDG_RUNTIME_DIR="$tmp" XDG_STATE_HOME="$tmp" \
       "$BASH" --noprofile --norc -c 'exec "$1" <"$2"' dot-doctor "$hook" "$tmp/payload" \
       >"$out_file" 2>"$err_file" </dev/null
   ) || rc=$?
 
   _DR_AGENT_HOOK_STDOUT=$(cat "$out_file" 2>/dev/null || true)
   _DR_AGENT_HOOK_STDERR=$(cat "$err_file" 2>/dev/null || true)
-  rm -f "$out_file" "$err_file" "$tmp/payload"
-  rmdir "$tmp" 2>/dev/null || true
+  rm -rf -- "$tmp"
   return "$rc"
 }
 
@@ -148,19 +150,26 @@ _dr_check_agent_config_temporaries() {
 # budget is a handful of processes) and print one line per config, fields
 # separated by US (\x1f) because read collapses runs of whitespace IFS and
 # would shift an empty field:
-# agent, status (ok|invalid|disabled|unmanaged|unverified), detail, and the sorted
+# agent, status (ok|invalid|disabled|unmanaged|unverified|toml-unverified|drift),
+# detail, and the sorted
 # agent-hook-* command names its hook entries reference. Python's json and
 # tomllib parse exactly what the agents parse; tomllib needs Python 3.11, so an
 # older interpreter still lists Codex's commands (and line-matches the
 # features.hooks switch) but reports the TOML syntax as unverified instead of
-# guessing. Args: agent/kind/path/marker groups; only a plugin has a marker.
+# guessing. Args: provider reconciler, then agent/kind/path/marker/provider
+# groups; only a plugin has a marker. The assets are those the merge hook uses.
 _dr_agentguard_inspect() {
   # -I: ignore PYTHONPATH and the cwd (the worker runs in HOME), so a stray
   # ~/json.py cannot shadow the standard library.
   python3 -I - "$@" <<'PY'
+from __future__ import annotations
+
 import json
 import re
+import subprocess
 import sys
+from collections import Counter
+from pathlib import Path
 
 # Bare names only: AgentGuard registers PATH-resolved commands, and a hook
 # configured by absolute path is the user's own.
@@ -221,6 +230,91 @@ def hook_table(document):
     return document.get("hooks", {})
 
 
+def registration_rows(document: dict, *, strict: bool = False) -> Counter[str]:
+    """Count native registrations by event, group selector and full hook object."""
+    rows = Counter()
+    for event, groups in hook_table(document).items():
+        # Codex also stores mutable trust metadata in the hooks table.
+        if not isinstance(groups, list):
+            if strict:
+                raise ValueError("invalid provider event")
+            continue
+        for group in groups:
+            if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
+                if strict:
+                    raise ValueError("invalid provider group")
+                continue
+            selector = {key: value for key, value in group.items() if key != "hooks"}
+            for hook in group["hooks"]:
+                if isinstance(hook, dict):
+                    rows[json.dumps([event, selector, hook], sort_keys=True)] += 1
+                elif strict:
+                    raise ValueError("invalid provider hook")
+    return rows
+
+
+def compare_provider(
+    agent: str, kind: str, text: str, document: dict | None, provider: str, marker: str,
+    reconciler: str
+) -> tuple[str, str]:
+    """Compare with the installer's source, allowing unrelated native hooks."""
+    if not provider:
+        return "unverified", "AgentGuard provider asset unavailable"
+    try:
+        canonical = Path(provider).read_bytes().decode("utf-8")
+        if kind == "plugin":
+            if canonical.split("\n", 1)[0] != marker:
+                raise ValueError("unexpected provider marker")
+            # The merge hook copies the whole adapter, including its logic.
+            if text != canonical:
+                return "drift", "installed adapter differs from the provider"
+            return "ok", ""
+        expected = json.loads(canonical) if kind == "json" else tomllib.loads(canonical)
+        required = registration_rows(expected, strict=True)
+        if not required:
+            raise ValueError("empty provider registration")
+    except (OSError, UnicodeDecodeError, ValueError, AttributeError, TypeError, RecursionError):
+        return "unverified", "AgentGuard provider asset invalid or unreadable"
+    live = registration_rows(document)
+    missing = required - live
+    if missing:
+        # Only show the event, selector and public hook names, never the live
+        # command text, which could include a user's secrets.
+        event, selector, hook = json.loads(next(iter(missing)))
+        names = NAME.findall(str(hook.get("command", "")))
+        matcher = selector.get("matcher")
+        location = f"{event} ({matcher})" if matcher else event
+        return "drift", f"missing or changed {location}: {', '.join(names) or 'hook'}"
+    if not reconciler:
+        return "unverified", "AgentGuard provider reconciler unavailable"
+    try:
+        # Let the same reconciliation program as the installer decide which
+        # historical commands it owns. Supply only native event arrays, via
+        # stdin so no configuration values appear in command arguments.
+        hook_events = {
+            event: groups for event, groups in hook_table(document).items()
+            if isinstance(groups, list)
+        }
+        program = ".[0:1] as $d | .[1:2] as $s | (" + reconciler + "\n)"
+        result = subprocess.run(
+            ["jq", "-c", "--arg", "agent", agent, program],
+            input=json.dumps([{"hooks": hook_events}, expected]),
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            check=True, timeout=2
+        )
+        reconciled = registration_rows(json.loads(result.stdout))
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError, TypeError):
+        return "unverified", "AgentGuard provider reconciliation could not be checked"
+    if live != reconciled:
+        old = live - reconciled
+        if old:
+            _, _, hook = json.loads(next(iter(old)))
+            names = NAME.findall(str(hook.get("command", "")))
+            return "drift", f"stale or duplicate registration: {', '.join(names) or 'hook'}"
+        return "drift", "native registrations differ after provider reconciliation"
+    return "ok", ""
+
+
 def disabled_reason(document):
     """Name a runtime switch that turns every registered hook off."""
     if document.get("disableAllHooks") is True:
@@ -233,20 +327,24 @@ def disabled_reason(document):
     return ""
 
 
-groups = sys.argv[1:]
-for index in range(0, len(groups), 4):
-    agent, kind, path, marker = groups[index : index + 4]
+try:
+    reconciler = Path(sys.argv[1]).read_text(encoding="utf-8") if sys.argv[1] else ""
+except (OSError, UnicodeDecodeError):
+    reconciler = ""
+groups = sys.argv[2:]
+for index in range(0, len(groups), 5):
+    agent, kind, path, marker, provider = groups[index : index + 5]
     status, detail, sources, document = "ok", "", [], None
     try:
-        with open(path, encoding="utf-8") as handle:
-            text = handle.read()
+        text = Path(path).read_bytes().decode("utf-8")
         if kind == "json":
             document = json.loads(text)
         elif kind == "toml":
             try:
                 import tomllib
             except ImportError:
-                status, sources = "unverified", TOML_COMMAND.findall(text)
+                status, sources = "toml-unverified", TOML_COMMAND.findall(text)
+                detail = "TOML syntax and registrations unchecked (python3 lacks tomllib)"
                 if toml_hooks_off(text):
                     status, detail = "disabled", "features.hooks is false"
             else:
@@ -262,12 +360,14 @@ for index in range(0, len(groups), 4):
             detail = disabled_reason(document)
             if detail:
                 status = "disabled"
-    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as error:
+        if status == "ok":
+            status, detail = compare_provider(agent, kind, text, document, provider, marker, reconciler)
+    except (OSError, UnicodeDecodeError, ValueError, AttributeError, TypeError, RecursionError) as error:
         # JSONDecodeError and TOMLDecodeError both derive from ValueError.
         print(agent, "invalid", one_line(error), "", sep="\x1f")
         continue
     names = sorted({name for source in sources for name in NAME.findall(source)})
-    print(agent, status, detail, " ".join(names), sep="\x1f")
+    print(agent, status, one_line(detail), " ".join(names), sep="\x1f")
 PY
 }
 
@@ -291,13 +391,13 @@ _dr_executable_on_path() {
 _DR_AGENTGUARD_UNMANAGED_HINT="dotfiles do not own what is there: move it aside, then run 'dot update' to install the managed plugin"
 _DR_AGENTGUARD_INSPECTOR_HINT="rerun 'dot doctor'; if it persists, check that each installed agent's config file parses (an unexpected shape can stop the inspector), then run 'dot update'"
 
-# Report one row per installed agent: its config parses, it registers
-# AgentGuard at all, and every agent-hook-* command it names resolves to an
-# executable on PATH, the same lookup the agent's `env ... agent-hook-*` hook
+# Report one row per installed agent: its config parses, it includes the
+# provider's native registrations, and every named agent-hook-* command resolves
+# to an executable on PATH, the lookup the agent's `env ... agent-hook-*` hook
 # command performs. Agents that are not installed get no row, matching the
 # merge hooks, which skip them too.
 _dr_check_agentguard_registrations() {
-  local entry agent label kind relative config marker output status=0
+  local entry agent label kind relative config marker asset provider reconciler output status=0
   local result_agent result detail names name display index=0
   local -a queued=() queued_labels=() queued_configs=() missing=() name_list=()
 
@@ -323,7 +423,13 @@ _dr_check_agentguard_registrations() {
       fi
       marker=$(dot_agentguard_adapter_marker "$agent")
     fi
-    queued+=("$agent" "$kind" "$config" "$marker")
+    case $kind in
+      plugin) asset=agentguard.js ;;
+      toml) asset=hooks.toml ;;
+      json) asset=hooks.json ;;
+    esac
+    provider=$(dot_agentguard_integration_file "$agent" "$asset" 2>/dev/null) || provider=''
+    queued+=("$agent" "$kind" "$config" "$marker" "$provider")
     queued_labels+=("$label")
     queued_configs+=("$display")
   done
@@ -338,7 +444,8 @@ _dr_check_agentguard_registrations() {
   fi
   # Keep stderr out of the protocol stream: an interpreter warning there would
   # otherwise misalign every result line.
-  output=$(_dr_agentguard_inspect "${queued[@]}" 2>/dev/null) || status=$?
+  reconciler=$(dot_agentguard_integration_file _shared reconcile-hooks.jq 2>/dev/null) || reconciler=''
+  output=$(_dr_agentguard_inspect "$reconciler" "${queued[@]}" 2>/dev/null) || status=$?
   if ((status != 0)); then
     _dr_dev_row warn 'AgentGuard hook registration unchecked' "python3 exited $status" \
       "$_DR_AGENTGUARD_INSPECTOR_HINT"
@@ -348,7 +455,7 @@ _dr_check_agentguard_registrations() {
   while IFS=$'\x1f' read -r result_agent result detail names; do
     label=${queued_labels[index]:-}
     display=${queued_configs[index]:-}
-    agent=${queued[index * 4]:-}
+    agent=${queued[index * 5]:-}
     index=$((index + 1))
     # The inspector answers in queue order; a mismatch means its output was
     # not the protocol above, so say so rather than misattribute a result.
@@ -398,10 +505,23 @@ _dr_check_agentguard_registrations() {
         "run 'dot update' to reinstall AgentGuard"
       continue
     fi
-    detail="${#name_list[@]} command(s) in $display"
-    [[ $result != unverified ]] ||
-      detail+='; TOML syntax unchecked (python3 lacks tomllib)'
-    _dr_ok "$label AgentGuard hooks" "$detail"
+    case $result in
+      toml-unverified)
+        _dr_dev_row warn "$label AgentGuard hooks unchecked" "$detail in $display" \
+          "use Python 3.11 or newer to verify the complete registrations"
+        ;;
+      unverified)
+        _dr_dev_row warn "$label AgentGuard hooks unchecked" "$detail in $display" \
+          "run 'dot update' to verify the complete registrations"
+        ;;
+      drift)
+        _dr_dev_row warn "$label AgentGuard hooks differ from provider" "$detail in $display" \
+          "run 'dot update'"
+        ;;
+      ok)
+        _dr_ok "$label AgentGuard hooks" "${#name_list[@]} command(s) in $display"
+        ;;
+    esac
   done <<<"$output"
   ((index == ${#queued_labels[@]})) ||
     _dr_dev_row warn 'AgentGuard hook registration unchecked' 'inspector output was truncated' \
@@ -649,8 +769,9 @@ PY
 # (after NOTE, if any) the command that reruns HOOK (a path) on PAYLOAD by
 # hand the way the probe ran it. The command comes last, so it can be
 # pasted from "(" to the end; it runs in a subshell, from ~, without the
-# shell's startup files, under a throwaway session ID and a private TMPDIR
-# it removes. The directory is made before the `cd`, so `t` is always the
+# shell's startup files, under a throwaway session ID and private state,
+# runtime and temporary roots that it removes. The directory is made before
+# the `cd`, so `t` is always the
 # subshell's own (empty if mktemp failed) and a failed `cd` removes only
 # what the command created, never a `t` the caller's shell set. Without
 # that session ID the hook would fall back to the calling agent's own
@@ -665,41 +786,63 @@ _dr_agent_repro_hint() {
   esac
   REPLY="reinstall AgentGuard with 'dot update'; to see the failure first, run${note:+ ($note)}:"
   REPLY+=" (t=\$(mktemp -d) && cd ~ && echo '$payload' | env -u BASH_ENV -u ENV"
-  REPLY+=" ${_DR_AGENT_HOOK_ENV[*]} AGENTGUARD_SESSION_ID=dot-doctor-repro TMPDIR=\"\$t\" $shown;"
+  REPLY+=" ${_DR_AGENT_HOOK_ENV[*]} AGENTGUARD_SESSION_ID=dot-doctor-repro TMPDIR=\"\$t\""
+  REPLY+=" XDG_RUNTIME_DIR=\"\$t\" XDG_STATE_HOME=\"\$t\" $shown;"
   REPLY+=" rc=\$?; rm -rf \"\$t\"; exit \$rc)"
 }
 
-# Smoke-probe the installed pre-bash and stop hooks; results go to DIR.
+# Judge a metadata-only probe. A denial without a reason is a broken guard,
+# just like an unexpected exit status. No edit or MCP tool is actually run.
+_dr_check_agent_metadata_probe() {
+  local prefix=$1 hook=$2 payload=$3 expected=$4 label=$5 rc=0
+  _dr_probe_ok "$prefix" || rc=$?
+  if ((rc == expected)) && { ((expected == 0)) || [[ -n $_DR_AGENT_HOOK_STDERR ]]; }; then
+    _dr_ok "$label"
+  else
+    _dr_agent_repro_hint "$hook" "$payload" "expected exit $expected"
+    _dr_dev_row fail "$label probe failed" "expected exit $expected, $(_dr_probe_reason "$rc")" "$REPLY"
+  fi
+}
+
+# Smoke-probe the installed shell, edit, MCP and stop hooks; results go to DIR.
 _dr_check_agent_hook_probes() {
   local results=$1
   local pre_bash="$HOME/.local/bin/agent-hook-pre-bash"
+  local pre_edit="$HOME/.local/bin/agent-hook-pre-edit"
+  local pre_mcp="$HOME/.local/bin/agent-hook-pre-mcp"
   local stop_hook="$HOME/.local/bin/agent-hook-stop"
   local -a probe_pids=()
 
-  if [[ ! -x "$pre_bash" ]]; then
-    _dr_dev_row warn "agent pre-bash hook unavailable" "$(_dr_tilde "$pre_bash")" \
-      "run 'dot update' to reinstall AgentGuard"
-    return 0
+  # Run the independent metadata probes in one batch, bounded by the existing
+  # per-hook deadline. Each sees its own private state, and the records are
+  # published in a stable order after all probes finish.
+  if [[ -x "$pre_bash" ]]; then
+    _dr_run_agent_hook_async "$results/dot-status" "$pre_bash" "$_DR_AGENT_PROBE_BENIGN"
+    probe_pids+=("$!")
+    _dr_run_agent_hook_async "$results/raw-git" "$pre_bash" "$_DR_AGENT_PROBE_FORBIDDEN"
+    probe_pids+=("$!")
   fi
-
-  # The three smoke probes need three hook executions (two binaries, two
-  # pre-bash payloads), so run them as one combined background batch: wall
-  # time drops from the sum to roughly the slowest probe. Launch conditions
-  # are the same file tests as before, so a missing pre-bash still returns
-  # before any hook runs, and results are applied below in the original
-  # order, so records are unchanged.
-  _dr_run_agent_hook_async "$results/dot-status" "$pre_bash" "$_DR_AGENT_PROBE_BENIGN"
-  probe_pids+=("$!")
-  _dr_run_agent_hook_async "$results/raw-git" "$pre_bash" "$_DR_AGENT_PROBE_FORBIDDEN"
-  probe_pids+=("$!")
   if [[ -x "$stop_hook" ]]; then
     _dr_run_agent_hook_async "$results/stop" "$stop_hook" "$_DR_AGENT_PROBE_STOP"
     probe_pids+=("$!")
   fi
-  # probe_pids always holds at least the two pre-bash probes here. Under
-  # `set -e` a failing wait would abort before records publish; the probes
+  if [[ -x "$pre_edit" ]]; then
+    _dr_run_agent_hook_async "$results/edit" "$pre_edit" "$_DR_AGENT_PROBE_EDIT"
+    probe_pids+=("$!")
+    _dr_run_agent_hook_async "$results/secret" "$pre_edit" "$_DR_AGENT_PROBE_SECRET"
+    probe_pids+=("$!")
+  fi
+  if [[ -x "$pre_mcp" ]]; then
+    _dr_run_agent_hook_async "$results/mcp" "$pre_mcp" "$_DR_AGENT_PROBE_MCP"
+    probe_pids+=("$!")
+  fi
+  # An empty list means there are no children of this check. Never wait for
+  # unrelated jobs owned by the caller. Under `set -e` a failing wait would
+  # abort before records publish; the probes
   # report pass/fail through their result files, not through wait.
-  wait "${probe_pids[@]}" || true
+  if [[ -n ${probe_pids[0]+x} ]]; then
+    wait "${probe_pids[@]}" || true
+  fi
 
   # Generic smoke rows: one probe proves the hook lets an ordinary command
   # through, the other proves it blocks one that policy forbids. Exit status 2
@@ -707,36 +850,41 @@ _dr_check_agent_hook_probes() {
   # the agent and is deliberately not matched here. Exit status 124 (or 137
   # after a SIGKILL) is the probe deadline.
   local rc=0
-  _dr_probe_ok "$results/dot-status" || rc=$?
-  if ((rc == 0)); then
-    _dr_ok "agent pre-bash allows a benign command" 'dot status'
-  else
-    _dr_agent_repro_hint "$pre_bash" "$_DR_AGENT_PROBE_BENIGN"
-    _dr_dev_row fail "agent pre-bash rejects a benign command" "$(_dr_probe_reason "$rc")" "$REPLY"
-  fi
+  if [[ -x "$pre_bash" ]]; then
+    _dr_probe_ok "$results/dot-status" || rc=$?
+    if ((rc == 0)); then
+      _dr_ok "agent pre-bash allows a benign command" 'dot status'
+    else
+      _dr_agent_repro_hint "$pre_bash" "$_DR_AGENT_PROBE_BENIGN"
+      _dr_dev_row fail "agent pre-bash rejects a benign command" "$(_dr_probe_reason "$rc")" "$REPLY"
+    fi
 
-  rc=0
-  _dr_probe_ok "$results/raw-git" || rc=$?
-  if ((rc == 0)); then
-    if _dr_is_dotfiles_checkout; then
-      _dr_ok "agent pre-bash enforces policy" \
-        'raw git status is allowed: HOME is a Git checkout'
+    rc=0
+    _dr_probe_ok "$results/raw-git" || rc=$?
+    if ((rc == 0)); then
+      if _dr_is_dotfiles_checkout; then
+        _dr_ok "agent pre-bash enforces policy" \
+          'raw git status is allowed: HOME is a Git checkout'
+      else
+        _dr_agent_repro_hint "$pre_bash" "$_DR_AGENT_PROBE_FORBIDDEN" 'a block exits 2 with a reason'
+        _dr_dev_row fail "agent pre-bash does not enforce policy" \
+          "raw dotfiles git status was allowed; expected a block (exit 2)" "$REPLY"
+      fi
+    elif ((rc == 2)) && [[ -n "$_DR_AGENT_HOOK_STDERR" ]]; then
+      # The protocol pairs exit 2 with a reason on stderr for the agent; a bare
+      # exit 2 is more likely a shell or jq usage error than a block.
+      _dr_ok "agent pre-bash enforces policy" 'blocks raw dotfiles git status'
+    elif _dr_dev_deadline_status "$rc" || [[ -z $_DR_AGENT_HOOK_STDERR ]]; then
+      _dr_agent_repro_hint "$pre_bash" "$_DR_AGENT_PROBE_FORBIDDEN" 'a block exits 2 with a reason'
+      _dr_dev_row fail "agent pre-bash policy probe failed" "$(_dr_probe_reason "$rc")" "$REPLY"
     else
       _dr_agent_repro_hint "$pre_bash" "$_DR_AGENT_PROBE_FORBIDDEN" 'a block exits 2 with a reason'
-      _dr_dev_row fail "agent pre-bash does not enforce policy" \
-        "raw dotfiles git status was allowed; expected a block (exit 2)" "$REPLY"
+      _dr_dev_row fail "agent pre-bash policy probe failed" "exit $rc: $(_dr_probe_reason "$rc")" \
+        "$REPLY"
     fi
-  elif ((rc == 2)) && [[ -n "$_DR_AGENT_HOOK_STDERR" ]]; then
-    # The protocol pairs exit 2 with a reason on stderr for the agent; a bare
-    # exit 2 is more likely a shell or jq usage error than a block.
-    _dr_ok "agent pre-bash enforces policy" 'blocks raw dotfiles git status'
-  elif _dr_dev_deadline_status "$rc" || [[ -z $_DR_AGENT_HOOK_STDERR ]]; then
-    _dr_agent_repro_hint "$pre_bash" "$_DR_AGENT_PROBE_FORBIDDEN" 'a block exits 2 with a reason'
-    _dr_dev_row fail "agent pre-bash policy probe failed" "$(_dr_probe_reason "$rc")" "$REPLY"
   else
-    _dr_agent_repro_hint "$pre_bash" "$_DR_AGENT_PROBE_FORBIDDEN" 'a block exits 2 with a reason'
-    _dr_dev_row fail "agent pre-bash policy probe failed" "exit $rc: $(_dr_probe_reason "$rc")" \
-      "$REPLY"
+    _dr_dev_row warn "agent pre-bash hook unavailable" "$(_dr_tilde "$pre_bash")" \
+      "run 'dot update' to reinstall AgentGuard"
   fi
 
   if [[ -x "$stop_hook" ]]; then
@@ -750,6 +898,22 @@ _dr_check_agent_hook_probes() {
     fi
   else
     _dr_dev_row warn "agent stop hook unavailable" "$(_dr_tilde "$stop_hook")" \
+      "run 'dot update' to reinstall AgentGuard"
+  fi
+  if [[ -x "$pre_edit" ]]; then
+    _dr_check_agent_metadata_probe "$results/edit" "$pre_edit" "$_DR_AGENT_PROBE_EDIT" 0 \
+      "agent pre-edit allows a benign path"
+    _dr_check_agent_metadata_probe "$results/secret" "$pre_edit" "$_DR_AGENT_PROBE_SECRET" 2 \
+      "agent pre-edit blocks a credential path"
+  else
+    _dr_dev_row warn "agent pre-edit hook unavailable" "$(_dr_tilde "$pre_edit")" \
+      "run 'dot update' to reinstall AgentGuard"
+  fi
+  if [[ -x "$pre_mcp" ]]; then
+    _dr_check_agent_metadata_probe "$results/mcp" "$pre_mcp" "$_DR_AGENT_PROBE_MCP" 0 \
+      "agent pre-MCP allows a benign request"
+  else
+    _dr_dev_row warn "agent pre-MCP hook unavailable" "$(_dr_tilde "$pre_mcp")" \
       "run 'dot update' to reinstall AgentGuard"
   fi
 }

@@ -30,7 +30,7 @@ dot_dev_doctor_test() {
   local pi_extensions pi_file pi_case pi_expected pi_bin
   local oc_config oc_deny oc_data oc_file oc_project
   local hooks_home nvim_dev_home module_path nvim_ask nvim_ask_bin answer
-  local registration_def real_nvim nvim_head
+  local registration_def provider_def reg_provider real_nvim nvim_head
   local nvim_home nvim_calls started real_home real_bin real_tmp git_log
   local before_snapshot
   local permissive_home no_pre_home no_stop_home multiline_home _checkout_def
@@ -252,16 +252,42 @@ SH
     chmod +x "$reg_bin/$1"
   }
   _reg_hooks_json() {
+    local runtime=${2:-claude}
     mkdir -p "${1%/*}"
-    cat >"$1" <<'JSON'
+    cat >"$1" <<JSON
 {"model": "x", "hooks": {
   "PreToolUse": [{"matcher": "Bash", "hooks": [
-    {"type": "command", "command": "env -u BASH_ENV AGENTGUARD_NAME=a agent-hook-pre-bash"}]}],
+    {"type": "command", "command": "env -u BASH_ENV AGENTGUARD_NAME=$runtime agent-hook-pre-bash"}]}],
   "Stop": [{"hooks": [
-    {"type": "command", "command": "env AGENTGUARD_NAME=a agent-hook-stop"},
+    {"type": "command", "command": "env AGENTGUARD_NAME=$runtime agent-hook-stop"},
     {"type": "command", "command": "my-own-stop-hook"}]}]}}
 JSON
   }
+  reg_provider=$(_tmpdir)
+  provider_def=$(declare -f dot_agentguard_integration_file)
+  # shellcheck disable=SC2329 # Invoked by the registration checker.
+  dot_agentguard_integration_file() {
+    printf '%s/%s/%s\n' "$reg_provider" "$1" "$2"
+  }
+  mkdir -p "$reg_provider"/{claude,codex,muse,grok,opencode,pi,_shared}
+  ln -s "$(command -v jq)" "$reg_bin/jq"
+  # Neutral fixture for the consumer contract: remove fixture-owned commands
+  # and add the provider's events. The real ownership predicate is AgentGuard's.
+  cat >"$reg_provider/_shared/reconcile-hooks.jq" <<'JQ'
+$s[0].hooks as $incoming |
+($d[0].hooks | with_entries(
+  .value |= map(.hooks |= map(select((.command // "") | contains("AGENTGUARD_NAME=" + $agent + " ") | not))) |
+  .value |= map(select(.hooks | length > 0)) |
+  select(.value | length > 0)
+)) as $clean |
+{hooks: (reduce ($incoming | keys[]) as $event ($clean; .[$event] = ((.[$event] // []) + $incoming[$event])))}
+JQ
+  for agent in claude muse grok; do
+    _reg_hooks_json "$reg_provider/$agent/source.json" "$agent"
+    # Canonical provider excludes the user hook that shares its Stop group.
+    jq '(.hooks.Stop[0].hooks) |= map(select(.command != "my-own-stop-hook"))' \
+      "$reg_provider/$agent/source.json" >"$reg_provider/$agent/hooks.json"
+  done
 
   result=$(_reg_records)
   _assert_not_contains 'Registration table skips agents that are not installed' \
@@ -275,6 +301,49 @@ JSON
   result=$(_reg_records)
   _assert_contains 'Registration table accepts registered, executable hook commands' \
     $'ok\tClaude Code AgentGuard hooks\t2 command(s) in ~/.claude/settings.json' "$result"
+  mv "$reg_provider/claude/hooks.json" "$reg_provider/claude/saved.json"
+  _assert_contains 'Registration table warns when canonical provider is unavailable' \
+    $'warn\tClaude Code AgentGuard hooks unchecked\tAgentGuard provider asset invalid or unreadable' "$(_reg_records)"
+  mv "$reg_provider/claude/saved.json" "$reg_provider/claude/hooks.json"
+  mv "$reg_provider/_shared/reconcile-hooks.jq" "$reg_provider/_shared/saved.jq"
+  _assert_contains 'Registration table warns without a canonical reconciler' \
+    $'warn\tClaude Code AgentGuard hooks unchecked\tAgentGuard provider reconciler unavailable' "$(_reg_records)"
+  mv "$reg_provider/_shared/saved.jq" "$reg_provider/_shared/reconcile-hooks.jq"
+  cp "$reg_provider/claude/hooks.json" "$reg_provider/claude/saved.json"
+  jq '.hooks.Broken = {}' "$reg_provider/claude/saved.json" >"$reg_provider/claude/hooks.json"
+  _assert_contains 'Registration table refuses a partly malformed provider source' \
+    $'warn\tClaude Code AgentGuard hooks unchecked\tAgentGuard provider asset invalid or unreadable' "$(_reg_records)"
+  mv "$reg_provider/claude/saved.json" "$reg_provider/claude/hooks.json"
+  cp "$reg_provider/claude/hooks.json" "$reg_provider/claude/saved.json"
+  jq '.hooks.PreToolUse += [{matcher:"Edit|Write",hooks:[{type:"command",command:"env AGENTGUARD_NAME=claude agent-hook-pre-edit",timeout:10}]},{matcher:"^mcp__",hooks:[{type:"command",command:"env AGENTGUARD_NAME=claude agent-hook-pre-mcp"}]}]' \
+    "$reg_provider/claude/saved.json" >"$reg_provider/claude/hooks.json"
+  # A valid pre-bash registration is insufficient if the edit and MCP
+  # registrations are missing. A wrong event, matcher or hook timeout also
+  # cannot substitute for the provider's native registration.
+  _assert_contains 'Registration table detects absent edit and MCP registrations' \
+    $'warn\tClaude Code AgentGuard hooks differ from provider\tmissing or changed PreToolUse (Edit|Write): agent-hook-pre-edit' "$(_reg_records)"
+  for hook in agent-hook-pre-edit agent-hook-pre-mcp; do
+    printf '#!/bin/sh\nexit 0\n' >"$reg_home/.local/bin/$hook"
+    chmod +x "$reg_home/.local/bin/$hook"
+  done
+  cp "$reg_provider/claude/hooks.json" "$reg_home/.claude/settings.json"
+  _assert_contains 'Registration table accepts the complete canonical native configuration' \
+    $'ok\tClaude Code AgentGuard hooks\t4 command(s)' "$(_reg_records)"
+  for pi_case in '.hooks.PostToolUse = [.hooks.PreToolUse[0]] | del(.hooks.PreToolUse[0])' \
+    '.hooks.PreToolUse[1].matcher = "Bash"' '.hooks.PreToolUse[1].hooks[0].timeout = 1' \
+    'del(.hooks.PreToolUse[2])'; do
+    jq "$pi_case" "$reg_provider/claude/hooks.json" >"$reg_home/.claude/settings.json"
+    _assert_contains "Registration table detects altered native registration ($pi_case)" \
+      $'warn\tClaude Code AgentGuard hooks differ from provider' "$(_reg_records)"
+  done
+  for pi_case in '.hooks.PostToolUse = [.hooks.PreToolUse[0]]' \
+    '.hooks.PreToolUse += [.hooks.PreToolUse[0]]'; do
+    jq "$pi_case" "$reg_provider/claude/hooks.json" >"$reg_home/.claude/settings.json"
+    _assert_contains "Registration table detects extra provider-owned registration ($pi_case)" \
+      $'warn\tClaude Code AgentGuard hooks differ from provider\tstale or duplicate registration' "$(_reg_records)"
+  done
+  rm -f "$reg_home/.local/bin/agent-hook-pre-edit" "$reg_home/.local/bin/agent-hook-pre-mcp"
+  mv "$reg_provider/claude/saved.json" "$reg_provider/claude/hooks.json"
   printf '{"hooks": {"Stop": [{"hooks": [{"command": "my-own-stop-hook"}]}]}}\n' \
     >"$reg_home/.claude/settings.json"
   result=$(_reg_records)
@@ -296,8 +365,9 @@ JSON
     $'fail\tClaude Code AgentGuard hook commands missing\tnot executable on PATH or in ~/.local/bin: agent-hook-pre-edit agent-hook-pre-mcp' \
     "$result"
   rm -f "$reg_home/.local/bin/agent-hook-pre-mcp"
-  printf '{"hooks": {"Stop": [{"hooks": [{"command": "agent-hook-pre-bash"}, {"command": "agent-hook-stop"}, {"command": "/opt/own/agent-hook-custom"}]}]}}\n' \
-    >"$reg_home/.claude/settings.json"
+  _reg_hooks_json "$reg_home/.claude/settings.json"
+  sed 's/my-own-stop-hook/\/opt\/own\/agent-hook-custom/' "$reg_home/.claude/settings.json" >"$reg_home/settings.json"
+  mv "$reg_home/settings.json" "$reg_home/.claude/settings.json"
   result=$(HOME="$reg_home" PATH="$reg_bin" \
     _doctor_records _dr_check_agentguard_registrations)
   _assert_contains 'Registration table finds hook commands in ~/.local/bin off PATH' \
@@ -366,15 +436,21 @@ matcher = "Bash"
 type = "command"
 command = "env AGENTGUARD_NAME=codex agent-hook-pre-bash"
 TOML
-  _reg_hooks_json "$reg_home/.config/muse/settings.json"
+  cp "$reg_home/.codex/config.toml" "$reg_provider/codex/hooks.toml"
+  _reg_hooks_json "$reg_home/.config/muse/settings.json" muse
   result=$(_reg_records)
-  _assert_contains 'Registration table checks Codex TOML hooks' \
-    $'ok\tCodex AgentGuard hooks\t1 command(s) in ~/.codex/config.toml' "$result"
+  if "$python_bin" -c 'import tomllib' 2>/dev/null; then
+    _assert_contains 'Registration table checks Codex TOML hooks' \
+      $'ok\tCodex AgentGuard hooks\t1 command(s) in ~/.codex/config.toml' "$result"
+  else
+    _assert_contains 'Registration table warns when Codex TOML cannot be fully checked' \
+      $'warn\tCodex AgentGuard hooks unchecked\tTOML syntax and registrations unchecked' "$result"
+  fi
   _assert_contains 'Registration table checks Muse settings' \
     $'ok\tMuse AgentGuard hooks\t2 command(s) in ~/.config/muse/settings.json' "$result"
   _assert_contains 'Registration table warns when the Grok hooks fragment is absent' \
     $'warn\tGrok AgentGuard hooks missing\t~/.grok/hooks/agentguard.json' "$result"
-  _reg_hooks_json "$reg_home/.grok/hooks/agentguard.json"
+  _reg_hooks_json "$reg_home/.grok/hooks/agentguard.json" grok
   : >"$reg_home/python-calls"
   result=$(_reg_records)
   _assert_contains 'Registration table checks the Grok hooks fragment' \
@@ -418,7 +494,7 @@ TOML
   result=$(_reg_records)
   mv "$reg_bin/python3.counting" "$reg_bin/python3"
   _assert_contains 'Registration table reads Codex commands without tomllib' \
-    $'ok\tCodex AgentGuard hooks\t1 command(s) in ~/.codex/config.toml; TOML syntax unchecked' \
+    $'warn\tCodex AgentGuard hooks unchecked\tTOML syntax and registrations unchecked' \
     "$result"
   # Without tomllib the hooks switch is still read, in both plain forms, and
   # an enabled switch or another table's `hooks` key does not trip it.
@@ -442,7 +518,7 @@ TOML
     >"$reg_home/.codex/config.toml"
   result=$(_reg_no_tomllib)
   _assert_contains 'Registration table ignores enabled or unrelated hooks keys without tomllib' \
-    $'ok\tCodex AgentGuard hooks\t1 command(s)' "$result"
+    $'warn\tCodex AgentGuard hooks unchecked\tTOML syntax and registrations unchecked' "$result"
   rm -f "$reg_bin/codex" "$reg_bin/muse" "$reg_bin/grok"
 
   _reg_agent opencode
@@ -462,10 +538,15 @@ const hook = (phase, kind) => `agent-hook-${phase}-${kind}`;
 // A comment naming agent-hook-pre-search is not a registration.
 export const AgentGuardPlugin = async () => run("agent-hook-stop");
 PLUGIN
+  cp "$reg_home/.config/opencode/plugins/dotfiles-agentguard.js" "$reg_provider/opencode/agentguard.js"
   result=$(_reg_records)
   _assert_contains 'Registration table checks the managed OpenCode plugin commands' \
     $'ok\tOpenCode AgentGuard hooks\t2 command(s) in ~/.config/opencode/plugins/dotfiles-agentguard.js' \
     "$result"
+  printf '// changed adapter logic\n' >>"$reg_home/.config/opencode/plugins/dotfiles-agentguard.js"
+  _assert_contains 'Registration table detects adapter drift even when command names are unchanged' \
+    $'warn\tOpenCode AgentGuard hooks differ from provider\tinstalled adapter differs' "$(_reg_records)"
+  cp "$reg_provider/opencode/agentguard.js" "$reg_home/.config/opencode/plugins/dotfiles-agentguard.js"
   mv "$reg_home/.config/opencode/plugins/dotfiles-agentguard.js" "$reg_home/plugin.js"
   ln -s "$reg_home/plugin.js" "$reg_home/.config/opencode/plugins/dotfiles-agentguard.js"
   result=$(_reg_records)
@@ -480,6 +561,7 @@ PLUGIN
   _reg_agent pi
   mkdir -p "$pi_extensions"
   printf '%s\n' '// agentguard-managed:pi-extension' 'run("agent-hook-pre-bash");' >"$pi_file"
+  cp "$pi_file" "$reg_provider/pi/agentguard.js"
   result=$(_reg_records)
   _assert_contains 'Registration table checks the Pi extension by its own marker' \
     $'ok\tPi AgentGuard hooks\t1 command(s) in ~/.pi/agent/extensions/dotfiles-agentguard.js' "$result"
@@ -489,6 +571,7 @@ PLUGIN
   _assert_contains "Registration table refuses another agent's adapter for Pi" \
     $'warn\tPi AgentGuard plugin unmanaged' "$(_reg_records)"
   rm -f "$reg_bin/opencode"
+  eval "$provider_def"
 
   # The restricted PATH has no timeout(1), so stand in for the bounded runner,
   # which has cases of its own below.
@@ -1722,6 +1805,24 @@ case $input in
   *) exit 3 ;;
 esac
 SH
+  cat >"$agent_home/.local/bin/agent-hook-pre-edit" <<'SH'
+#!/usr/bin/env bash
+input=$(cat)
+case $input in
+  *'"dot-doctor-probe.txt"'*) printf '{}\n' ;;
+  *'"dot-doctor-probe/.env"'*) printf 'credential path\n' >&2; exit 2 ;;
+  *) exit 3 ;;
+esac
+SH
+  cat >"$agent_home/.local/bin/agent-hook-pre-mcp" <<'SH'
+#!/usr/bin/env bash
+input=$(cat)
+[[ $input == *'"mcp__dot_doctor__probe"'* ]] || exit 3
+[[ $TMPDIR == "$XDG_RUNTIME_DIR" && $TMPDIR == "$XDG_STATE_HOME" ]] || exit 4
+mkdir -p "$XDG_RUNTIME_DIR/hook-state"
+printf '%s\n' "$XDG_RUNTIME_DIR" >"$HOME/probe-state-root"
+printf '{}\n'
+SH
   # The stop stub records the telemetry switch it saw, so the test can
   # check that probes never write AgentGuard audit records.
   cat >"$agent_home/.local/bin/agent-hook-stop" <<'SH'
@@ -1731,6 +1832,7 @@ printf '%s\n' "${AGENTGUARD_TELEMETRY-unset}" >"$HOME/stop-telemetry"
 printf '{}\n'
 SH
   chmod +x "$agent_home/.local/bin/agent-hook-pre-bash" \
+    "$agent_home/.local/bin/agent-hook-pre-edit" "$agent_home/.local/bin/agent-hook-pre-mcp" \
     "$agent_home/.local/bin/agent-hook-stop"
   result=$(HOME="$agent_home" PATH="$doctor_bin:$PATH" AGENTGUARD_TELEMETRY=1 \
     _probe_records)
@@ -1742,6 +1844,23 @@ SH
     $'ok\tagent pre-bash enforces policy\tblocks raw dotfiles git status' "$result"
   _assert_contains 'Agent Hooks doctor accepts the stop-hook path' \
     'agent stop hook runs' "$result"
+  _assert_contains 'Agent Hooks doctor verifies the benign edit path' \
+    $'ok\tagent pre-edit allows a benign path' "$result"
+  _assert_contains 'Agent Hooks doctor verifies the credential edit denial' \
+    $'ok\tagent pre-edit blocks a credential path' "$result"
+  _assert_contains 'Agent Hooks doctor verifies a benign MCP request' \
+    $'ok\tagent pre-MCP allows a benign request' "$result"
+  _assert_eq 'Agent Hooks doctor removes isolated hook state after a probe' \
+    no "$([[ -e $(<"$agent_home/probe-state-root") ]] && echo yes || echo no)"
+
+  printf '#!/bin/sh\ncat >/dev/null\nexit 0\n' >"$agent_home/.local/bin/agent-hook-pre-edit"
+  printf '#!/bin/sh\ncat >/dev/null\nexit 7\n' >"$agent_home/.local/bin/agent-hook-pre-mcp"
+  result=$(HOME="$agent_home" PATH="$doctor_bin:$PATH" _probe_records || true)
+  _assert_contains 'Agent Hooks doctor detects a guard accepting a credential edit' \
+    $'fail\tagent pre-edit blocks a credential path probe failed\texpected exit 2' "$result"
+  _assert_contains 'Agent Hooks doctor detects a failed MCP guard' \
+    $'fail\tagent pre-MCP allows a benign request probe failed\texpected exit 0' "$result"
+  rm -f "$agent_home/.local/bin/agent-hook-pre-edit" "$agent_home/.local/bin/agent-hook-pre-mcp"
 
   cat >"$agent_home/.local/bin/agent-hook-pre-bash" <<'SH'
 #!/usr/bin/env bash
@@ -1763,16 +1882,20 @@ SH
     $'fail\tagent pre-bash policy probe failed\texit 7: broken pre-bash' "$result"
   _assert_contains 'Agent Hooks doctor reports stop-hook failures' \
     'agent stop hook failed' "$result"
+  _assert_contains 'Agent Hooks doctor warns when the edit guard is missing' \
+    'agent pre-edit hook unavailable' "$result"
+  _assert_contains 'Agent Hooks doctor warns when the MCP guard is missing' \
+    'agent pre-MCP hook unavailable' "$result"
   # Every failing probe says how to rerun it by hand: the reinstall first,
   # then the command, last, so it can be pasted on its own.
   _assert_contains 'Agent Hooks doctor: a rejected benign command says how to reproduce it' \
-    $'fail\tagent pre-bash rejects a benign command\tbroken pre-bash; reinstall AgentGuard with \'dot update\'; to see the failure first, run: (t=$(mktemp -d) && cd ~ && echo \'{"tool_input":{"command":"dot status"}}\' | env -u BASH_ENV -u ENV AGENTGUARD_NAME=agent AGENTGUARD_HIVE_MEMORY_HOOKS=0 AGENTGUARD_PROCESS_DETECT=0 AGENTGUARD_SLEY_GATE=0 AGENTGUARD_TELEMETRY=0 AGENTGUARD_SESSION_ID=dot-doctor-repro TMPDIR="$t" "$HOME/.local/bin/agent-hook-pre-bash"; rc=$?; rm -rf "$t"; exit $rc)' \
+    $'fail\tagent pre-bash rejects a benign command\tbroken pre-bash; reinstall AgentGuard with \'dot update\'; to see the failure first, run: (t=$(mktemp -d) && cd ~ && echo \'{"tool_input":{"command":"dot status"}}\' | env -u BASH_ENV -u ENV AGENTGUARD_NAME=agent AGENTGUARD_HIVE_MEMORY_HOOKS=0 AGENTGUARD_PROCESS_DETECT=0 AGENTGUARD_SLEY_GATE=0 AGENTGUARD_TELEMETRY=0 AGENTGUARD_SESSION_ID=dot-doctor-repro TMPDIR="$t" XDG_RUNTIME_DIR="$t" XDG_STATE_HOME="$t" "$HOME/.local/bin/agent-hook-pre-bash"; rc=$?; rm -rf "$t"; exit $rc)' \
     "$result"
   _assert_contains 'Agent Hooks doctor: a failed policy probe says how to reproduce it' \
-    $'exit 7: broken pre-bash; reinstall AgentGuard with \'dot update\'; to see the failure first, run (a block exits 2 with a reason): (t=$(mktemp -d) && cd ~ && echo \'{"tool_input":{"command":"git status -uall"}}\' | env -u BASH_ENV -u ENV AGENTGUARD_NAME=agent AGENTGUARD_HIVE_MEMORY_HOOKS=0 AGENTGUARD_PROCESS_DETECT=0 AGENTGUARD_SLEY_GATE=0 AGENTGUARD_TELEMETRY=0 AGENTGUARD_SESSION_ID=dot-doctor-repro TMPDIR="$t" "$HOME/.local/bin/agent-hook-pre-bash"; rc=$?; rm -rf "$t"; exit $rc)' \
+    $'exit 7: broken pre-bash; reinstall AgentGuard with \'dot update\'; to see the failure first, run (a block exits 2 with a reason): (t=$(mktemp -d) && cd ~ && echo \'{"tool_input":{"command":"git status -uall"}}\' | env -u BASH_ENV -u ENV AGENTGUARD_NAME=agent AGENTGUARD_HIVE_MEMORY_HOOKS=0 AGENTGUARD_PROCESS_DETECT=0 AGENTGUARD_SLEY_GATE=0 AGENTGUARD_TELEMETRY=0 AGENTGUARD_SESSION_ID=dot-doctor-repro TMPDIR="$t" XDG_RUNTIME_DIR="$t" XDG_STATE_HOME="$t" "$HOME/.local/bin/agent-hook-pre-bash"; rc=$?; rm -rf "$t"; exit $rc)' \
     "$result"
   _assert_contains 'Agent Hooks doctor: a failed stop hook says how to reproduce it' \
-    $'fail\tagent stop hook failed\tbroken stop; reinstall AgentGuard with \'dot update\'; to see the failure first, run: (t=$(mktemp -d) && cd ~ && echo \'{}\' | env -u BASH_ENV -u ENV AGENTGUARD_NAME=agent AGENTGUARD_HIVE_MEMORY_HOOKS=0 AGENTGUARD_PROCESS_DETECT=0 AGENTGUARD_SLEY_GATE=0 AGENTGUARD_TELEMETRY=0 AGENTGUARD_SESSION_ID=dot-doctor-repro TMPDIR="$t" "$HOME/.local/bin/agent-hook-stop"; rc=$?; rm -rf "$t"; exit $rc)' \
+    $'fail\tagent stop hook failed\tbroken stop; reinstall AgentGuard with \'dot update\'; to see the failure first, run: (t=$(mktemp -d) && cd ~ && echo \'{}\' | env -u BASH_ENV -u ENV AGENTGUARD_NAME=agent AGENTGUARD_HIVE_MEMORY_HOOKS=0 AGENTGUARD_PROCESS_DETECT=0 AGENTGUARD_SLEY_GATE=0 AGENTGUARD_TELEMETRY=0 AGENTGUARD_SESSION_ID=dot-doctor-repro TMPDIR="$t" XDG_RUNTIME_DIR="$t" XDG_STATE_HOME="$t" "$HOME/.local/bin/agent-hook-stop"; rc=$?; rm -rf "$t"; exit $rc)' \
     "$result"
   # The printed command runs as printed: from any directory, without moving
   # the caller's shell, under the throwaway session ID, with the hook's own
@@ -1806,7 +1929,7 @@ SH
   _assert_contains 'Agent Hooks doctor: a newer Dot keeps the probe detail on the row' \
     $'\nfail\tagent stop hook failed\tbroken stop for dot-doctor-' "$result"
   _assert_contains 'Agent Hooks doctor: a newer Dot gets the probe step as a hint' \
-    $'hint\treinstall AgentGuard with \'dot update\'; to see the failure first, run: (t=$(mktemp -d) && cd ~ && echo \'{}\' | env -u BASH_ENV -u ENV AGENTGUARD_NAME=agent AGENTGUARD_HIVE_MEMORY_HOOKS=0 AGENTGUARD_PROCESS_DETECT=0 AGENTGUARD_SLEY_GATE=0 AGENTGUARD_TELEMETRY=0 AGENTGUARD_SESSION_ID=dot-doctor-repro TMPDIR="$t" "$HOME/.local/bin/agent-hook-stop"; rc=$?; rm -rf "$t"; exit $rc)\t' "$result"
+    $'hint\treinstall AgentGuard with \'dot update\'; to see the failure first, run: (t=$(mktemp -d) && cd ~ && echo \'{}\' | env -u BASH_ENV -u ENV AGENTGUARD_NAME=agent AGENTGUARD_HIVE_MEMORY_HOOKS=0 AGENTGUARD_PROCESS_DETECT=0 AGENTGUARD_SLEY_GATE=0 AGENTGUARD_TELEMETRY=0 AGENTGUARD_SESSION_ID=dot-doctor-repro TMPDIR="$t" XDG_RUNTIME_DIR="$t" XDG_STATE_HOME="$t" "$HOME/.local/bin/agent-hook-stop"; rc=$?; rm -rf "$t"; exit $rc)\t' "$result"
 
   permissive_home=$(_tmpdir)
   mkdir -p "$permissive_home/.local/bin" "$permissive_home/.config/shell"
@@ -1882,10 +2005,10 @@ SH
     _probe_records || true)
   _assert_contains 'Agent Hooks doctor warns when pre-bash is absent' \
     'agent pre-bash hook unavailable' "$result"
-  _assert_not_contains 'Agent Hooks doctor skips every probe without pre-bash' \
+  _assert_contains 'Agent Hooks doctor still probes available hooks without pre-bash' \
     'agent stop hook' "$result"
-  _assert_eq 'Agent Hooks doctor never executes stop without pre-bash' \
-    'absent' "$([[ -f $no_pre_home/.stop-ran ]] && printf present || printf absent)"
+  _assert_eq 'Agent Hooks doctor executes stop independently of pre-bash' \
+    'present' "$([[ -f $no_pre_home/.stop-ran ]] && printf present || printf absent)"
 
   no_stop_home=$(_tmpdir)
   mkdir -p "$no_stop_home/.local/bin" "$no_stop_home/.config/shell"

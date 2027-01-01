@@ -48,6 +48,18 @@ development clone, whose guards keep running the previous version until then.
 Guards run what is committed there, not local edits. `dot doctor` compares the
 two.
 
+`dot doctor` also checks each installed runtime's registration against the
+AgentGuard asset its merge hook installs. For native hook tables, the event,
+matcher and hook settings must match the provider, including the guard
+command. The provider's reconciliation logic also detects stale or duplicate
+managed commands while preserving user-owned hooks. The OpenCode and Pi adapters
+are compared byte for byte with their provider copies. Missing provider assets
+or an unavailable TOML parser leave registration verification unchecked.
+Independent shell, edit and MCP metadata probes exercise the installed guard
+commands, with private state and telemetry disabled. These checks establish
+configuration coverage and guard behavior. Runtime startup options and plugin
+loading still determine whether the runtime invokes the registered hooks.
+
 Guards use the copy whatever its version. To roll this integration back, roll
 back AgentGuard first, or delete `.git/agentguard-live` in its checkout: without
 these hooks nothing would refresh the copy. When AgentGuard goes back to a
