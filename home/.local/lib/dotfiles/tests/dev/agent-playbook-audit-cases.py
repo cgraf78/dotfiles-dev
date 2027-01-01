@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import runpy
 import signal
 import subprocess
 import sys
@@ -13,6 +14,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 AUDIT = Path(sys.argv.pop(1)).resolve()
 NOW = datetime.now(timezone.utc).replace(microsecond=0)  # noqa: UP017
@@ -113,6 +115,17 @@ class Trace:
         )
         if trimmed:
             record["payload_trimmed"] = [{"path": ["tool_response", "stdout"], "chars": len(text)}]
+
+    def excerpt(self, rule_id: str, first: int, last: int, *, version: str = "current") -> None:
+        """Read a selected line range through a fresh tool result."""
+        self.read(rule_id, version=version)
+        payload = self.records[-1]["payload"]
+        payload["tool_input"]["command"] = (
+            f"sed -n '{first},{last}p' '{self.fixture.source(rule_id)}'"
+        )
+        payload["tool_response"]["stdout"] = "\n".join(
+            book(rule_id, version).splitlines()[first - 1 : last]
+        )
 
     def action(self, command: str, child: str | None = None) -> None:
         """Record a passive action attempt and its accompanying guard record."""
@@ -504,6 +517,49 @@ class AuditCases(unittest.TestCase):
         self.assertEqual(result["coverage"]["telemetry_trimmed_reads"], 1)
         self.assertEqual(result["coverage"]["host_preview_reads"], 1)
 
+    def test_complete_delivery_across_multiple_reads(self) -> None:
+        trace = self.trace("multiread")
+        trace.start()
+        trace.excerpt(WORKTREE, 7, 999)
+        trace.excerpt(WORKTREE, 1, 6)
+        trace.action("git worktree add /tmp/fixture-copy main")
+        self.expect(self.audit(trace), "worktree", {"full": 1})
+
+    def test_excerpt_gap_does_not_count_as_complete(self) -> None:
+        trace = self.trace("gap")
+        trace.start()
+        trace.excerpt(WORKTREE, 1, 4)
+        trace.excerpt(WORKTREE, 7, 999)
+        trace.action("git worktree add /tmp/fixture-copy main")
+        self.expect(self.audit(trace), "worktree", {"partial": 1})
+
+    def test_repeated_excerpt_does_not_fill_an_ambiguous_gap(self) -> None:
+        audit = runpy.run_path(str(AUDIT))
+        context = audit["Context"]()
+        versions = {WORKTREE: {"prefix repeat middle repeat suffix": 0.0}}
+        for part in ("prefix", "middle repeat suffix", "repeat"):
+            context.observe(WORKTREE, audit["text_evidence"](WORKTREE, part, versions, 1.0))
+        self.assertEqual(context.seen[WORKTREE], "partial")
+        context.observe(WORKTREE, audit["text_evidence"](WORKTREE, "repeat middle", versions, 1.0))
+        self.assertEqual(context.seen[WORKTREE], "full")
+
+    def test_excerpts_from_different_versions_do_not_combine(self) -> None:
+        trace = self.trace("different-versions")
+        trace.start()
+        trace.excerpt(WORKTREE, 1, 6, version="old")
+        trace.excerpt(WORKTREE, 7, 999)
+        trace.action("git worktree add /tmp/fixture-copy main")
+        self.expect(self.audit(trace), "worktree", {"partial": 1})
+
+    def test_excerpts_before_compaction_do_not_combine_afterwards(self) -> None:
+        trace = self.trace("compacted-excerpts")
+        trace.start()
+        trace.excerpt(WORKTREE, 1, 6)
+        trace.compact()
+        trace.excerpt(WORKTREE, 7, 999)
+        trace.action("git worktree add /tmp/fixture-copy main")
+        self.expect(self.audit(trace), "worktree", {"partial": 1})
+
     def test_compaction_with_no_full_restore(self) -> None:
         missing = self.trace("not-restored")
         missing.start()
@@ -751,6 +807,45 @@ class AuditCases(unittest.TestCase):
             trace.action(command)
         self.assertEqual(self.audit(trace)["observations"], {})
 
+    def test_explicit_launcher_recovers_actions_and_exposes_unmatched_candidates(self) -> None:
+        trace = self.trace("launcher-action")
+        trace.start()
+        trace.read(LIFECYCLE)
+        trace.read(CLEANUP)
+        for command in (
+            "fixture-launcher --option value -- git push origin feature",
+            "fixture-launcher -- gh pr create --draft",
+            "fixture-launcher-alt -- git pr-land 123",
+            "fixture-launcher -- git push --dry-run origin feature",
+        ):
+            trace.action(command)
+        default = self.audit(trace)
+        self.assertEqual(default["observations"], {})
+        self.assertEqual(default["coverage"]["unrecognized_action_candidates"], 4)
+        result = self.fixture.run(
+            trace,
+            args=("--json", "--launcher", "fixture-launcher", "--launcher", "fixture-launcher-alt"),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        for action in ("push", "pr_create", "land"):
+            self.expect(report, action, {"full": 1})
+        self.assertEqual(report["coverage"]["unrecognized_action_candidates"], 1)
+        self.assertEqual(report["covered_playbooks"], sorted(ROUTES.values()))
+
+    def test_configured_launcher_does_not_infer_nested_commands(self) -> None:
+        trace = self.trace("launcher-exclusions")
+        trace.start()
+        for command in (
+            "fixture-launcher --help -- git push origin feature",
+            "fixture-launcher git push origin feature",
+            "fixture-launcher -- echo 'git push origin feature'",
+        ):
+            trace.action(command)
+        result = self.fixture.run(trace, args=("--json", "--launcher", "fixture-launcher"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["observations"], {})
+
     def test_multiline_command_uses_individual_classifier_input(self) -> None:
         trace = self.trace("multiline")
         trace.start()
@@ -911,6 +1006,26 @@ class AuditCases(unittest.TestCase):
     def test_sigterm_escalates_when_producer_and_child_ignore_term(self) -> None:
         process, owned = self.start_blocking("forced", ignore_term=True)
         self.cancel_blocking(process, owned, signal.SIGTERM)
+
+    def test_zombie_only_group_permission_error_reaps_leader(self) -> None:
+        stop_group = runpy.run_path(str(AUDIT))["stop_group"]
+        process = mock.Mock(pid=123, returncode=None)
+        with mock.patch.object(os, "killpg", side_effect=[None, PermissionError]) as kill:
+            stop_group(process)
+        self.assertEqual(kill.call_args_list, [mock.call(123, signal.SIGTERM), mock.call(123, 0)])
+        process.wait.assert_has_calls([mock.call(timeout=2), mock.call()])
+
+    def test_permission_error_escalates_if_leader_is_still_running(self) -> None:
+        stop_group = runpy.run_path(str(AUDIT))["stop_group"]
+        process = mock.Mock(pid=123, returncode=None)
+        process.wait.side_effect = [subprocess.TimeoutExpired("synthetic", 2), 0]
+        with mock.patch.object(os, "killpg", side_effect=[None, PermissionError, None]) as kill:
+            stop_group(process)
+        self.assertEqual(
+            kill.call_args_list,
+            [mock.call(123, signal.SIGTERM), mock.call(123, 0), mock.call(123, signal.SIGKILL)],
+        )
+        process.wait.assert_has_calls([mock.call(timeout=2), mock.call()])
 
     def test_invalid_record_is_counted_without_leaking_payload(self) -> None:
         trace = self.trace("invalid-schema")

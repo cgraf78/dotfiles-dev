@@ -77,6 +77,21 @@ def stop_group(process: subprocess.Popen) -> None:
         os.killpg(process.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
+    except PermissionError:
+        # Darwin may report EPERM for a process group containing only
+        # zombies. Confirm the leader exited before treating this as benign.
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            # A live leader is still ours and unreaped. Retry escalation
+            # before falling back to stopping the leader itself.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                print("agent-playbook-audit: unable to signal entire owned group", file=sys.stderr)
+                process.kill()
     finally:
         process.wait()
 
@@ -203,10 +218,9 @@ def arguments(fragment: str, basename: str) -> list[str]:
     return []
 
 
-def action_for(fragment: str, basename: str) -> str | None:
-    """Recognize only the agreed explicit command forms, omitting help and dry runs."""
-    args = arguments(fragment, basename)
-    if any(
+def nonmutating(args: list[str]) -> bool:
+    """Recognize conventional help, version and dry-run arguments."""
+    return any(
         arg
         in (
             "--help",
@@ -220,7 +234,13 @@ def action_for(fragment: str, basename: str) -> str | None:
         )
         or arg.startswith("--dry-run=")
         for arg in args
-    ):
+    )
+
+
+def action_for(fragment: str, basename: str) -> str | None:
+    """Recognize only the agreed explicit command forms, omitting help and dry runs."""
+    args = arguments(fragment, basename)
+    if nonmutating(args):
         return None
     if basename in ("git-pr-land", "git-pr-land-stack"):
         return "land"
@@ -251,7 +271,7 @@ def action_for(fragment: str, basename: str) -> str | None:
     return None
 
 
-def actions(facts: list[dict], source: str) -> tuple[str, ...]:
+def actions(facts: list[dict], source: str, launchers: frozenset[str]) -> tuple[str, ...]:
     """Convert the provider's public command facts to the covered action types."""
     found = []
     for fact in facts:
@@ -263,12 +283,23 @@ def actions(facts: list[dict], source: str) -> tuple[str, ...]:
             if decoded in source:
                 fragment = decoded
         action = action_for(fragment, fact["basename"])
+        if action is None and fact["basename"] in launchers:
+            # The configured launcher separates its own flags from the command
+            # it directly executes. Interpret arguments without evaluating them.
+            args = arguments(fragment, fact["basename"])
+            if "--" in args:
+                delimiter = args.index("--")
+                command = args[delimiter + 1 :]
+                if command and not nonmutating(args[:delimiter]):
+                    action = action_for(shlex.join(command), Path(command[0]).name)
         if action is not None:
             found.append(action)
     return tuple(dict.fromkeys(found))
 
 
-def classify(commands: list[str], cache: dict, coverage: collections.Counter) -> None:
+def classify(
+    commands: list[str], cache: dict, coverage: collections.Counter, launchers: frozenset[str]
+) -> None:
     """Batch single-line candidates; preserve multiline command syntax for the public API."""
     lines = [command for command in commands if "\n" not in command and "\r" not in command]
     try:
@@ -279,7 +310,9 @@ def classify(commands: list[str], cache: dict, coverage: collections.Counter) ->
             records = [json.loads(line) for line in result.rstrip("\n").split("\n")]
             if [row["input"] for row in records] != lines:
                 raise ValueError("unexpected classifier response")
-            cache.update({row["input"]: actions(row["commands"], row["input"]) for row in records})
+            cache.update(
+                {row["input"]: actions(row["commands"], row["input"], launchers) for row in records}
+            )
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         # A malformed batch response must not hide other valid action attempts.
         coverage["classifier_batch_fallbacks"] += 1
@@ -289,7 +322,7 @@ def classify(commands: list[str], cache: dict, coverage: collections.Counter) ->
             continue
         try:
             result = private_output(["agentguard-classify-command"], input_text=command, timeout=10)
-            cache[command] = actions(json.loads(result)["commands"], command)
+            cache[command] = actions(json.loads(result)["commands"], command, launchers)
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
             coverage["classifier_errors"] += 1
 
@@ -327,21 +360,39 @@ def named_route(route: str, text: str) -> bool:
     return bool(re.search(r"(?:^|[/\s\"'`=])" + re.escape(route) + r"(?=$|[\s\"'`;)&|}\]])", text))
 
 
-def text_evidence(rule: str, normalized: str, versions: dict, when: float) -> str:
-    """Match an eligible full version, a known prefix, or explicitly unknown content."""
+@dataclass(frozen=True)
+class ReadEvidence:
+    """A delivery verdict and unique ranges in known committed versions."""
+
+    state: str
+    spans: tuple[tuple[str, int, int], ...] = ()
+
+
+def text_evidence(rule: str, normalized: str, versions: dict, when: float) -> ReadEvidence:
+    """Match complete historical text or uniquely located, contiguous excerpts."""
     eligible = [text for text, stamp in versions[rule].items() if stamp <= when]
     if any(text in normalized for text in eligible):
-        return "full"
+        return ReadEvidence("full")
     if any(text in normalized for text in versions[rule]):
-        return "uncertain"  # A matching version committed only after the event.
-    # A recognizable excerpt supports partial evidence. An unrecognized
-    # historical version cannot establish how much was delivered.
-    return "partial" if normalized and any(normalized in text for text in eligible) else "uncertain"
+        return ReadEvidence("uncertain")  # A version committed only after the event.
+    spans = []
+    partial = False
+    for text in eligible:
+        if not normalized:
+            break
+        start = text.find(normalized)
+        if start < 0:
+            continue
+        partial = True
+        # Repeated text cannot establish which part of a version was delivered.
+        if text.find(normalized, start + 1) == -1:
+            spans.append((text, start, start + len(normalized)))
+    return ReadEvidence("partial", tuple(spans)) if partial else ReadEvidence("uncertain")
 
 
 def reads(
     record: dict, payload: dict, when: float, versions: dict, coverage: collections.Counter
-) -> dict[str, str]:
+) -> dict[str, ReadEvidence]:
     """Recognize complete identified text or partial evidence for a named route."""
     tool = str(record.get("tool_name", "")).lower()
     if tool not in READ_TOOLS:
@@ -388,28 +439,28 @@ def reads(
     evidence = {}
     for rule in sorted(routes | markers):
         marker = rule in markers
-        state = text_evidence(rule, normalized, versions, when) if marker else "uncertain"
+        match = text_evidence(rule, normalized, versions, when)
         trimmed = record.get("payload_trimmed") or record.get("payload_truncated_chars")
         if preview(payload):
             coverage["host_preview_reads"] += 1
             if rule in routes:
-                evidence[rule] = "partial" if marker else "uncertain"
+                evidence[rule] = ReadEvidence("partial" if marker else "uncertain")
         elif value is None or payload.get("unparsed"):
             coverage["unavailable_read_outputs"] += 1
             if rule in routes:
-                evidence[rule] = "uncertain"
-        elif state == "full":
+                evidence[rule] = ReadEvidence("uncertain")
+        elif match.state == "full":
             # The complete version itself establishes text delivery, including
             # indirect reads and records clipped only after this playbook.
-            evidence[rule] = state
+            evidence[rule] = match
         elif PREVIEW.search(out) and rule in routes:
             coverage["host_preview_reads"] += 1
-            evidence[rule] = "partial" if marker else "uncertain"
+            evidence[rule] = ReadEvidence("partial" if marker else "uncertain")
         elif trimmed and rule in routes:
             coverage["telemetry_trimmed_reads"] += 1
-            evidence[rule] = "uncertain"
-        elif marker and rule in routes:
-            evidence[rule] = state
+            evidence[rule] = ReadEvidence("uncertain")
+        elif rule in routes and (marker or match.state == "partial"):
+            evidence[rule] = match
     return evidence
 
 
@@ -514,11 +565,33 @@ class Context:
     """Read evidence and first action attempts within one model-context epoch."""
 
     seen: dict[str, str] = field(default_factory=dict)
+    excerpts: dict[str, dict[str, list[tuple[int, int]]]] = field(default_factory=dict)
     past: set[str] = field(default_factory=set)
     attempted: set[str] = field(default_factory=set)
     known_start: bool = False
     compact_markers: set[str] = field(default_factory=set)
     unknown_epoch: bool = False
+
+    def observe(self, rule: str, evidence: ReadEvidence) -> None:
+        """Combine only unambiguous ranges of the same version in this context."""
+        if self.seen.get(rule) == "full":
+            return
+        self.seen[rule] = evidence.state
+        for version, start, end in evidence.spans:
+            spans = self.excerpts.setdefault(rule, {}).setdefault(version, [])
+            spans.append((start, end))
+            merged: list[tuple[int, int]] = []
+            for left, right in sorted(spans):
+                if merged and (left <= merged[-1][1] or not version[merged[-1][1] : left].strip()):
+                    merged[-1] = (merged[-1][0], max(merged[-1][1], right))
+                else:
+                    merged.append((left, right))
+            spans[:] = merged
+            if spans == [(0, len(version))]:
+                self.seen[rule] = "full"
+                break
+        if self.seen[rule] == "full":
+            self.excerpts.pop(rule, None)
 
     def compact(self, marker: str, completion_follows: bool = False) -> None:
         """Invalidate old context once; SessionStart, hook and PostCompact can overlap."""
@@ -531,6 +604,7 @@ class Context:
         if not self.compact_markers or marker in self.compact_markers:
             self.past.update(rule for rule, state in self.seen.items() if state == "full")
             self.seen.clear()
+            self.excerpts.clear()
             self.attempted.clear()
             self.compact_markers.clear()
         self.compact_markers.add(marker)
@@ -624,9 +698,8 @@ def tally(
             ctx.compact(event.kind)
             ctx.seen.update(event.values)
         elif event.kind == "read":
-            for rule, state in event.values:
-                if ctx.seen.get(rule) != "full":
-                    ctx.seen[rule] = state
+            for rule, evidence in event.values:
+                ctx.observe(rule, evidence)
         elif event.kind == "action":
             if event.call_id:
                 identity = event.context, event.call_id
@@ -647,7 +720,14 @@ def tally(
                 coverage["first_action_attempts"] += 1
 
 
-def analyze(records, versions: dict, days: int, agent: str | None, now: float) -> dict:
+def analyze(
+    records,
+    versions: dict,
+    days: int,
+    agent: str | None,
+    now: float,
+    launchers: frozenset[str] = frozenset(),
+) -> dict:
     """Stream public JSONL records and retain only relevant evidence, grouped by session."""
     cutoff = now - days * 86400
     coverage: collections.Counter = collections.Counter()
@@ -661,11 +741,13 @@ def analyze(records, versions: dict, days: int, agent: str | None, now: float) -
         commands = list(
             dict.fromkeys(event.values[0] for event in pending if event.values[0] not in cache)
         )
-        classify(commands, cache, coverage)
+        classify(commands, cache, coverage, launchers)
         for event in pending:
-            found = cache.get(event.values[0], ())
+            found = cache.get(event.values[0])
+            if found == () and cutoff <= event.when <= now:
+                coverage["unrecognized_action_candidates"] += 1
             event.kind = "action" if found else "ignored"
-            event.values = found
+            event.values = found or ()
         pending.clear()
         if len(cache) > 1024:
             cache.clear()
@@ -713,11 +795,12 @@ def analyze(records, versions: dict, days: int, agent: str | None, now: float) -
         "since": dt.datetime.fromtimestamp(cutoff, UTC).isoformat(),
         "observations": {name: counts for name, counts in observations.items() if counts},
         "history": {rule: len(known) for rule, known in versions.items()},
+        "covered_playbooks": sorted(RULES.values()),
         "coverage": dict(coverage),
     }
 
 
-def report(days: int, agent: str | None) -> dict:
+def report(days: int, agent: str | None, launchers: frozenset[str]) -> dict:
     """Consume the documented telemetry CLI without writing a copy of the audit trail."""
     versions = history(Path.home())
     # The public reader may report an upstream cat/jq failure on stderr even if its
@@ -733,7 +816,12 @@ def report(days: int, agent: str | None) -> dict:
             try:
                 assert producer.stdout is not None
                 result = analyze(
-                    producer.stdout, versions, days, agent, dt.datetime.now(UTC).timestamp()
+                    producer.stdout,
+                    versions,
+                    days,
+                    agent,
+                    dt.datetime.now(UTC).timestamp(),
+                    launchers,
                 )
                 status = producer.wait()
             except BaseException:
@@ -756,11 +844,22 @@ def main() -> int:
         help="limit counted attempts to this runtime identity",
     )
     parser.add_argument("--json", action="store_true", help="emit aggregate JSON")
+    parser.add_argument(
+        "--launcher",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="recognize a launcher that directly runs a command after -- (repeatable)",
+    )
     args = parser.parse_args()
     if args.days < 1:
         parser.error("--days must be positive")
+    if any(
+        not re.fullmatch(r"[A-Za-z0-9_.+-]+", name) or name in (".", "..") for name in args.launcher
+    ):
+        parser.error("--launcher requires an executable basename")
     try:
-        result = report(args.days, args.agent)
+        result = report(args.days, args.agent, frozenset(args.launcher))
     except (AuditError, OSError, subprocess.SubprocessError, OverflowError) as error:
         detail = str(error) if isinstance(error, AuditError) else "unable to read audit inputs"
         print(f"agent-playbook-audit: {detail}", file=sys.stderr)
@@ -771,6 +870,7 @@ def main() -> int:
         print(json.dumps(result, sort_keys=True))
     else:
         print(f"Observed first action attempts since {result['since']} (per context)")
+        print("Covered playbooks:", ", ".join(result["covered_playbooks"]))
         print("Complete text observed is evidence of delivery, not proof of compliance.")
         for agent_name, counts in sorted(result["observations"].items()):
             for action, statuses in sorted(counts.items()):

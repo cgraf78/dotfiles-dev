@@ -13,6 +13,7 @@ reports, issues, or public repositories.
 agent-playbook-audit
 agent-playbook-audit --days 7 --agent codex
 agent-playbook-audit --days 30 --json
+agent-playbook-audit --days 7 --launcher wrapper-name
 ```
 
 The default window is the last 30 days. Use `--days N` to change it and
@@ -26,10 +27,15 @@ PR creation and landing commands, starting again after compaction. Landing
 requires both the GitHub lifecycle and merged-branch cleanup playbooks. The
 report does not establish that an attempt
 succeeded or classify actions hidden inside scripts or unrecognized aliases.
+For an explicit launcher that directly runs a command after `--`, supply its
+executable basename with `--launcher NAME` (repeatable). The report lists the
+three covered playbooks; other playbooks are outside its measurement scope.
 
 ## Interpret the evidence
 
 - **Full**: the records support a complete read or restoration of the playbook.
+  Unambiguous excerpts covering one historical version in the same context
+  epoch also establish a complete read.
 - **Partial**: a known excerpt or host preview is observed, or evidence covers
   only some of the playbooks required for the action.
 - **Parent-only**: a read is observed in the parent context, but delivery to
@@ -53,6 +59,9 @@ Compare counts with their denominators, time window, runtime coverage, and
 uncertainty. Check `classifier_errors`, incomplete input, and unavailable
 history before drawing conclusions about missing reads. Hand-check apparent
 misses using the authorized local telemetry before changing policy. An
+`unrecognized_action_candidates` count includes lexical command candidates that
+the classifier did not identify as covered actions. These include benign
+lookalikes and unsupported launchers; the count alone is not missed actions. An
 observed full read establishes delivery evidence. Understanding
 and compliance require separate evidence. A missing read record leaves delivery
 and compliance undecided. For policy changes supported by the audit, follow the
