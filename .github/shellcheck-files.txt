@@ -76,6 +76,7 @@ program	home/.local/lib/dotfiles/merge-hooks.d/vscode.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/zz-codex-trust-prune.serial.sh
 program	home/.local/lib/dotfiles/merge-hooks.d/zz-git.serial.sh
 program	home/.local/lib/dotfiles/sley-hooks/validate-commit-msg
+program	home/.local/lib/dotfiles/tests/agent-playbook-audit-test
 program	home/.local/lib/dotfiles/tests/agent-privacy-test
 program	home/.local/lib/dotfiles/tests/agent-yolo-wrappers-test
 program	home/.local/lib/dotfiles/tests/agentguard-live-copy-test
