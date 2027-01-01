@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import runpy
@@ -315,7 +316,8 @@ class AuditFixture:
             "    signal.signal(signal.SIGTERM, signal.SIG_IGN if ignore else terminate)\n"
             "    ready = Path(os.environ['FIXTURE_BLOCKING_READY'])\n"
             "    pending = ready.with_suffix('.tmp')\n"
-            "    pending.write_text(json.dumps({'producer': os.getpid(), 'child': child.pid}))\n"
+            "    pending.write_text(json.dumps({'producer': os.getpid(), 'child': child.pid,\n"
+            "                                   'group': os.getpgrp()}))\n"
             "    pending.replace(ready)\n"
             "    while True:\n"
             "        signal.pause()\n"
@@ -348,6 +350,22 @@ class AuditFixture:
         )
         for executable in self.tools.iterdir():
             executable.chmod(0o700)
+
+    def install_launcher(self) -> Path:
+        """Return a folder whose `python3` runs the interpreter as a child and relays SIGTERM."""
+        folder = self.tools.with_name("launcher")
+        launcher = folder / "python3"
+        self.write(
+            launcher,
+            f"#!{sys.executable}\n"
+            "import signal, subprocess, sys\n"
+            "child = subprocess.Popen([sys.executable, *sys.argv[1:]])\n"
+            "signal.signal(signal.SIGTERM, lambda number, _: child.send_signal(number))\n"
+            "status = child.wait()\n"
+            "raise SystemExit(status if status >= 0 else 128 - status)\n",
+        )
+        launcher.chmod(0o700)
+        return folder
 
     def run(
         self, *traces: Trace, args: tuple[str, ...] = ("--json",), env: dict[str, str] | None = None
@@ -403,20 +421,27 @@ class AuditCases(unittest.TestCase):
         return True
 
     def ready(self, process: subprocess.Popen[str], marker: Path) -> dict[str, int]:
-        """Wait on the producer's atomic readiness marker, checking for early failure."""
+        """Wait on the producer's atomic readiness marker, checking for early failure.
+
+        `python3` may be a launcher that runs the interpreter as its child. Then the launcher
+        leads the group, not the producer, so only membership in one separate group counts.
+        """
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             self.assertIsNone(process.poll(), "audit exited before telemetry producer was ready")
             if marker.is_file():
                 ownership = json.loads(marker.read_text())
-                self.assertEqual(os.getpgid(ownership["producer"]), ownership["producer"])
-                self.assertEqual(os.getpgid(ownership["child"]), ownership["producer"])
+                group = ownership["group"]
+                self.assertEqual(os.getpgid(ownership["producer"]), group)
+                self.assertEqual(os.getpgid(ownership["child"]), group)
+                # The audit signals this group, so nothing else may be in it.
+                self.assertNotIn(group, (os.getpgrp(), os.getpgid(process.pid)))
                 return ownership
             time.sleep(0.02)
         self.fail("telemetry producer did not publish readiness within the deadline")
 
     def assert_gone(self, ownership: dict[str, int]) -> None:
-        """Require the producer and its child to disappear, including zombie state."""
+        """Require the producer, its child, and the group leader to be gone, zombies included."""
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             if not any(self.exists(pid) for pid in ownership.values()):
@@ -425,33 +450,37 @@ class AuditCases(unittest.TestCase):
         self.fail("owned telemetry process or child remained after cancellation")
 
     def clean_blocking(self, process: subprocess.Popen[str], marker: Path) -> None:
-        """Recover on test failure using only this invocation's recorded process group."""
+        """Recover on test failure using only this invocation's recorded processes."""
         if process.poll() is None:
             process.terminate()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.communicate(timeout=5)
+        # End the producer before the audit: a kill reaches only the launcher `python3` may be,
+        # and the audit behind it ends by itself once its producer is gone. Never signal the
+        # group here, because a failed test may mean that it is the runner's own.
+        if marker.is_file():
+            ownership = json.loads(marker.read_text())
+            for pid in (ownership["producer"], ownership["child"]):
+                with contextlib.suppress(ProcessLookupError):
+                    if os.getpgid(pid) == ownership["group"]:
+                        os.kill(pid, signal.SIGKILL)
+        if process.poll() is None:
             try:
                 process.communicate(timeout=5)
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.communicate(timeout=5)
-        if marker.is_file():
-            ownership = json.loads(marker.read_text())
-            group = ownership["producer"]
-            for pid in ownership.values():
-                try:
-                    if os.getpgid(pid) == group:
-                        os.killpg(group, signal.SIGKILL)
-                        break
-                except ProcessLookupError:
-                    continue
 
     def start_blocking(
-        self, label: str, *, ignore_term: bool = False
+        self, label: str, *, ignore_term: bool = False, launcher: bool = False
     ) -> tuple[subprocess.Popen[str], dict[str, int]]:
         """Start one independent invocation, with cleanup installed before waiting for readiness."""
         marker = self.fixture.home / f"{label}-ready.json"
         env = {**self.fixture.env, "FIXTURE_BLOCKING_READY": str(marker)}
         if ignore_term:
             env["FIXTURE_IGNORE_TERM"] = "1"
+        if launcher:
+            env["PATH"] = f"{self.fixture.install_launcher()}{os.pathsep}{env['PATH']}"
         process = subprocess.Popen(
             [str(AUDIT), "--json"],
             cwd=self.fixture.home,
@@ -1005,6 +1034,11 @@ class AuditCases(unittest.TestCase):
 
     def test_sigterm_escalates_when_producer_and_child_ignore_term(self) -> None:
         process, owned = self.start_blocking("forced", ignore_term=True)
+        self.cancel_blocking(process, owned, signal.SIGTERM)
+
+    def test_cancellation_when_python_runs_behind_a_launcher(self) -> None:
+        process, owned = self.start_blocking("launcher", ignore_term=True, launcher=True)
+        self.assertNotEqual(owned["group"], owned["producer"], "no launcher in between")
         self.cancel_blocking(process, owned, signal.SIGTERM)
 
     def test_zombie_only_group_permission_error_reaps_leader(self) -> None:
