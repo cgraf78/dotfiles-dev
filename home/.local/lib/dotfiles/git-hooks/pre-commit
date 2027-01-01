@@ -1,10 +1,30 @@
 #!/usr/bin/env bash
 # pre-commit — Git pre-commit hook.
-# Activates Sley's repository-owned implementation.
+# Reports the size of changed agent rules, then activates Sley's
+# repository-owned implementation.
 #
 # Last resort: git commit --no-verify
 
 set -u
+
+# Every agent session pays for the always-loaded rules, and one repository sees
+# only its own share of them. Say what a commit makes of the whole. This only
+# informs: nothing here may stop a commit, whatever happens to the command.
+#
+# Git starts this hook at the top of the worktree, so the folder tests, which
+# start no process, are all that commits in other repositories pay.
+if [[ -d .config/agent-rules || -d home/.config/agent-rules ]]; then
+  git diff --cached --quiet --no-ext-diff -- \
+    .config/agent-rules home/.config/agent-rules 2>/dev/null
+  if [[ $? == 1 ]]; then
+    if command -v agent-rules-size >/dev/null 2>&1; then
+      agent-rules-size --staged </dev/null >&2 || :
+    else
+      # In a subshell, because writing to a closed pipe ends the shell.
+      (echo 'pre-commit: cannot find agent-rules-size, so the size of the agent rules is unknown' >&2) || :
+    fi
+  fi
+fi
 
 _hook_dir=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 0
 exec "$_hook_dir/sley-provider-hook" pre-commit

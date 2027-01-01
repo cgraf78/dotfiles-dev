@@ -254,6 +254,179 @@ _assert_hook_dispatch "prepare-commit-msg" prepare-commit-msg prepare-commit-msg
   " <$message_file> <merge> <abc123>" "$message_file" merge abc123
 
 echo
+echo "=== Agent rule size before a commit ==="
+
+# A stand-in records each call; the real command has its own suite in base.
+size_bin="$test_root/size-bin"
+size_log="$test_root/size.log"
+git_log="$test_root/git.log"
+mkdir -p "$size_bin"
+cat >"$size_bin/agent-rules-size" <<'EOF'
+#!/usr/bin/env bash
+printf '%s in %s\n' "$*" "$PWD" >>"$SIZE_LOG"
+cat >>"$SIZE_LOG"
+printf 'size report\n'
+exit "${SIZE_STATUS:-0}"
+EOF
+cat >"$size_bin/git" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$1" >>"\$SIZE_GIT_LOG"
+exec '$(command -v git)' "\$@"
+EOF
+chmod +x "$size_bin/agent-rules-size" "$size_bin/git"
+
+# Run pre-commit at the top of a repository, as Git does.
+_run_pre_commit() {
+  local repo=$1
+  shift
+  : >"$provider_log"
+  : >"$size_log"
+  : >"$git_log"
+  size_status=0
+  (cd "$repo" && printf 'caller input\n' |
+    env DOT_SLEY_ROOT="$provider_root" PATH="$size_bin:$PATH" \
+      SIZE_LOG="$size_log" SIZE_GIT_LOG="$git_log" "$@" \
+      "$HOOK_DIR/pre-commit") >"$test_root/size.out" 2>"$test_root/size.err" ||
+    size_status=$?
+}
+
+size_repo=$(_test_realpath "$(_tmpdir)")
+git -C "$size_repo" init -q --template=''
+_git_set_test_identity git -C "$size_repo"
+git -C "$size_repo" config user.useConfigOnly true
+printf 'text\n' >"$size_repo/file"
+git -C "$size_repo" add file
+_run_pre_commit "$size_repo"
+_assert_eq "rule size: a repository without agent rules is not measured" '' "$(cat "$size_log")"
+_assert_eq "rule size: a repository without agent rules starts no Git process" '' "$(cat "$git_log")"
+
+for rules in .config/agent-rules home/.config/agent-rules; do
+  mkdir -p "$size_repo/$rules/rules.d"
+  printf 'rule\n' >"$size_repo/$rules/rules.d/010-rule.md"
+  _run_pre_commit "$size_repo"
+  _assert_eq "rule size: $rules without a staged change is not measured" '' "$(cat "$size_log")"
+  _assert_eq "rule size: $rules without a staged change costs one Git process" \
+    diff "$(cat "$git_log")"
+  git -C "$size_repo" add "$rules"
+  _run_pre_commit "$size_repo"
+  _assert_eq "rule size: a staged change in $rules is measured once, without input" \
+    "--staged in $size_repo" "$(cat "$size_log")"
+  _assert_eq "rule size: the report for $rules goes to standard error" \
+    'size report' "$(cat "$test_root/size.err")"
+  _assert_contains "rule size: Sley still checks the commit in $rules" \
+    'hook=pre-commit' "$(cat "$provider_log")"
+  git -C "$size_repo" commit -qm rule
+  printf 'text\n' >>"$size_repo/file"
+  git -C "$size_repo" add file
+  _run_pre_commit "$size_repo"
+  _assert_eq "rule size: a commit beside $rules is not measured" '' "$(cat "$size_log")"
+done
+
+git -C "$size_repo" rm -q --cached .config/agent-rules/rules.d/010-rule.md
+for size_code in 1 2 3 139; do
+  _run_pre_commit "$size_repo" SIZE_STATUS=$size_code
+  _assert_exit "rule size: status $size_code of the command never stops a commit" 0 "$size_status"
+  _assert_contains "rule size: Sley runs after status $size_code" \
+    'hook=pre-commit' "$(cat "$provider_log")"
+done
+mv "$size_bin/agent-rules-size" "$size_bin/away"
+_run_pre_commit "$size_repo" PATH="$size_bin:$DOT_TEST_SYSTEM_PATH"
+_assert_exit "rule size: a missing command never stops a commit" 0 "$size_status"
+_assert_contains "rule size: a missing command is named" \
+  'cannot find agent-rules-size' "$(cat "$test_root/size.err")"
+_assert_contains "rule size: Sley runs without the command" \
+  'hook=pre-commit' "$(cat "$provider_log")"
+
+# A reader that has gone away turns the message into a broken pipe.
+: >"$provider_log"
+size_status=0
+# shellcheck disable=SC2016 # The child expands its own arguments.
+(cd "$size_repo" && env DOT_SLEY_ROOT="$provider_root" PATH="$size_bin:$DOT_TEST_SYSTEM_PATH" \
+  SIZE_LOG="$size_log" SIZE_GIT_LOG="$git_log" \
+  "$BASH" -c 'exec 2> >(:); sleep 0.5; "$1"; printf "%s\n" "$?" >"$2"' _ \
+  "$HOOK_DIR/pre-commit" "$test_root/pipe.status") 2>/dev/null
+_assert_eq "rule size: a message that nobody reads never stops a commit" \
+  0 "$(cat "$test_root/pipe.status")"
+_assert_contains "rule size: Sley runs after a message that nobody reads" \
+  'hook=pre-commit' "$(cat "$provider_log")"
+mv "$size_bin/away" "$size_bin/agent-rules-size"
+
+# Real commits. Here Sley's part records what it is asked to check, so a changed
+# index or Git variable would show.
+real_root="$test_root/real-provider"
+_mock_sley_root "$real_root"
+cat >"$real_root/share/sley/hooks/git/pre-commit" <<'EOF'
+#!/usr/bin/env bash
+{
+  git diff --cached --name-only
+  printf 'reported=%s\n' "$([[ -s $SIZE_LOG ]] && echo yes || echo no)"
+} >"$SLEY_SEEN"
+exit "${SLEY_STATUS:-0}"
+EOF
+sley_seen="$test_root/sley.seen"
+_real_commit() {
+  : >"$size_log"
+  rm -f "$sley_seen"
+  size_status=0
+  env DOT_SLEY_ROOT="$real_root" PATH="$size_bin:$PATH" \
+    SIZE_LOG="$size_log" SIZE_GIT_LOG="$git_log" SLEY_SEEN="$sley_seen" \
+    "${commit_env[@]}" git -C "$size_repo" -c core.hooksPath="$HOOK_DIR" \
+    commit -q "$@" >/dev/null 2>&1 || size_status=$?
+}
+commit_env=(SIZE_STATUS=130)
+git -C "$size_repo" reset -q --hard
+rules=home/.config/agent-rules
+mkdir -p "$size_repo/$rules/playbooks.d"
+printf 'playbook\n' >"$size_repo/$rules/playbooks.d/guide.md"
+git -C "$size_repo" add "$rules"
+_real_commit -m 'playbook only'
+_assert_exit "rule size: a real commit succeeds whatever the command says" 0 "$size_status"
+_assert_eq "rule size: a commit of a playbook alone is measured first, and Sley sees it unchanged" \
+  "$rules/playbooks.d/guide.md"$'\nreported=yes' "$(cat "$sley_seen")"
+commit_env=(SIZE_STATUS=0)
+printf 'more\n' >>"$size_repo/$rules/playbooks.d/guide.md"
+printf 'more\n' >>"$size_repo/file"
+_real_commit -m 'named file' "$rules/playbooks.d/guide.md"
+_assert_eq "rule size: a commit of a named file is measured, and Sley sees only that file" \
+  "$rules/playbooks.d/guide.md"$'\nreported=yes' "$(cat "$sley_seen")"
+printf 'more\n' >>"$size_repo/$rules/playbooks.d/guide.md"
+_real_commit -am 'all files'
+_assert_eq "rule size: a commit of all files is measured, and Sley sees them" \
+  $'file\n'"$rules/playbooks.d/guide.md"$'\nreported=yes' "$(cat "$sley_seen")"
+commit_env=(SLEY_STATUS=1)
+printf 'more\n' >>"$size_repo/$rules/playbooks.d/guide.md"
+_real_commit -am 'refused by Sley'
+_assert_exit "rule size: Sley can still refuse a commit that was measured" 1 "$size_status"
+
+# Ctrl-C reaches every process of the commit. The command ends by the signal,
+# and then the hook must not go on to Sley.
+cat >"$size_bin/agent-rules-size" <<'EOF'
+#!/usr/bin/env bash
+: >"$SIZE_LOG.started"
+exec sleep 20
+EOF
+rm -f "$sley_seen"
+set -m
+env DOT_SLEY_ROOT="$real_root" PATH="$size_bin:$PATH" SIZE_LOG="$size_log" \
+  SIZE_GIT_LOG="$git_log" SLEY_SEEN="$sley_seen" \
+  git -C "$size_repo" -c core.hooksPath="$HOOK_DIR" commit -qam interrupted >/dev/null 2>&1 &
+size_commit=$!
+set +m
+for ((i = 0; i < 400; i++)); do
+  [[ ! -e $size_log.started ]] || break
+  sleep 0.05
+done
+_assert_file_exists "rule size: the interrupted measurement had begun" "$size_log.started"
+kill -INT -- "-$size_commit"
+wait "$size_commit" 2>/dev/null
+# The hook is Git's child and may end after it.
+for ((i = 0; i < 400; i++)); do
+  kill -0 -- "-$size_commit" 2>/dev/null || break
+  sleep 0.05
+done
+_assert_file_missing "rule size: Ctrl-C while measuring does not start Sley" "$sley_seen"
+
+echo
 echo "=== Base client repository policy ==="
 
 # A normal invocation must remain a pure Sley delegation. Only the unusual
