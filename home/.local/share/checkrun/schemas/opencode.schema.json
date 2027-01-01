@@ -285,6 +285,21 @@
               },
               {
                 "$ref": "#/$defs/Mcp.RemoteConfigEncoded"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "disabled": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                },
+                "required": [
+                  "disabled"
+                ],
+                "additionalProperties": false
               }
             ]
           }
@@ -547,16 +562,13 @@
         "model_speeds": {
           "type": "boolean"
         },
-        "full_codemode": {
-          "type": "boolean"
-        },
         "codemode_repl": {
           "type": "boolean"
         },
         "codemode_agents": {
           "type": "boolean"
         },
-        "machines": {
+        "devices": {
           "type": "boolean"
         },
         "home_memory": {
@@ -574,9 +586,6 @@
         "bifrost": {
           "type": "boolean"
         },
-        "browser_stream_tunnel": {
-          "type": "boolean"
-        },
         "rich_media": {
           "type": "boolean"
         },
@@ -591,6 +600,19 @@
         },
         "remote_gui_plugins": {
           "type": "boolean"
+        },
+        "full_codemode": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "boolean"
+              }
+            }
+          ]
         },
         "video_generate": {
           "anyOf": [
@@ -702,7 +724,7 @@
             }
           ]
         },
-        "machine_relays": {
+        "device_relays": {
           "anyOf": [
             {
               "type": "array",
