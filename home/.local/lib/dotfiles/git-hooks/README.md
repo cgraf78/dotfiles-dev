@@ -12,6 +12,8 @@ load or dispatch them.
 
 - `pre-commit`, `pre-merge-commit`, `pre-applypatch`, `prepare-commit-msg`, and
   `commit-msg` are activation shims for Sley's generic Git hooks.
+- `pre-commit` first prints the size of the always-loaded agent rules when a
+  commit changes something below `agent-rules/`, described below.
 - `sley-provider-hook` resolves the Shdeps-managed Sley checkout, verifies the
   requested provider hook and matching CLI are executable, and dispatches
   without evaluating a command string.
@@ -76,6 +78,19 @@ development overrides such as `DOT_SLEY_ROOT` and `DOT_COMMIT_MSG_VALIDATOR`,
 or an agent command relayed through a human tmux pane, so none of those are
 refused today. Refusing them for agents is planned for AgentGuard's command
 guard.
+
+## Agent Rule Size
+
+Every agent session loads the rules of the base repository and all overlays as
+one text, but a repository's own checks see only its share. When staged files
+lie below `.config/agent-rules/` (`home/.config/agent-rules/` in an overlay),
+`pre-commit` runs the base command `agent-rules-size --staged`. It prints the
+total, the change against `main` and the distance to the budget, above the
+warning also what the branch adds, and above the budget what to take out
+first. It takes about two seconds and never stops a commit. For a change over
+several repositories, run `agent-rules-size WORKTREE...` by hand, because each
+commit knows only its own half. Commits that Git makes without this hook, such
+as those of a clean merge, rebase or cherry-pick, are not measured.
 
 ## Extra Push Checks
 
