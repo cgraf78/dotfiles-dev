@@ -4,7 +4,12 @@
   "definitions": {
     "meta_repo": {
       "type": "object",
+      "required": [
+        "repo",
+        "hooks"
+      ],
       "properties": {
+        "rev": false,
         "repo": {
           "default": "meta",
           "enum": [
@@ -34,7 +39,12 @@
     },
     "local_repo": {
       "type": "object",
+      "required": [
+        "repo",
+        "hooks"
+      ],
       "properties": {
+        "rev": false,
         "repo": {
           "default": "local",
           "description": "A list of local hooks\nhttps://pre-commit.com/#2-add-a-pre-commit-configuration",
@@ -66,6 +76,11 @@
     },
     "uri_repo": {
       "type": "object",
+      "required": [
+        "repo",
+        "rev",
+        "hooks"
+      ],
       "properties": {
         "repo": {
           "description": "A repository url\nhttps://pre-commit.com/#2-add-a-pre-commit-configuration",
