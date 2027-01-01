@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# agent-playbook-audit-test - audit observations from isolated telemetry and Git history.
+
+. "$(dirname "$0")/dev/clean-env.sh" || exit 1
+set -o pipefail
+export NO_COLOR=1
+
+# shellcheck source=dev/helpers.sh
+. "${BASH_SOURCE[0]%/*}/dev/helpers.sh" || exit 1
+_test_prefer_system_git || exit 1
+
+python3 "${BASH_SOURCE[0]%/*}/dev/agent-playbook-audit-cases.py" \
+  "$(_dev_repo_root)/home/.local/bin/agent-playbook-audit"
+_assert_exit 'isolated playbook audit CLI cases' 0 "$?"
+
+_test_summary

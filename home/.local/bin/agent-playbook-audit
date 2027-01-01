@@ -1,0 +1,891 @@
+#!/usr/bin/env python3
+"""Report observable playbook delivery before selected Git/GitHub action attempts."""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import datetime as dt
+import json
+import os
+import re
+import shlex
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+RULES = {
+    "git-worktree-default": "git/worktrees.md",
+    "git-github-pr-lifecycle": "git/github-pr-lifecycle.md",
+    "dev-git-tools-cleanup": "git-tools/cleanup.md",
+}
+REQUIRED = {
+    "worktree": ("git-worktree-default",),
+    "push": ("git-github-pr-lifecycle",),
+    "pr_create": ("git-github-pr-lifecycle",),
+    "land": ("git-github-pr-lifecycle", "dev-git-tools-cleanup"),
+}
+AGENTS = {"claude", "codex", "grok", "muse", "opencode", "pi", "agent"}
+SHELL_TOOLS = {"bash", "run_terminal_command", "exec_command", "monitor"}
+READ_TOOLS = SHELL_TOOLS | {"read", "read_file"}
+CANDIDATE = re.compile(
+    r"\b(?:worktree\b.*\badd|push|pr\b.*\b(?:create|merge)|pr-land|pr-open|pr-submit)\b", re.S
+)
+GIT_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
+GH_OPTIONS = {"-R", "--repo", "--hostname"}
+PREVIEW = re.compile(r"(?:\d+\s+(?:tokens|chars) truncated|output (?:was )?truncated to \d+)", re.I)
+# Python 3.9 also runs this offline report.
+UTC = dt.timezone.utc  # noqa: UP017
+
+
+class AuditError(Exception):
+    """The source of evidence could not be read safely or completely."""
+
+
+def normalize(text: str) -> str:
+    """Ignore tool line-number prefixes and insignificant whitespace for text matching."""
+    return re.sub(r"\s+", " ", re.sub(r"(?m)^\s*\d+\t", "", text)).strip()
+
+
+def timestamp(value: object) -> float:
+    """Parse the record's documented UTC timestamp."""
+    if not isinstance(value, str):
+        raise ValueError("missing timestamp")
+    parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError("timestamp without offset")
+    return parsed.timestamp()
+
+
+def stop_group(process: subprocess.Popen) -> None:
+    """Cancel an owned group before reaping its leader, including lingering children."""
+    if process.returncode is not None:
+        return
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+        deadline = time.monotonic() + 2
+        # Keep the leader unreaped until the group is stopped, so its group ID
+        # cannot be reused while escalation may still be necessary.
+        while time.monotonic() < deadline:
+            os.killpg(process.pid, 0)
+            time.sleep(0.05)
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        # Darwin may report EPERM for a process group containing only
+        # zombies. Confirm the leader exited before treating this as benign.
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            # A live leader is still ours and unreaped. Retry escalation
+            # before falling back to stopping the leader itself.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                print("agent-playbook-audit: unable to signal entire owned group", file=sys.stderr)
+                process.kill()
+    finally:
+        process.wait()
+
+
+def private_output(
+    args: list[str],
+    *,
+    input_text: str | None = None,
+    timeout: int = 30,
+    env: dict[str, str] | None = None,
+) -> str:
+    """Run a bounded, non-executing provider or Git query without exposing diagnostics."""
+    with subprocess.Popen(
+        args,
+        stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        start_new_session=True,
+        env=env,
+    ) as process:
+        try:
+            output, _ = process.communicate(input_text, timeout=timeout)
+        except BaseException:
+            stop_group(process)
+            raise
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, args)
+        return output
+
+
+def git_output(args: list[str]) -> str:
+    """Read local Git history without network access or surfacing repository content."""
+    env = dict(os.environ)
+    for name in (
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    ):
+        env.pop(name, None)
+    return private_output(["git", *args], env=env)
+
+
+def history(home: Path) -> dict[str, dict[str, float]]:
+    """Resolve selected routes and map known committed text to its earliest commit time."""
+    state = Path(os.environ.get("XDG_STATE_HOME", ""))
+    if not state.is_absolute():
+        state = home / ".local/state"
+    manifest = state / "dot/agent-rules-sync-manifest-v1.tsv"
+    try:
+        info = manifest.lstat()
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or stat.S_IMODE(info.st_mode) != 0o600
+            or info.st_uid != os.getuid()
+            or info.st_size > 1024 * 1024
+        ):
+            raise AuditError("published agent-rule manifest is not a private current-user file")
+        rows = manifest.read_text().splitlines()
+    except OSError as error:
+        raise AuditError("published agent-rule manifest unavailable; run dot update") from error
+    if not rows or rows[0] != "version\tagent-rules-sync-manifest-v1":
+        raise AuditError("published agent-rule manifest has an unsupported version")
+    roots = [line.split("\t", 1)[1] for line in rows if line.startswith("playbook-root\t")]
+    if len(roots) != 1 or Path(roots[0]) != home / ".config/agent-rules/playbooks.d":
+        raise AuditError("published playbook root is invalid")
+    root = Path(roots[0])
+    selected = {}
+    for line in rows:
+        if not line.startswith("playbook\t"):
+            continue
+        parts = line.split("\t")
+        if len(parts) != 3 or parts[1] in selected:
+            raise AuditError("published playbook inventory is malformed")
+        selected[parts[1]] = Path(parts[2])
+
+    result = {rule: {} for rule in RULES}
+    for rule, route in RULES.items():
+        source = selected.get(route)
+        if source != root / route or not source.is_file():
+            continue
+        try:
+            physical = source.resolve(strict=True)
+            if not physical.is_relative_to(root.resolve()):
+                repo = Path(
+                    git_output(["-C", str(physical.parent), "rev-parse", "--show-toplevel"]).strip()
+                )
+                prefix = ["-C", str(repo)]
+                relative = str(physical.relative_to(repo))
+            else:
+                prefix = ["-C", str(home), f"--git-dir={home / '.dotfiles'}", f"--work-tree={home}"]
+                relative = str(source.relative_to(home))
+            commits = git_output([*prefix, "log", "--format=%H%x09%ct", "--", relative])
+            versions = {}
+            for line in commits.splitlines():
+                commit, stamp = line.split("\t")
+                text = git_output([*prefix, "show", f"{commit}:{relative}"])
+                # Only versions carrying this durable identifier can establish evidence.
+                if f"<!-- agent-rule-id: {rule} -->" not in text.splitlines():
+                    continue
+                normalized = normalize(text)
+                t = float(stamp)
+                versions[normalized] = min(t, versions.get(normalized, t))
+            result[rule] = versions
+        except (OSError, ValueError, subprocess.SubprocessError):
+            # A partially resolved history would make a missing match misleading.
+            # Report zero available versions for this rule and uncertainty instead.
+            continue
+    return result
+
+
+def arguments(fragment: str, basename: str) -> list[str]:
+    """Extract the static command's arguments from a classifier-provided fragment."""
+    try:
+        words = shlex.split(fragment)
+    except ValueError:
+        return []
+    for index, word in enumerate(words):
+        if Path(word).name == basename:
+            return words[index + 1 :]
+    return []
+
+
+def nonmutating(args: list[str]) -> bool:
+    """Recognize conventional help, version and dry-run arguments."""
+    return any(
+        arg
+        in (
+            "--help",
+            "-h",
+            "--dry-run",
+            "--version",
+            "--exec-path",
+            "--html-path",
+            "--man-path",
+            "--info-path",
+        )
+        or arg.startswith("--dry-run=")
+        for arg in args
+    )
+
+
+def action_for(fragment: str, basename: str) -> str | None:
+    """Recognize only the agreed explicit command forms, omitting help and dry runs."""
+    args = arguments(fragment, basename)
+    if nonmutating(args):
+        return None
+    if basename in ("git-pr-land", "git-pr-land-stack"):
+        return "land"
+    if basename in ("git-pr-open", "git-pr-submit"):
+        return "pr_create"
+    if basename not in ("git", "gh"):
+        return None
+    options = GIT_OPTIONS if basename == "git" else GH_OPTIONS
+    while args and args[0].startswith("-"):
+        option = args.pop(0)
+        if option in options:
+            if not args:
+                return None
+            args.pop(0)
+    if basename == "git":
+        if args[:2] == ["worktree", "add"]:
+            return "worktree"
+        if args[:1] == ["push"] and "-n" not in args:
+            return "push"
+        if args[:1] in (["pr-land"], ["pr-land-stack"]):
+            return "land"
+        if args[:1] in (["pr-open"], ["pr-submit"]):
+            return "pr_create"
+    elif args[:2] == ["pr", "create"]:
+        return "pr_create"
+    elif args[:2] == ["pr", "merge"]:
+        return "land"
+    return None
+
+
+def actions(facts: list[dict], source: str, launchers: frozenset[str]) -> tuple[str, ...]:
+    """Convert the provider's public command facts to the covered action types."""
+    found = []
+    for fact in facts:
+        fragment = fact["fragment"]
+        # Some classifier versions return escaped controls in the fragment.
+        # Repair only a fragment verified against the original command text.
+        if fragment not in source:
+            decoded = fragment.replace(r"\t", "\t").replace(r"\f", "\f")
+            if decoded in source:
+                fragment = decoded
+        action = action_for(fragment, fact["basename"])
+        if action is None and fact["basename"] in launchers:
+            # The configured launcher separates its own flags from the command
+            # it directly executes. Interpret arguments without evaluating them.
+            args = arguments(fragment, fact["basename"])
+            if "--" in args:
+                delimiter = args.index("--")
+                command = args[delimiter + 1 :]
+                if command and not nonmutating(args[:delimiter]):
+                    action = action_for(shlex.join(command), Path(command[0]).name)
+        if action is not None:
+            found.append(action)
+    return tuple(dict.fromkeys(found))
+
+
+def classify(
+    commands: list[str], cache: dict, coverage: collections.Counter, launchers: frozenset[str]
+) -> None:
+    """Batch single-line candidates; preserve multiline command syntax for the public API."""
+    lines = [command for command in commands if "\n" not in command and "\r" not in command]
+    try:
+        if lines:
+            result = private_output(
+                ["agentguard-classify-command", "--json-lines"], input_text="\n".join(lines) + "\n"
+            )
+            records = [json.loads(line) for line in result.rstrip("\n").split("\n")]
+            if [row["input"] for row in records] != lines:
+                raise ValueError("unexpected classifier response")
+            cache.update(
+                {row["input"]: actions(row["commands"], row["input"], launchers) for row in records}
+            )
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        # A malformed batch response must not hide other valid action attempts.
+        coverage["classifier_batch_fallbacks"] += 1
+        lines = []
+    for command in commands:
+        if command in lines:
+            continue
+        try:
+            result = private_output(["agentguard-classify-command"], input_text=command, timeout=10)
+            cache[command] = actions(json.loads(result)["commands"], command, launchers)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            coverage["classifier_errors"] += 1
+
+
+def strings(value: object) -> list[str]:
+    """Collect textual fields within a tool input or output, excluding field names."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for item in value.values() for s in strings(item)]
+    if isinstance(value, list):
+        return [s for item in value for s in strings(item)]
+    return []
+
+
+def preview(value: object) -> bool:
+    """Detect a host's persisted output reference independently of telemetry trimming."""
+    if isinstance(value, dict):
+        return any(
+            (key in ("persistedOutputPath", "persisted_output_path") and item) or preview(item)
+            for key, item in value.items()
+        )
+    if isinstance(value, list):
+        return any(preview(item) for item in value)
+    return False
+
+
+def field_value(payload: dict, names: tuple[str, ...]) -> object:
+    """Read one of the documented native or adapter payload field names."""
+    return next((payload[name] for name in names if payload.get(name) is not None), None)
+
+
+def named_route(route: str, text: str) -> bool:
+    """Match a complete route rather than a similarly named backup or directory."""
+    return bool(re.search(r"(?:^|[/\s\"'`=])" + re.escape(route) + r"(?=$|[\s\"'`;)&|}\]])", text))
+
+
+@dataclass(frozen=True)
+class ReadEvidence:
+    """A delivery verdict and unique ranges in known committed versions."""
+
+    state: str
+    spans: tuple[tuple[str, int, int], ...] = ()
+
+
+def text_evidence(rule: str, normalized: str, versions: dict, when: float) -> ReadEvidence:
+    """Match complete historical text or uniquely located, contiguous excerpts."""
+    eligible = [text for text, stamp in versions[rule].items() if stamp <= when]
+    if any(text in normalized for text in eligible):
+        return ReadEvidence("full")
+    if any(text in normalized for text in versions[rule]):
+        return ReadEvidence("uncertain")  # A version committed only after the event.
+    spans = []
+    partial = False
+    for text in eligible:
+        if not normalized:
+            break
+        start = text.find(normalized)
+        if start < 0:
+            continue
+        partial = True
+        # Repeated text cannot establish which part of a version was delivered.
+        if text.find(normalized, start + 1) == -1:
+            spans.append((text, start, start + len(normalized)))
+    return ReadEvidence("partial", tuple(spans)) if partial else ReadEvidence("uncertain")
+
+
+def reads(
+    record: dict, payload: dict, when: float, versions: dict, coverage: collections.Counter
+) -> dict[str, ReadEvidence]:
+    """Recognize complete identified text or partial evidence for a named route."""
+    tool = str(record.get("tool_name", "")).lower()
+    if tool not in READ_TOOLS:
+        return {}
+    inp = "\n".join(strings(field_value(payload, ("tool_input", "toolInput", "args"))))
+    value = field_value(
+        payload,
+        (
+            "tool_response",
+            "toolResponse",
+            "tool_result",
+            "toolResult",
+            "tool_output",
+            "toolOutput",
+            "response",
+            "result",
+            "stdout",
+        ),
+    )
+    if record.get("agent") == "muse" and isinstance(value, str):
+        # Muse wraps the real Bash output in a JSON string; other runtimes need
+        # their original text, even when a command happens to print JSON.
+        try:
+            envelope = json.loads(value)
+            if (
+                isinstance(envelope, dict)
+                and isinstance(envelope.get("output"), str)
+                and any(
+                    key in envelope for key in ("exit_code", "terminal_status", "execution_state")
+                )
+            ):
+                value = envelope["output"]
+        except ValueError:
+            pass
+    out = "\n".join(strings(value))
+    if record.get("agent") == "muse" and tool == "read_file":
+        # Muse's native file reader prefixes every returned line with N|.
+        out = re.sub(r"(?m)^[ \t]*\d+\|[ \t]?", "", out)
+    routes = {rule for rule, route in RULES.items() if named_route(route, inp)}
+    markers = {rule for rule in RULES if f"<!-- agent-rule-id: {rule} -->" in out}
+    if not routes and not markers:
+        return {}
+    normalized = normalize(out)
+    evidence = {}
+    for rule in sorted(routes | markers):
+        marker = rule in markers
+        match = text_evidence(rule, normalized, versions, when)
+        trimmed = record.get("payload_trimmed") or record.get("payload_truncated_chars")
+        if preview(payload):
+            coverage["host_preview_reads"] += 1
+            if rule in routes:
+                evidence[rule] = ReadEvidence("partial" if marker else "uncertain")
+        elif value is None or payload.get("unparsed"):
+            coverage["unavailable_read_outputs"] += 1
+            if rule in routes:
+                evidence[rule] = ReadEvidence("uncertain")
+        elif match.state == "full":
+            # The complete version itself establishes text delivery, including
+            # indirect reads and records clipped only after this playbook.
+            evidence[rule] = match
+        elif PREVIEW.search(out) and rule in routes:
+            coverage["host_preview_reads"] += 1
+            evidence[rule] = ReadEvidence("partial" if marker else "uncertain")
+        elif trimmed and rule in routes:
+            coverage["telemetry_trimmed_reads"] += 1
+            evidence[rule] = ReadEvidence("uncertain")
+        elif rule in routes and (marker or match.state == "partial"):
+            evidence[rule] = match
+    return evidence
+
+
+@dataclass
+class Event:
+    """Minimal evidence from a record; raw payloads are discarded immediately."""
+
+    when: float
+    context: str
+    kind: str
+    values: tuple = ()
+    call_id: str = ""
+
+
+def actor(record: dict, payload: dict) -> str:
+    """Use native child identity when present and distinguish unresolved state keys."""
+    child = payload.get("agent_id") or payload.get("agentId")
+    if isinstance(child, str) and child:
+        return "child:" + child
+    parent_call = payload.get("parent_tool_use_id") or payload.get("parentToolUseId")
+    if parent_call and record.get("agent") != "pi":
+        return "uncertain:parent-call:" + str(parent_call)
+    if record.get("state_key") and record["state_key"] != record.get("session_key"):
+        return "uncertain:state:" + str(record["state_key"])
+    # Native session identity is authoritative; a launcher can be another
+    # nested agent and is not a substitute for a child identity.
+    return "main"
+
+
+def event_from(record: dict, versions: dict, coverage: collections.Counter) -> Event | None:
+    """Reduce native events and successful restoration records to evidence only."""
+    when = timestamp(record.get("ts"))
+    payload = record.get("payload")
+    payload = payload if isinstance(payload, dict) else {}
+    context = actor(record, payload)
+    kind = str(record.get("event", "")).replace("_", "").lower()
+    if record.get("kind") == "hook":
+        counts = record.get("counters") or {}
+        if (
+            record.get("hook") == "agent-hook-playbooks"
+            and counts.get("playbooks.given") == 1
+            and record.get("outcome") == "ok"
+            and not record.get("unfinished_in")
+            and not record.get("timeouts")
+        ):
+            markers = [key for key in counts if key.startswith("playbooks.context.")]
+            if markers == ["playbooks.context.main"]:
+                context = "main"
+            elif len(markers) == 1 and markers[0].startswith("playbooks.context.agent-"):
+                context = "child:" + markers[0].removeprefix("playbooks.context.agent-")
+                # AgentGuard encodes @ as _, so don't infer an ambiguous child identity.
+                if "_" in context:
+                    context = "uncertain:restore"
+            else:
+                context = "uncertain:restore"
+            restored = normalize("\n".join(strings(record.get("context"))))
+            evidence = []
+            for rule in RULES:
+                if f"playbook.{rule}" in counts:
+                    full = any(
+                        stamp <= when and text in restored for text, stamp in versions[rule].items()
+                    )
+                    evidence.append((rule, "full" if full else "uncertain"))
+            return Event(when, context, "restore", tuple(evidence))
+        return None
+    if record.get("kind") != "event" or record.get("input_status"):
+        return None
+    if kind == "sessionstart":
+        source = payload.get("source")
+        if source == "compact":
+            return Event(when, context, "compact_start")
+        if source in ("startup", "clear"):
+            return Event(when, context, "start")
+    if kind in ("precompact", "postcompact"):
+        return Event(when, context, "pre_compact" if kind == "precompact" else "end_compact")
+    if kind in ("subagentstart", "subagentstop"):
+        return Event(when, context, kind)
+    if kind == "posttooluse":
+        evidence = reads(record, payload, when, versions, coverage)
+        if evidence:
+            return Event(when, context, "read", tuple(evidence.items()))
+    if kind == "pretooluse" and str(record.get("tool_name", "")).lower() in SHELL_TOOLS:
+        inp = field_value(payload, ("tool_input", "toolInput", "args"))
+        command = inp.get("command", inp.get("cmd")) if isinstance(inp, dict) else inp
+        if isinstance(command, str) and CANDIDATE.search(command):
+            if record.get("payload_truncated_chars") or record.get("payload_trimmed"):
+                coverage["trimmed_action_candidates"] += 1
+                return None
+            if len(command) > 65536:
+                coverage["oversized_action_candidates"] += 1
+                return None
+            duration = record.get("duration_ms", 0)
+            started = when - max(0, duration) / 1000 if isinstance(duration, (int, float)) else when
+            return Event(
+                started, context, "candidate", (command,), str(record.get("tool_use_id") or "")
+            )
+    return None
+
+
+@dataclass
+class Context:
+    """Read evidence and first action attempts within one model-context epoch."""
+
+    seen: dict[str, str] = field(default_factory=dict)
+    excerpts: dict[str, dict[str, list[tuple[int, int]]]] = field(default_factory=dict)
+    past: set[str] = field(default_factory=set)
+    attempted: set[str] = field(default_factory=set)
+    known_start: bool = False
+    compact_markers: set[str] = field(default_factory=set)
+    unknown_epoch: bool = False
+
+    def observe(self, rule: str, evidence: ReadEvidence) -> None:
+        """Combine only unambiguous ranges of the same version in this context."""
+        if self.seen.get(rule) == "full":
+            return
+        self.seen[rule] = evidence.state
+        for version, start, end in evidence.spans:
+            spans = self.excerpts.setdefault(rule, {}).setdefault(version, [])
+            spans.append((start, end))
+            merged: list[tuple[int, int]] = []
+            for left, right in sorted(spans):
+                if merged and (left <= merged[-1][1] or not version[merged[-1][1] : left].strip()):
+                    merged[-1] = (merged[-1][0], max(merged[-1][1], right))
+                else:
+                    merged.append((left, right))
+            spans[:] = merged
+            if spans == [(0, len(version))]:
+                self.seen[rule] = "full"
+                break
+        if self.seen[rule] == "full":
+            self.excerpts.pop(rule, None)
+
+    def compact(self, marker: str, completion_follows: bool = False) -> None:
+        """Invalidate old context once; SessionStart, hook and PostCompact can overlap."""
+        if marker == "pre_compact":
+            # PreCompact announces intent. Existing context remains available
+            # until the runtime records completed compaction or restoration.
+            self.compact_markers.clear()
+            self.unknown_epoch = not completion_follows
+            return
+        if not self.compact_markers or marker in self.compact_markers:
+            self.past.update(rule for rule, state in self.seen.items() if state == "full")
+            self.seen.clear()
+            self.excerpts.clear()
+            self.attempted.clear()
+            self.compact_markers.clear()
+        self.compact_markers.add(marker)
+        self.known_start = True
+        self.unknown_epoch = False
+
+
+def status_for(
+    action: str,
+    ctx: Context,
+    parent: Context,
+    versions: dict,
+    when: float,
+    uncertain: bool,
+    coverage: collections.Counter,
+) -> str:
+    """Classify all required rules, without treating absent telemetry as noncompliance."""
+    required = REQUIRED[action]
+    if uncertain:
+        coverage["uncertain_context_attempts"] += 1
+        return "uncertain"
+    if any(not any(stamp <= when for stamp in versions[rule].values()) for rule in required):
+        coverage["unavailable_history_attempts"] += 1
+        return "uncertain"
+    missing = [rule for rule in required if ctx.seen.get(rule) != "full"]
+    if not missing:
+        return "full"
+    if any(ctx.seen.get(rule) == "uncertain" for rule in missing):
+        coverage["uncertain_read_attempts"] += 1
+        return "uncertain"
+    if any(rule in ctx.seen for rule in missing):
+        return "partial"
+    if ctx is not parent and any(parent.seen.get(rule) == "full" for rule in missing):
+        return "parent_only"
+    if any(rule in ctx.past for rule in missing):
+        return "before_compaction"
+    if not ctx.known_start:
+        coverage["unobserved_context_start_attempts"] += 1
+        return "uncertain"
+    if len(missing) < len(required):
+        return "partial"
+    return "none_observed"
+
+
+def tally(
+    events: list[Event],
+    versions: dict,
+    cutoff: float,
+    now: float,
+    counts: dict,
+    coverage: collections.Counter,
+    tagged_child: bool,
+) -> None:
+    """Order one session's evidence and count first action attempts per context epoch."""
+    contexts: dict[str, Context] = collections.defaultdict(Context)
+    calls = set()
+    evidence_events = set()
+    # Some hosts emit subagent lifecycle events but omit child tool identities.
+    # Retain the main native-context evidence; unobserved child coverage is a
+    # separate limitation rather than discrediting every main tool event.
+    if any(e.kind.startswith("subagent") for e in events) and not tagged_child:
+        coverage["sessions_with_untagged_subagent_activity"] += 1
+    ordered = sorted(
+        (e for e in events if e.when <= now and e.kind != "ignored"), key=lambda e: e.when
+    )
+    # An unmatched PreCompact leaves delivery ambiguous. A later completion
+    # confirms that intervening calls belong to the original context.
+    upcoming_completions = set()
+    confirmed_precompacts = set()
+    for event in reversed(ordered):
+        if event.kind in ("compact_start", "end_compact", "restore"):
+            upcoming_completions.add(event.context)
+        elif event.kind in ("start", "subagentstart"):
+            upcoming_completions.discard(event.context)
+        elif event.kind == "pre_compact" and event.context in upcoming_completions:
+            confirmed_precompacts.add(id(event))
+    for event in ordered:
+        ctx = contexts[event.context]
+        if event.kind != "action":
+            identity = event.context, event.kind, event.when, event.values
+            if identity in evidence_events:
+                continue
+            evidence_events.add(identity)
+        if event.kind == "start" or (
+            event.kind == "subagentstart" and event.context.startswith("child:")
+        ):
+            contexts[event.context] = Context(known_start=True)
+        elif event.kind in ("pre_compact", "compact_start", "end_compact"):
+            ctx.compact(event.kind, id(event) in confirmed_precompacts)
+        elif event.kind == "restore":
+            ctx.compact(event.kind)
+            ctx.seen.update(event.values)
+        elif event.kind == "read":
+            for rule, evidence in event.values:
+                ctx.observe(rule, evidence)
+        elif event.kind == "action":
+            if event.call_id:
+                identity = event.context, event.call_id
+                if identity in calls:
+                    continue
+                calls.add(identity)
+            for action in event.values:
+                if action in ctx.attempted:
+                    continue
+                ctx.attempted.add(action)
+                if event.when < cutoff:
+                    continue
+                uncertain = ctx.unknown_epoch or event.context.startswith("uncertain:")
+                verdict = status_for(
+                    action, ctx, contexts["main"], versions, event.when, uncertain, coverage
+                )
+                counts.setdefault(action, collections.Counter())[verdict] += 1
+                coverage["first_action_attempts"] += 1
+
+
+def analyze(
+    records,
+    versions: dict,
+    days: int,
+    agent: str | None,
+    now: float,
+    launchers: frozenset[str] = frozenset(),
+) -> dict:
+    """Stream public JSONL records and retain only relevant evidence, grouped by session."""
+    cutoff = now - days * 86400
+    coverage: collections.Counter = collections.Counter()
+    sessions: dict[tuple, list[Event]] = collections.defaultdict(list)
+    tagged_children = set()
+    cache: dict = {}
+    pending: list[Event] = []
+
+    def classify_pending() -> None:
+        """Discard raw candidate strings after classifying each bounded batch."""
+        commands = list(
+            dict.fromkeys(event.values[0] for event in pending if event.values[0] not in cache)
+        )
+        classify(commands, cache, coverage, launchers)
+        for event in pending:
+            found = cache.get(event.values[0])
+            if found == () and cutoff <= event.when <= now:
+                coverage["unrecognized_action_candidates"] += 1
+            event.kind = "action" if found else "ignored"
+            event.values = found or ()
+        pending.clear()
+        if len(cache) > 1024:
+            cache.clear()
+
+    for line in records:
+        try:
+            rec = json.loads(line)
+            if not isinstance(rec, dict) or rec.get("schema") != "agentguard.telemetry.v1":
+                raise ValueError("unsupported schema")
+            name = rec.get("agent")
+            if not isinstance(name, str) or not name:
+                raise ValueError("missing agent")
+            label = name if name in AGENTS else "other"
+            if agent and label != agent:
+                continue
+            key = rec.get("host", ""), rec.get("agent"), rec.get("session_key")
+            if not all(isinstance(x, str) and x for x in key[1:]):
+                raise ValueError("missing identity")
+            payload = rec.get("payload")
+            kind = str(rec.get("event", "")).replace("_", "").lower()
+            if (
+                rec.get("kind") == "event"
+                and kind in ("pretooluse", "posttooluse", "posttoolusefailure")
+                and isinstance(payload, dict)
+                and actor(rec, payload).startswith("child:")
+            ):
+                tagged_children.add(key)
+            event = event_from(rec, versions, coverage)
+            if event is not None:
+                sessions[key].append(event)
+                if event.kind == "candidate":
+                    pending.append(event)
+                    if len(pending) >= 64:
+                        classify_pending()
+        except (ValueError, TypeError, KeyError, AttributeError):
+            coverage["invalid_records"] += 1
+    classify_pending()
+    observations: dict = {}
+    for key, events in sessions.items():
+        name = key[1]
+        counts = observations.setdefault(name if name in AGENTS else "other", {})
+        tally(events, versions, cutoff, now, counts, coverage, key in tagged_children)
+    return {
+        "days": days,
+        "since": dt.datetime.fromtimestamp(cutoff, UTC).isoformat(),
+        "observations": {name: counts for name, counts in observations.items() if counts},
+        "history": {rule: len(known) for rule, known in versions.items()},
+        "covered_playbooks": sorted(RULES.values()),
+        "coverage": dict(coverage),
+    }
+
+
+def report(days: int, agent: str | None, launchers: frozenset[str]) -> dict:
+    """Consume the documented telemetry CLI without writing a copy of the audit trail."""
+    versions = history(Path.home())
+    # The public reader may report an upstream cat/jq failure on stderr even if its
+    # exit status is zero. Keep diagnostics private and refuse a misleading report.
+    with tempfile.TemporaryFile() as errors:
+        with subprocess.Popen(
+            ["agentguard-telemetry", "show", "all", "--json"],
+            stdout=subprocess.PIPE,
+            stderr=errors,
+            text=True,
+            start_new_session=True,
+        ) as producer:
+            try:
+                assert producer.stdout is not None
+                result = analyze(
+                    producer.stdout,
+                    versions,
+                    days,
+                    agent,
+                    dt.datetime.now(UTC).timestamp(),
+                    launchers,
+                )
+                status = producer.wait()
+            except BaseException:
+                stop_group(producer)
+                raise
+        if status or errors.tell():
+            raise AuditError("telemetry reader reported incomplete input; no aggregate published")
+    return result
+
+
+def main() -> int:
+    """Parse CLI options and print only aggregate counts."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--days", type=int, default=30, help="count first attempts in the last N days (default 30)"
+    )
+    parser.add_argument(
+        "--agent",
+        choices=sorted(AGENTS | {"other"}),
+        help="limit counted attempts to this runtime identity",
+    )
+    parser.add_argument("--json", action="store_true", help="emit aggregate JSON")
+    parser.add_argument(
+        "--launcher",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="recognize a launcher that directly runs a command after -- (repeatable)",
+    )
+    args = parser.parse_args()
+    if args.days < 1:
+        parser.error("--days must be positive")
+    if any(
+        not re.fullmatch(r"[A-Za-z0-9_.+-]+", name) or name in (".", "..") for name in args.launcher
+    ):
+        parser.error("--launcher requires an executable basename")
+    try:
+        result = report(args.days, args.agent, frozenset(args.launcher))
+    except (AuditError, OSError, subprocess.SubprocessError, OverflowError) as error:
+        detail = str(error) if isinstance(error, AuditError) else "unable to read audit inputs"
+        print(f"agent-playbook-audit: {detail}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    if args.json:
+        print(json.dumps(result, sort_keys=True))
+    else:
+        print(f"Observed first action attempts since {result['since']} (per context)")
+        print("Covered playbooks:", ", ".join(result["covered_playbooks"]))
+        print("Complete text observed is evidence of delivery, not proof of compliance.")
+        for agent_name, counts in sorted(result["observations"].items()):
+            for action, statuses in sorted(counts.items()):
+                print(
+                    agent_name, action, ", ".join(f"{s}={n}" for s, n in sorted(statuses.items()))
+                )
+        print("Historical versions:", json.dumps(result["history"], sort_keys=True))
+        print("Coverage:", json.dumps(result["coverage"], sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+
+    def terminate(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, terminate)
+    raise SystemExit(main())
