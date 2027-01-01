@@ -6,7 +6,7 @@
     "semver": {
       "title": "Semantic Version",
       "type": "string",
-      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-((?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$"
+      "pattern": "^(0|[1-9][0-9]*)(?:\\.(0|[1-9][0-9]*)(?:\\.(0|[1-9][0-9]*))?)?(?:-((?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$"
     },
     "extend": {
       "title": "External Makefile",
@@ -36,6 +36,10 @@
         "relative": {
           "description": "Where the path is relative to",
           "oneOf": [
+            {
+              "const": "makefile",
+              "description": "Relative to the current makefile"
+            },
             {
               "const": "git",
               "description": "The nearest (up) .git folder location"
@@ -199,6 +203,11 @@
                 "development",
                 "production"
               ]
+            },
+            "defaults_only": {
+              "description": "If true, only set the environment variables that are not already defined",
+              "type": "boolean",
+              "default": true
             }
           }
         }
@@ -305,6 +314,18 @@
           "description": "Enable multi-line values",
           "default": true,
           "type": "boolean"
+        },
+        "condition": {
+          "$ref": "#/definitions/task_condition"
+        },
+        "depends_on": {
+          "title": "List of Env Vars",
+          "description": "The environment variables this script depends on, used to order the variables",
+          "type": "array",
+          "items": {
+            "title": "Env Var",
+            "type": "string"
+          }
         }
       }
     },
@@ -342,6 +363,9 @@
             "title": "Env Value",
             "type": "string"
           }
+        },
+        "condition": {
+          "$ref": "#/definitions/task_condition"
         }
       }
     },
@@ -433,6 +457,22 @@
             "default": "development"
           }
         },
+        "os": {
+          "title": "List of Operating Systems",
+          "description": "Operating system names to match for the condition, as in the Rust `target_os` value",
+          "type": "array",
+          "items": {
+            "title": "Operating System",
+            "type": "string",
+            "examples": [
+              "linux",
+              "macos",
+              "windows",
+              "freebsd",
+              "android"
+            ]
+          }
+        },
         "platforms": {
           "title": "List of Platforms",
           "description": "Platform names to match for the condition",
@@ -443,7 +483,11 @@
             "enum": [
               "linux",
               "windows",
-              "mac"
+              "mac",
+              "freebsd",
+              "openbsd",
+              "netbsd",
+              "dragonfly"
             ],
             "type": "string"
           }
@@ -507,6 +551,16 @@
         "env": {
           "title": "Env Vars",
           "description": "Map of environment variables that must be defined and equal to the provided values",
+          "type": "object",
+          "additionalProperties": {
+            "title": "Env Value",
+            "description": "Environment value",
+            "type": "string"
+          }
+        },
+        "env_not": {
+          "title": "Env Vars",
+          "description": "Map of environment variables that must not be equal to the provided values",
           "type": "object",
           "additionalProperties": {
             "title": "Env Value",
@@ -694,6 +748,16 @@
             }
           }
         },
+        "plugin": {
+          "title": "Plugin Name",
+          "description": "The name of the plugin that runs this task",
+          "type": "string",
+          "x-taplo": {
+            "links": {
+              "key": "https://sagiegurari.github.io/cargo-make/#usage-plugins"
+            }
+          }
+        },
         "watch": {
           "description": "Watch for file changes and invoke the task operation",
           "default": true,
@@ -728,12 +792,27 @@
                 "ignore_pattern": {
                   "title": "Glob Pattern",
                   "description": "Ignore a glob/gitignore-style pattern while watching",
-                  "type": "string"
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
                 },
                 "no_git_ignore": {
                   "description": "Do not use .gitignore files while watching",
                   "default": true,
                   "type": "boolean"
+                },
+                "why": {
+                  "description": "Show the paths that changed",
+                  "type": "boolean",
+                  "default": true
                 },
                 "watch": {
                   "title": "List of Paths",
@@ -756,14 +835,29 @@
         "condition_script": {
           "title": "Script",
           "description": "If script exit code is not 0, the command/script of this task will not be invoked, dependencies however will be",
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ],
           "x-taplo": {
             "links": {
               "key": "https://sagiegurari.github.io/cargo-make/#usage-conditions-script"
             }
+          }
+        },
+        "condition_script_runner_args": {
+          "title": "Args",
+          "description": "The script runner arguments before the condition script file path",
+          "type": "array",
+          "items": {
+            "type": "string"
           }
         },
         "ignore_errors": {
@@ -839,6 +933,46 @@
             }
           }
         },
+        "freebsd_alias": {
+          "title": "Task Name",
+          "description": "If defined and this platform is FreeBSD, task points to another task and all other properties are ignored (takes precedence over `alias` on FreeBSD)",
+          "type": "string",
+          "x-taplo": {
+            "links": {
+              "key": "https://sagiegurari.github.io/cargo-make/#usage-task-dependencies-alias"
+            }
+          }
+        },
+        "openbsd_alias": {
+          "title": "Task Name",
+          "description": "If defined and this platform is OpenBSD, task points to another task and all other properties are ignored (takes precedence over `alias` on OpenBSD)",
+          "type": "string",
+          "x-taplo": {
+            "links": {
+              "key": "https://sagiegurari.github.io/cargo-make/#usage-task-dependencies-alias"
+            }
+          }
+        },
+        "netbsd_alias": {
+          "title": "Task Name",
+          "description": "If defined and this platform is NetBSD, task points to another task and all other properties are ignored (takes precedence over `alias` on NetBSD)",
+          "type": "string",
+          "x-taplo": {
+            "links": {
+              "key": "https://sagiegurari.github.io/cargo-make/#usage-task-dependencies-alias"
+            }
+          }
+        },
+        "dragonfly_alias": {
+          "title": "Task Name",
+          "description": "If defined and this platform is DragonFly, task points to another task and all other properties are ignored (takes precedence over `alias` on DragonFly)",
+          "type": "string",
+          "x-taplo": {
+            "links": {
+              "key": "https://sagiegurari.github.io/cargo-make/#usage-task-dependencies-alias"
+            }
+          }
+        },
         "install_crate": {
           "description": "Indicates the provided crate needs to be installed (if needed) before running the task",
           "x-taplo": {
@@ -846,7 +980,7 @@
               "key": "https://sagiegurari.github.io/cargo-make/#usage-installing-crates"
             }
           },
-          "oneOf": [
+          "anyOf": [
             {
               "description": "If set to false, will disable crate installation from the base task",
               "default": false,
@@ -861,9 +995,6 @@
               "title": "Crate Install Options",
               "description": "Instructions on how to install a crate",
               "type": "object",
-              "required": [
-                "crate_name"
-              ],
               "additionalProperties": false,
               "properties": {
                 "crate_name": {
@@ -957,10 +1088,6 @@
               "title": "Plugin Install Options",
               "description": "Instructions on how to install a cargo plugin",
               "type": "object",
-              "required": [
-                "crate_name",
-                "min_version"
-              ],
               "additionalProperties": false,
               "properties": {
                 "crate_name": {
@@ -971,6 +1098,21 @@
                 "min_version": {
                   "$ref": "#/definitions/semver",
                   "description": "Minimum version of installed crate before it needs to be reinstalled"
+                },
+                "version": {
+                  "$ref": "#/definitions/semver",
+                  "description": "Exact version of installed crate. Not supported for cargo plugins; use `min_version` instead"
+                },
+                "install_command": {
+                  "title": "Install Command",
+                  "description": "The alternative cargo install command to install the crate",
+                  "type": "string"
+                },
+                "force": {
+                  "title": "Enable Force flag",
+                  "description": "Set to false to disable --force being passed to the install command",
+                  "type": "boolean",
+                  "default": true
                 }
               }
             }
@@ -1043,9 +1185,14 @@
         "script_runner_args": {
           "title": "Args",
           "description": "The script runner arguments before the script file path",
-          "type": "string",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
           "examples": [
-            "-f"
+            [
+              "-f"
+            ]
           ],
           "x-taplo": {
             "links": {
@@ -1205,6 +1352,21 @@
                   "condition_script": {
                     "title": "Script",
                     "description": "If script exit code is not 0, the sub tasks will not be invoked",
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  },
+                  "condition_script_runner_args": {
+                    "title": "Args",
+                    "description": "The script runner arguments before the condition script file path",
                     "type": "array",
                     "items": {
                       "type": "string"
@@ -1264,7 +1426,41 @@
         "toolchain": {
           "title": "Toolchain",
           "description": "The rust toolchain used to invoke the command or install the needed crates/components",
-          "type": "string",
+          "oneOf": [
+            {
+              "title": "Toolchain Name",
+              "type": "string"
+            },
+            {
+              "title": "Toolchain With Minimum Version",
+              "type": "object",
+              "required": [
+                "channel",
+                "min_version"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "channel": {
+                  "title": "Channel",
+                  "description": "The toolchain channel",
+                  "type": "string",
+                  "examples": [
+                    "stable",
+                    "beta",
+                    "nightly"
+                  ]
+                },
+                "min_version": {
+                  "title": "Minimum Version",
+                  "description": "The minimum version of the toolchain",
+                  "type": "string",
+                  "examples": [
+                    "1.56"
+                  ]
+                }
+              }
+            }
+          ],
           "x-taplo": {
             "links": {
               "key": "https://sagiegurari.github.io/cargo-make/#usage-toolchain"
@@ -1272,18 +1468,193 @@
           }
         },
         "linux": {
-          "$ref": "#/definitions/task",
+          "$ref": "#/definitions/platform_override_task",
           "description": "Override task if runtime OS is Linux (takes precedence over alias)"
         },
         "windows": {
-          "$ref": "#/definitions/task",
+          "$ref": "#/definitions/platform_override_task",
           "description": "Override task if runtime OS is Windows (takes precedence over alias)"
         },
         "mac": {
-          "$ref": "#/definitions/task",
+          "$ref": "#/definitions/platform_override_task",
           "description": "Override task if runtime OS is Mac (takes precedence over alias)"
+        },
+        "freebsd": {
+          "$ref": "#/definitions/platform_override_task",
+          "description": "Override task if runtime OS is FreeBSD (takes precedence over alias)"
+        },
+        "openbsd": {
+          "$ref": "#/definitions/platform_override_task",
+          "description": "Override task if runtime OS is OpenBSD (takes precedence over alias)"
+        },
+        "netbsd": {
+          "$ref": "#/definitions/platform_override_task",
+          "description": "Override task if runtime OS is NetBSD (takes precedence over alias)"
+        },
+        "dragonfly": {
+          "$ref": "#/definitions/platform_override_task",
+          "description": "Override task if runtime OS is DragonFly (takes precedence over alias)"
         }
       }
+    },
+    "platform_override_task": {
+      "title": "Platform Override Task",
+      "description": "Task override for a specific platform. The `workspace`, alias and nested platform override properties are not supported here",
+      "allOf": [
+        {
+          "$ref": "#/definitions/task"
+        },
+        {
+          "not": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "workspace": {}
+                },
+                "required": [
+                  "workspace"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "alias": {}
+                },
+                "required": [
+                  "alias"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "linux_alias": {}
+                },
+                "required": [
+                  "linux_alias"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "windows_alias": {}
+                },
+                "required": [
+                  "windows_alias"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "mac_alias": {}
+                },
+                "required": [
+                  "mac_alias"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "freebsd_alias": {}
+                },
+                "required": [
+                  "freebsd_alias"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "openbsd_alias": {}
+                },
+                "required": [
+                  "openbsd_alias"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "netbsd_alias": {}
+                },
+                "required": [
+                  "netbsd_alias"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "dragonfly_alias": {}
+                },
+                "required": [
+                  "dragonfly_alias"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "linux": {}
+                },
+                "required": [
+                  "linux"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "windows": {}
+                },
+                "required": [
+                  "windows"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "mac": {}
+                },
+                "required": [
+                  "mac"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "freebsd": {}
+                },
+                "required": [
+                  "freebsd"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "openbsd": {}
+                },
+                "required": [
+                  "openbsd"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "netbsd": {}
+                },
+                "required": [
+                  "netbsd"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "dragonfly": {}
+                },
+                "required": [
+                  "dragonfly"
+                ]
+              }
+            ]
+          }
+        }
+      ]
     },
     "unstable_feature_flags": {
       "title": "List of Unstable Feature Flags",
@@ -1306,6 +1677,48 @@
       "enum": [
         "CTRL_C_HANDLING"
       ]
+    },
+    "plugins": {
+      "title": "Plugins",
+      "description": "Plugins that take control of the task execution",
+      "type": "object",
+      "additionalProperties": false,
+      "x-taplo": {
+        "links": {
+          "key": "https://sagiegurari.github.io/cargo-make/#usage-plugins"
+        }
+      },
+      "properties": {
+        "aliases": {
+          "title": "Plugin Aliases",
+          "description": "Map of plugin names to the name of the plugin that is used instead",
+          "type": "object",
+          "additionalProperties": {
+            "title": "Plugin Name",
+            "type": "string"
+          }
+        },
+        "impl": {
+          "title": "Plugin Implementations",
+          "description": "Map of plugin names to their implementation",
+          "type": "object",
+          "additionalProperties": {
+            "title": "Plugin",
+            "type": "object",
+            "required": [
+              "script"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "script": {
+                "title": "Script",
+                "description": "The duckscript code of the plugin",
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "description": "A schema for cargo-make makefiles",
@@ -1512,11 +1925,11 @@
         "min_version": {
           "$ref": "#/definitions/semver",
           "description": "Minimum cargo-make/makers version",
-          "default": "0.35.0",
+          "default": "0.38.3",
           "examples": [
-            "0.35.0",
-            "0.34.0",
-            "0.33.0"
+            "0.38.3",
+            "0.38.0",
+            "0.37.0"
           ],
           "x-taplo": {
             "links": {
@@ -1553,6 +1966,11 @@
               "key": "https://sagiegurari.github.io/cargo-make/#usage-cargo-alias-tasks"
             }
           }
+        },
+        "disable_install": {
+          "description": "Disable all automatic and defined installations",
+          "type": "boolean",
+          "default": true
         },
         "main_project_member": {
           "title": "Crate",
@@ -1596,6 +2014,42 @@
             }
           }
         },
+        "freebsd_load_script": {
+          "$ref": "#/definitions/script",
+          "description": "Invoked while loading the descriptor file but before loading any extended descriptor. Takes precedence over `load_script` if runtime OS is FreeBSD.",
+          "x-taplo": {
+            "links": {
+              "key": "https://sagiegurari.github.io/cargo-make/#usage-load-scripts"
+            }
+          }
+        },
+        "openbsd_load_script": {
+          "$ref": "#/definitions/script",
+          "description": "Invoked while loading the descriptor file but before loading any extended descriptor. Takes precedence over `load_script` if runtime OS is OpenBSD.",
+          "x-taplo": {
+            "links": {
+              "key": "https://sagiegurari.github.io/cargo-make/#usage-load-scripts"
+            }
+          }
+        },
+        "netbsd_load_script": {
+          "$ref": "#/definitions/script",
+          "description": "Invoked while loading the descriptor file but before loading any extended descriptor. Takes precedence over `load_script` if runtime OS is NetBSD.",
+          "x-taplo": {
+            "links": {
+              "key": "https://sagiegurari.github.io/cargo-make/#usage-load-scripts"
+            }
+          }
+        },
+        "dragonfly_load_script": {
+          "$ref": "#/definitions/script",
+          "description": "Invoked while loading the descriptor file but before loading any extended descriptor. Takes precedence over `load_script` if runtime OS is DragonFly.",
+          "x-taplo": {
+            "links": {
+              "key": "https://sagiegurari.github.io/cargo-make/#usage-load-scripts"
+            }
+          }
+        },
         "unstable_features": {
           "$ref": "#/definitions/unstable_feature_flags",
           "description": "Enables unstable cargo-make features",
@@ -1622,7 +2076,6 @@
       },
       "default": [],
       "items": {
-        "$ref": "#/definitions/script",
         "description": "Env script",
         "type": "string"
       }
@@ -1637,6 +2090,9 @@
       "additionalProperties": {
         "$ref": "#/definitions/task"
       }
+    },
+    "plugins": {
+      "$ref": "#/definitions/plugins"
     }
   },
   "title": "Makefile.toml",
@@ -1645,7 +2101,7 @@
     "authors": [
       "Kathryn Long (https://github.com/starkat99)"
     ],
-    "version": "0.35.0",
+    "version": "0.38.3",
     "patterns": [
       "^(.*(/|\\\\)Makefile\\.toml|Makefile\\.toml)$"
     ]
