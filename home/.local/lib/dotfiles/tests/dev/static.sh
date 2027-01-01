@@ -90,6 +90,11 @@ dot_dev_static_test() {
     .config/lazygit/README.md 'nvim-tmux-open'
   check_contains 'VS Code shell alias remains dev-owned' .config/shell/interactive.d/70-dev-aliases.sh "alias vs='code'"
   check_contains 'Claude wrapper keeps explicit unsafe-mode policy' .config/shell/interactive.d/70-dev-aliases.sh dangerously-skip-permissions
+  # shellcheck disable=SC2016 # AgentGuard expands this literal state prefix.
+  check_contains 'Claude playbook restoration uses the published policy inventory' \
+    .config/agentguard/playbooks.conf 'AGENTGUARD_PLAYBOOK_MANIFEST=$XDG_STATE_HOME/dot/agent-rules-sync-manifest-v1.tsv'
+  check_not_contains 'Claude playbook restoration does not scan arbitrary files' \
+    .config/agentguard/playbooks.conf AGENTGUARD_PLAYBOOK_DIR=
   check_contains 'Codex wrapper keeps explicit unsafe-mode policy' .config/shell/interactive.d/70-dev-aliases.sh dangerously-bypass-approvals-and-sandbox
   check_contains 'OpenCode interactive wrapper keeps automatic mode' .config/shell/interactive.d/70-dev-aliases.sh 'opencode --auto'
   # shellcheck disable=SC2016 # The assertion intentionally matches literal shell source.

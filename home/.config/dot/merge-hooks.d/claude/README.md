@@ -20,6 +20,11 @@ asset cannot be resolved or validated, the hook reports a failed refresh and
 leaves the complete live `~/.claude/settings.json` untouched; it does not apply
 permission policy alone against a missing guard base.
 
+The dev overlay enables AgentGuard's post-compaction playbook restoration via
+`~/.config/agentguard/playbooks.conf`. It uses Dot's published rule manifest
+under the XDG state root, so only selected base and overlay playbooks can be
+restored. Missing or invalid inventory disables restoration for that event.
+
 Change native hook behavior and its tests in AgentGuard under
 `share/agentguard/integrations/claude/`. Keep additions here limited to local
 policy that does not belong in a reusable integration.
