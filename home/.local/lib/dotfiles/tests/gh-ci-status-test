@@ -1028,8 +1028,8 @@ _assert_not_contains "scheduled: a repository without a default branch has no ch
   "repos/stub-user/empty/branches" "$(cat "$gh_log")"
 _assert_contains "scheduled: runs are read from the default branch" \
   "-f branch=main" "$(grep 'alpha/actions/workflows/11/runs' "$gh_log")"
-_assert_contains "scheduled: each workflow is asked for a few recent runs" \
-  "-F per_page=5" "$(grep 'alpha/actions/workflows/11/runs' "$gh_log")"
+_assert_contains "scheduled: each workflow is asked for a month of nightly runs" \
+  "-F per_page=30" "$(grep 'alpha/actions/workflows/11/runs' "$gh_log")"
 
 echo "=== GitHub gives no answer ==="
 
@@ -1805,6 +1805,38 @@ JSON
       "sched${tab}fail${tab}alpha${tab}Tests${tab}failure${tab}$newer_at${tab}https://github.test/o/alpha/actions/runs/10" \
       "$out"
   done
+
+  # Write listing of runs, newest first, a day apart from the epoch $1 on.
+  _nights() {
+    local at=$1 run_id=100 conclusion
+    shift
+    for conclusion; do
+      jq -nc --arg c "$conclusion" --argjson at "$at" --argjson id "$run_id" \
+        '{id: $id, workflow_id: 41, name: "Tests", conclusion: $c, status: "completed",
+          created_at: ($at | todate),
+          html_url: "https://github.test/o/alpha/actions/runs/\($id)"}'
+      at=$((at - 86400)) run_id=$((run_id - 1))
+    done | jq -s '{total_count: length, workflow_runs: .}' >"$order_sched/alpha.41.json"
+    out=$(RECORDS=$order_records SCHED_DIR=$order_sched run --porcelain 2>&1)
+    rc=$?
+    night=$(grep -E "^(sched|stale)$tab" <<<"$out" | cut -f1,2)
+  }
+  _nights "$recent" cancelled cancelled failure success
+  _assert_eq "ordering: a cancelled run does not hide the failure before it" \
+    "1|sched${tab}fail" "$rc|$night"
+  _nights "$recent" cancelled success failure
+  _assert_eq "ordering: nor does it hide the success before it" \
+    "0|sched${tab}pass" "$rc|$night"
+  _nights "$recent" cancelled cancelled cancelled
+  _assert_eq "ordering: runs that were all cancelled have no result" \
+    "0|" "$rc|$night"
+  _nights "$recent" skipped failure
+  _assert_eq "ordering: a skipped run stands for the newest result" \
+    "0|" "$rc|$night"
+  _nights "$recent" cancelled cancelled cancelled cancelled cancelled cancelled \
+    cancelled cancelled cancelled cancelled cancelled cancelled success
+  _assert_eq "ordering: a schedule without a result for many nights is stale" \
+    "1|stale${tab}fail" "$rc|$night"
 else
   echo "  SKIP: scheduled run ordering (jq unavailable)"
 fi
@@ -2117,8 +2149,9 @@ JSON
   printf '{"total_count":0,"workflow_runs":[]}\n' >"$fixtures/no-runs.json"
   printf '{"total_count":0}\n' >"$fixtures/no-runs-field.json"
   cat >"$fixtures/workflows.json" <<'JSON'
-{"total_count":3,"workflows":[
- {"id":11,"state":"active","path":".github/workflows/ci.yml"},{"id":12,"state":"disabled_manually","path":".github/workflows/off.yml"},{"id":13,"state":"active"}
+{"total_count":4,"workflows":[
+ {"id":11,"state":"active","path":".github/workflows/ci.yml"},{"id":12,"state":"disabled_manually","path":".github/workflows/off.yml"},{"id":13,"state":"active"},
+ {"id":14,"state":"disabled_inactivity","path":".github/workflows/nightly.yml"}
 ]}
 JSON
   if [[ -s $sched_jq_capture && -s $workflows_jq_capture ]]; then
@@ -2160,8 +2193,8 @@ JSON
     else
       _fail "jq program: the compare program was captured"
     fi
-    _assert_eq "jq program: only active workflows are listed, with their files" \
-      $'11 .github/workflows/ci.yml\n13 ' \
+    _assert_eq "jq program: workflows that nobody disabled are listed, with their files" \
+      $'11 .github/workflows/ci.yml\n13 \n14 .github/workflows/nightly.yml' \
       "$(jq -r "$(cat "$workflows_jq_capture")" "$fixtures/workflows.json")"
     cat >"$fixtures/branch.json" <<'JSON'
 {"protected":true,"protection":{"required_status_checks":{"contexts":["Required","cgraf78/actions sync"],"checks":[
