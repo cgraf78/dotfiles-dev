@@ -211,28 +211,31 @@ _dev_profile_state_tempdir_remove() {
   rm -rf -- "$directory"
 }
 
-# Keep the text of a config that cannot be read before a rebuild replaces it:
-# it is often a half-finished save with the user's latest changes. The copy
-# goes beside the config, once per distinct text, and a warning names it.
-# Args: $1 = copy of the damaged file, $2 = its live path.
-_dev_profile_state_keep_damaged() {
-  local original=$1 destination=$2 copy kept=''
-  for copy in "$destination".damaged.*; do
+# Keep a text beside the config it was in, once per distinct text. Sets REPLY to
+# the copy. mktemp makes it private: these files can hold credentials.
+# Args: $1 = file with the text, $2 = live path of the config, $3 = suffix.
+_dev_profile_state_keep_text() {
+  local text=$1 destination=$2 suffix=$3 copy
+  for copy in "$destination.$suffix".*; do
     [[ -f $copy && ! -L $copy ]] || continue
-    if _dev_profile_state_files_equal "$original" "$copy"; then
-      kept=$copy
-      break
+    if _dev_profile_state_files_equal "$text" "$copy"; then
+      REPLY=$copy
+      return 0
     fi
   done
-  if [[ -z $kept ]]; then
-    # mktemp makes it private: these files can hold credentials.
-    kept=$(mktemp "$destination.damaged.XXXXXX") || return 1
-    if ! cat "$original" >"$kept"; then
-      rm -f -- "$kept"
-      return 1
-    fi
+  REPLY=$(mktemp "$destination.$suffix.XXXXXX") || return 1
+  if ! cat "$text" >"$REPLY"; then
+    rm -f -- "$REPLY"
+    return 1
   fi
-  dot_hook_warn "    warning: $destination is damaged; its text is kept in $kept, rebuilding"
+}
+
+# Keep the text of a config that cannot be read before a rebuild replaces it:
+# it is often a half-finished save with the user's latest changes.
+# Args: $1 = copy of the damaged file, $2 = its live path.
+_dev_profile_state_keep_damaged() {
+  _dev_profile_state_keep_text "$1" "$2" damaged || return 1
+  dot_hook_warn "    warning: $2 is damaged; its text is kept in $REPLY, rebuilding"
 }
 
 # Print FORMAT for each PATH. macOS always has BSD `stat` at this path; naming
@@ -455,7 +458,7 @@ _dev_profile_state_restore_file() {
 _dev_profile_state_pending_recover() {
   local root=$1 key=$2 policy=$3 format=$4 destination=$5 publisher=$6
   local pending=$root/$key.pending.json original=$root/$key.original
-  local original_exists original_mode transaction transaction_dir
+  local original_exists original_mode transaction transaction_dir published keep_live=0
   [[ -e $pending || -L $pending ]] || return 0
   _dev_profile_state_receipt_safe "$pending" || return 1
   _dev_profile_state_publisher_valid "$policy" "$publisher" || return 1
@@ -481,8 +484,11 @@ _dev_profile_state_pending_recover() {
     rm -f -- "$pending" && rm -f -- "$original"
     return
   fi
+  # Dot gives each hook run a TMPDIR of its own, so after a kill this names a
+  # folder of that earlier run. Never remove anything outside today's TMPDIR, but
+  # do recover: refusing would block every later update of this config.
   [[ $transaction_dir == "${TMPDIR:-/tmp}/dev-profile-state.$transaction" ]] ||
-    return 1
+    transaction_dir=''
   if [[ -f $root/$key.json && ! -L $root/$key.json ]] &&
     _dev_profile_state_receipt_safe "$root/$key.json" &&
     jq -e --arg transaction "$transaction" --arg policy "$policy" \
@@ -498,7 +504,30 @@ _dev_profile_state_pending_recover() {
     rm -f -- "$pending" "$original"
     return 0
   fi
-  if [[ $original_exists == true ]]; then
+  # A link in place of the config is the user's. Leave it; the update itself
+  # refuses it later and says so by failing.
+  [[ ! -L $destination ]] || keep_live=1
+  # The live file may hold neither the text before the update nor the published
+  # one: then the program saved its config since, and that must not be lost.
+  published=$(jq -r '.published // empty' "$pending") || return 1
+  if ((keep_live == 0)) && [[ -s $destination ]] &&
+    { [[ $original_exists != true ]] ||
+      ! _dev_profile_state_files_equal "$original" "$destination"; } &&
+    [[ -z $published ||
+      $(git hash-object --no-filters -- "$destination") != "$published" ]]; then
+    if [[ $publisher == atomic && -n $published ]]; then
+      keep_live=1
+    elif [[ ${_DEV_PROFILE_STATE_ACTIVE:-0} != 1 ]]; then
+      # It can also be half a file when the publisher writes in place, and not
+      # every record says what was published. Go back to the last good text, but
+      # keep this one. An update that aborts itself knows it as its own work.
+      _dev_profile_state_keep_text "$destination" "$destination" replaced || return 1
+      dot_hook_warn "    warning: an update of $destination was interrupted; the earlier text is back, and what was there is kept in $REPLY"
+    fi
+  fi
+  if ((keep_live)); then
+    :
+  elif [[ $original_exists == true ]]; then
     [[ $original_mode =~ ^[0-7]{3,4}$ ]] || return 1
     _dev_profile_state_private_file_safe "$original" || return 1
     _dev_profile_state_restore_file \
@@ -1017,7 +1046,7 @@ dev_profile_state_publish_final() {
   local source=$1 destination=$_DEV_PROFILE_STATE_DESTINATION equal_rc
   local original=$_DEV_PROFILE_STATE_ORIGINAL_STATE staged
   local document=$_DEV_PROFILE_STATE_TRANSACTION_DIR/final.json
-  local published=$_DEV_PROFILE_STATE_TRANSACTION_DIR/published
+  local published=$_DEV_PROFILE_STATE_TRANSACTION_DIR/published published_sum=''
   [[ -f $source && ! -L $source ]] || return 1
   [[ $source -ef $destination ]] && return 1
   case $_DEV_PROFILE_STATE_FORMAT in
@@ -1025,8 +1054,8 @@ dev_profile_state_publish_final() {
       _dev_profile_state_document_valid "$_DEV_PROFILE_STATE_POLICY" "$source" ||
         return 1
       ;;
-    toml)
-      _dev_profile_state_json toml "$source" "$document" \
+    toml | yaml)
+      _dev_profile_state_json "$_DEV_PROFILE_STATE_FORMAT" "$source" "$document" \
         "$_DEV_PROFILE_STATE_POLICY" || return 1
       ;;
     *) return 2 ;;
@@ -1059,8 +1088,15 @@ dev_profile_state_publish_final() {
     fi
   fi
   if [[ $_DEV_PROFILE_STATE_LIVE_TOUCHED == 0 ]]; then
-    # From here on, recovery after a kill must roll the live file back.
-    if ! jq '.live_untouched = false' "$_DEV_PROFILE_STATE_PENDING" \
+    # From here on, recovery after a kill must roll the live file back. The
+    # checksum tells it whether the program has saved the file since.
+    if ! published_sum=$(git hash-object --no-filters -- "$published"); then
+      [[ $staged == "$source" ]] || rm -f "$staged"
+      return 1
+    fi
+    if ! jq --arg published "$published_sum" \
+      '.live_untouched = false | .published = $published' \
+      "$_DEV_PROFILE_STATE_PENDING" \
       >"$published.pending" || ! chmod 0600 "$published.pending" ||
       ! cp "$published.pending" "$_DEV_PROFILE_STATE_PENDING.tmp.live" ||
       ! chmod 0600 "$_DEV_PROFILE_STATE_PENDING.tmp.live" ||
