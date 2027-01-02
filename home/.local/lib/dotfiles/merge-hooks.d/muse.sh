@@ -59,7 +59,7 @@ _merge_muse_settings() {
 
     (if ($merged_hooks | length) > 0 then .hooks = $merged_hooks else . end)
   '
-  dot_json_layer "Muse settings" "$src" "$dst" "$filter"
+  dev_profile_state_json_layer "Muse settings" "$src" "$dst" "$filter"
 }
 
 # Drop the settings-level `permissions` key from a Muse settings document.

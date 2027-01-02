@@ -521,6 +521,20 @@ JSON
     cp "$TEST_HOME/reconcile.good" "$agentguard_fixture/_shared/reconcile-hooks.jq"
     _assert_eq "$json_agent consumer: a failed rebuild leaves the live config alone" \
       "1|$live_before" "$live_status|$(cksum <"$json_target")"
+
+    # So does a layer that cannot be merged, such as a half-finished edit. If it
+    # were left out, all its settings would disappear from the live config.
+    live_layer="$json_agent_home/.config/dot/merge-hooks.d/$json_agent/settings.d/20-policy.json"
+    cp "$live_layer" "$TEST_HOME/layer.good"
+    for live_broken in '{"model":' '' '[]' '{"hooks":"none"}' '{"hooks":[]}'; do
+      printf '%s' "$live_broken" >"$live_layer"
+      live_output=$(_run_agentguard_json_merge_for_test "$json_agent" "$json_agent_home" 2>&1)
+      _assert_eq "$json_agent consumer: a layer that reads '$live_broken' leaves the live config alone" \
+        "1|$live_before" "$?|$(cksum <"$json_target")"
+      _assert_contains "$json_agent consumer: a layer that reads '$live_broken' is named" \
+        "$live_layer" "$live_output"
+    done
+    cp "$TEST_HOME/layer.good" "$live_layer"
     printf '{"hooks":{"ProviderEvent":[{"hooks":[{"type":"command","command":"provider-%s-v2"}]}]}}\n' \
       "$json_agent" >"$agentguard_fixture/$json_agent/hooks.json"
     cp "$json_agent_home/$json_agent-legacy-settings.json" "$json_target"
@@ -852,6 +866,20 @@ YQ
     HOME="$gh_new_home" PATH="$gh_mock_bin:$PATH" _run_gh_merge_for_test
     _assert_eq "gh merge: a new config gets every layer" "ssh|delta|vim" \
       "$("$gh_yq_bin" eval '.git_protocol + "|" + .pager + "|" + .editor' "$gh_new_home/.config/gh/config.yml")"
+
+    # A layer that cannot be merged must not take its settings, or even the
+    # user's, out of the live config. It is the first of three here.
+    gh_before=$(cksum <"$gh_home/.config/gh/config.yml")
+    gh_layer="$gh_home/.config/dot/merge-hooks.d/gh/config.d/10-config.yml"
+    cp "$gh_layer" "$gh_home/layer.good"
+    for gh_broken in 'editor: [' '' '# only a comment' 'null' '- editor' $'editor: a\n---\neditor: b'; do
+      printf '%s\n' "$gh_broken" >"$gh_layer"
+      gh_output=$(HOME="$gh_home" PATH="$gh_mock_bin:$PATH" DOT_FORCE=1 _run_gh_merge_for_test 2>&1)
+      _assert_eq "gh merge: a layer that reads '$gh_broken' leaves the live config alone" \
+        "1|$gh_before" "$?|$(cksum <"$gh_home/.config/gh/config.yml")"
+      _assert_contains "gh merge: a layer that reads '$gh_broken' is named" "$gh_layer" "$gh_output"
+    done
+    cp "$gh_home/layer.good" "$gh_layer"
     unset -f _run_gh_merge_for_test merge 2>/dev/null
   else
     echo "  SKIP: GitHub CLI merge hook assertions (mikefarah/yq unavailable)"

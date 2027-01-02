@@ -79,7 +79,7 @@ _merge_claude_settings() {
       else .
     end
   '
-  dot_json_layer "Claude settings" "$src" "$dst" "$filter"
+  dev_profile_state_json_layer "Claude settings" "$src" "$dst" "$filter"
 }
 
 # Apply every managed layer to the settings file named by the last argument.
