@@ -691,6 +691,23 @@ _assert_eq 'profile state recovers the last known-good file after interruption' 
 dev_profile_state_abort
 _assert_eq 'profile state abort after recovery preserves the last known-good file' \
   '{"local":"before"}' "$(jq -cS . "$crash_destination")"
+(
+  # The same with the TMPDIR that Dot gives each run.
+  TMPDIR=$fixture/crash-run
+  mkdir -p "$TMPDIR"
+  # shellcheck source=/dev/null
+  . "$library"
+  dev_profile_state_begin test-object json "$crash_destination" "$managed"
+  printf '%s\n' '{"owned":"partial"}' >"$crash_destination"
+)
+crash_status=0
+dev_profile_state_begin test-object json "$crash_destination" "$managed" || crash_status=$?
+_assert_eq 'recovery does not need the TMPDIR of the interrupted run' \
+  '0|{"local":"before"}' "$crash_status|$(jq -cS . "$crash_destination")"
+_assert_file_exists 'recovery leaves a folder outside its own TMPDIR alone' \
+  "$fixture"/crash-run/dev-profile-state.*/managed.json
+dev_profile_state_abort
+rm -rf -- "$fixture/crash-run"
 
 export HOME=$fixture/empty-user
 export XDG_STATE_HOME=$fixture/empty-state
@@ -1201,6 +1218,142 @@ dev_profile_state_converge test-object json "$deferred_destination" \
 _assert_eq 'a saved original left by a kill does not block later updates' \
   '0|{"created":true,"fresh":"dev","owned":"dev"}' \
   "$converge_status|$(jq -cS . "$deferred_destination")"
+
+# An update can also be killed after it published and before its receipt. Dot
+# gives every run another TMPDIR, so the next one never has the killed one's.
+_deferred_killed_after_publish() (
+  TMPDIR=$fixture/killed-run
+  mkdir -p "$TMPDIR"
+  # shellcheck source=/dev/null
+  . "$library"
+  dev_profile_state_begin "$1" "$2" "$3" "$deferred_managed" "$4" deferred
+  jq -s '.[0] * .[1]' "$REPLY" "$deferred_managed" >"$fixture/deferred-late.json"
+  dev_profile_state_publish_final "$fixture/deferred-late.json"
+)
+killed_destination=$HOME/live/killed.json
+killed_after=''
+killed_key=$(_dev_profile_state_key test-object "$killed_destination")
+printf '%s\n' '{"local":6,"owned":"before"}' >"$killed_destination"
+_deferred_killed_after_publish test-object json "$killed_destination" atomic
+_assert_file_exists 'an update killed after it published leaves its pending record' \
+  "$deferred_root/$killed_key.pending.json"
+converge_status=0
+dev_profile_state_converge test-object json "$killed_destination" \
+  "$deferred_managed" _converge_builder || converge_status=$?
+_assert_eq 'an update killed after it published does not block later ones' \
+  '0|{"fresh":"dev","local":6,"owned":"dev"}' \
+  "$converge_status|$(jq -cS . "$killed_destination")"
+_deferred_killed_after_publish test-object json "$killed_destination" atomic
+_assert_eq 'nor does one that had nothing to change' \
+  '0|{"fresh":"dev","local":6,"owned":"dev"}' \
+  "$(
+    dev_profile_state_converge test-object json "$killed_destination" \
+      "$deferred_managed" _converge_builder
+    printf '%s|' "$?"
+    jq -cS . "$killed_destination"
+  )"
+printf '%s\n' '{"local":7,"owned":"before"}' >"$killed_destination"
+_deferred_killed_after_publish test-object json "$killed_destination" atomic
+printf '%s\n' '{"fresh":"dev","local":8,"owned":"dev","saved":true}' >"$killed_destination"
+dev_profile_state_converge test-object json "$killed_destination" "$deferred_managed" _converge_builder
+_assert_eq 'what was saved after such a kill is kept' \
+  '{"fresh":"dev","local":8,"owned":"dev","saved":true}' \
+  "$(jq -cS . "$killed_destination")"
+
+# A config that was deleted since comes back with the user's settings.
+_deferred_killed_after_publish test-object json "$killed_destination" atomic
+jq '.fresh = "newer"' "$deferred_managed" >"$fixture/killed-managed.json"
+cp "$fixture/killed-managed.json" "$deferred_managed"
+_deferred_killed_after_publish test-object json "$killed_destination" atomic
+rm -f "$killed_destination"
+dev_profile_state_converge test-object json "$killed_destination" "$deferred_managed" _converge_builder
+_assert_eq 'a config deleted after such a kill comes back with the user settings' \
+  '{"fresh":"newer","local":8,"owned":"dev","saved":true}' \
+  "$(jq -cS . "$killed_destination")"
+
+# A link that the user put there since stays one.
+printf '%s\n' '{"local":9,"owned":"before"}' >"$killed_destination"
+_deferred_killed_after_publish test-object json "$killed_destination" atomic
+printf '%s\n' '{"linked":true}' >"$fixture/link-target.json"
+ln -sf "$fixture/link-target.json" "$killed_destination"
+converge_status=0
+dev_profile_state_converge test-object json "$killed_destination" \
+  "$deferred_managed" _converge_builder 2>/dev/null || converge_status=$?
+_assert_eq 'a link put in place of the config after such a kill is left alone' \
+  "1|$fixture/link-target.json|{\"linked\":true}" \
+  "$converge_status|$(readlink "$killed_destination")|$(cat "$fixture/link-target.json")"
+rm -f "$killed_destination"
+
+# A record of an older version has no checksum, so nobody can tell a later save
+# from the update's own text. The earlier text comes back, but this one is kept.
+printf '%s\n' '{"local":10,"owned":"before"}' >"$killed_destination"
+_deferred_killed_after_publish test-object json "$killed_destination" atomic
+jq 'del(.published)' "$deferred_root/$killed_key.pending.json" >"$fixture/old-record.json"
+cat "$fixture/old-record.json" >"$deferred_root/$killed_key.pending.json"
+printf '%s\n' '{"local":11,"saved":true}' >"$killed_destination"
+killed_output=$(dev_profile_state_converge test-object json "$killed_destination" \
+  "$deferred_managed" _converge_builder 2>&1)
+killed_copy=$(printf '%s\n' "$killed_destination".replaced.*)
+_assert_eq 'without a checksum the earlier text comes back' \
+  '{"fresh":"newer","local":10,"owned":"dev"}' "$(jq -cS . "$killed_destination")"
+_assert_eq 'and the text that was there is kept beside it' \
+  '{"local":11,"saved":true}' "$(cat "$killed_copy")"
+_assert_contains 'and a warning names the copy' "$killed_copy" "$killed_output"
+rm -f "$killed_copy"
+if ((EUID != 0)); then
+  _deferred_killed_after_publish test-object json "$killed_destination" atomic
+  cat "$fixture/old-record.json" >"$deferred_root/$killed_key.pending.json"
+  printf '%s\n' '{"local":11,"saved":true}' >"$killed_destination"
+  chmod 000 "$killed_destination"
+  converge_status=0
+  dev_profile_state_converge test-object json "$killed_destination" \
+    "$deferred_managed" _converge_builder 2>/dev/null || converge_status=$?
+  chmod 600 "$killed_destination"
+  _assert_eq 'a text that cannot be read, and so not be kept, stays in place' \
+    '1|{"local":11,"saved":true}' "$converge_status|$(cat "$killed_destination")"
+  dev_profile_state_converge test-object json "$killed_destination" \
+    "$deferred_managed" _converge_builder 2>/dev/null
+  rm -f "$killed_destination".replaced.*
+fi
+
+# A publisher that writes in place can leave half a file. The last good text has
+# to come back then, too.
+in_place_destination=$HOME/.config/Code/User/settings.json
+mkdir -p "${in_place_destination%/*}"
+printf '%s\n' '{"local":1}' >"$in_place_destination"
+_deferred_killed_after_publish \
+  vscode-settings jsonc "$in_place_destination" verified-in-place
+dev_profile_state_begin vscode-settings jsonc "$in_place_destination" \
+  "$deferred_managed" verified-in-place deferred
+_assert_eq 'a config published in place goes back without a copy' \
+  '{"local":1}|none' \
+  "$(jq -cS . "$in_place_destination")|$(compgen -G "$in_place_destination.replaced.*" || echo none)"
+dev_profile_state_abort
+_deferred_killed_after_publish \
+  vscode-settings jsonc "$in_place_destination" verified-in-place
+printf '%s' '{"fresh":"d' >"$in_place_destination"
+dev_profile_state_begin vscode-settings jsonc "$in_place_destination" \
+  "$deferred_managed" verified-in-place deferred 2>/dev/null
+_assert_eq 'a config half written in place gets its last good text back' \
+  '{"local":1}|{"fresh":"d' \
+  "$(jq -cS . "$in_place_destination")|$(cat "$in_place_destination".replaced.*)"
+dev_profile_state_abort
+
+# An update that gives up after it published goes back, but not over a save.
+printf '%s\n' '{"local":12,"owned":"before"}' >"$killed_destination"
+for killed_save in no yes; do
+  dev_profile_state_begin test-object json "$killed_destination" "$deferred_managed" atomic deferred
+  printf '%s\n' '{"local":12,"owned":"dev"}' >"$fixture/deferred-late.json"
+  dev_profile_state_publish_final "$fixture/deferred-late.json"
+  [[ $killed_save == no ]] || printf '%s\n' '{"local":13}' >"$killed_destination"
+  dev_profile_state_abort
+  killed_after+=$(cat "$killed_destination")
+done
+_assert_eq 'an abort after the publish goes back, unless the program saved since' \
+  '{"local":12,"owned":"before"}{"local":13}|none' \
+  "$killed_after|$(compgen -G "$killed_destination.replaced.*" || echo none)"
+printf '%s\n' '{"fresh":"dev","owned":"dev"}' >"$deferred_managed"
+rm -rf -- "$fixture/killed-run"
 
 # A program that dies while saving leaves an empty file. The user's settings
 # are then only in the receipt, and must come back with the managed ones.

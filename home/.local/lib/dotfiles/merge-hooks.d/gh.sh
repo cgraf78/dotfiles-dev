@@ -36,57 +36,39 @@ _gh_merge_layer() {
   dot_write_text_if_changed "$dst" "$merged"
 }
 
-# Bring the live config up to date from `_gh_sources` of merge().
+# Apply every managed layer to the config named by the last argument.
+_build_gh_config() {
+  local target=${!#} yq_bin src
+  yq_bin=$(_merge_hook_mikefarah_yq) || return 1
+  for src in "${@:1:$#-1}"; do
+    if [[ ! -f $target ]]; then
+      cp -- "$src" "$target" || return 1
+    else
+      _gh_merge_layer "$yq_bin" "$target" "$src" || return 1
+    fi
+  done
+}
+
+# Bring the live config up to date from `_gh_sources` of merge(). It is built
+# beside the live file and put in place once, so that `gh` never reads a config
+# without its managed settings and a killed update leaves none behind.
 _converge_gh_config() {
-  local yq_bin managed_dir managed src
+  local managed_dir managed
   merged=1
-  yq_bin=$(_merge_hook_mikefarah_yq) || return 0
+  _merge_hook_mikefarah_yq >/dev/null || return 0
+  dot_hook_log "  GitHub CLI"
 
   _dev_profile_state_tempdir || return 1
   managed_dir=$REPLY
   managed=$managed_dir/gh.yml
-  printf '{}\n' >"$managed" || {
-    _dev_profile_state_tempdir_remove "$managed_dir" || true
-    return 1
-  }
-  for src in "${_gh_sources[@]}"; do
-    _gh_merge_layer "$yq_bin" "$managed" "$src" || {
-      _dev_profile_state_tempdir_remove "$managed_dir" || true
-      return 1
-    }
-  done
-  if ! dev_profile_state_begin gh yaml "$dst" "$managed"; then
+  if ! printf '{}\n' >"$managed" ||
+    ! _build_gh_config "${_gh_sources[@]}" "$managed" ||
+    ! dev_profile_state_converge gh yaml "$dst" "$managed" \
+      _build_gh_config "${_gh_sources[@]}"; then
     _dev_profile_state_tempdir_remove "$managed_dir" || true
     return 1
   fi
-  _dev_profile_state_tempdir_remove "$managed_dir" || {
-    dev_profile_state_abort || true
-    return 1
-  }
-
-  dot_hook_log "  GitHub CLI"
-  if ! mkdir -p "${dst%/*}"; then
-    dev_profile_state_abort || true
-    return 1
-  fi
-  if [[ ! -f "$dst" ]]; then
-    if ! cp "${_gh_sources[0]}" "$dst"; then
-      dev_profile_state_abort || true
-      return 1
-    fi
-    _gh_sources=("${_gh_sources[@]:1}")
-  fi
-
-  for src in "${_gh_sources[@]}"; do
-    if ! _gh_merge_layer "$yq_bin" "$dst" "$src"; then
-      dev_profile_state_abort || true
-      return 1
-    fi
-  done
-  dev_profile_state_commit || {
-    dev_profile_state_abort || true
-    return 1
-  }
+  _dev_profile_state_tempdir_remove "$managed_dir"
 }
 
 merge() {

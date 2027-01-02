@@ -804,7 +804,6 @@ exit 1
 GH
     chmod +x "$gh_mock_bin/gh"
     HOME="$gh_home" PATH="$gh_mock_bin:$PATH" _run_gh_merge_for_test
-    unset -f _run_gh_merge_for_test merge 2>/dev/null
     gh_output=$("$gh_yq_bin" eval -o=json '.' "$gh_home/.config/gh/config.yml")
     _assert_contains "gh merge: source overrides existing scalar" \
       '"git_protocol": "ssh"' "$gh_output"
@@ -823,6 +822,37 @@ GH
     else
       _fail "gh preferences merge leaves credential loading to base"
     fi
+
+    # Every later update rebuilds the config. A `gh` that runs meanwhile, or an
+    # update that is killed, must find it with its managed settings. The merge
+    # calls yq at each step, so a yq that looks at the live file sees them all.
+    {
+      cat <<'YQ'
+#!/usr/bin/env bash
+if grep -q '^git_protocol: ssh' "$HOME/.config/gh/config.yml"; then
+  echo whole
+else
+  echo stripped
+fi >>"$HOME/.seen"
+YQ
+      printf 'exec %q "$@"\n' "$gh_yq_bin"
+    } >"$gh_mock_bin/yq"
+    chmod +x "$gh_mock_bin/yq"
+    printf 'editor: vim\n' >"$gh_home/.config/dot/merge-hooks.d/gh/config.d/30-new.yml"
+    HOME="$gh_home" PATH="$gh_mock_bin:$PATH" DOT_FORCE=1 _run_gh_merge_for_test
+    _assert_eq "gh merge: the live config keeps its managed settings all along" \
+      "whole" "$(sort -u "$gh_home/.seen")"
+    _assert_eq "gh merge: a later layer replaces an earlier one" \
+      "vim" "$("$gh_yq_bin" eval '.editor' "$gh_home/.config/gh/config.yml")"
+    _assert_eq "gh merge: a later update keeps the local-only key" \
+      "keep" "$("$gh_yq_bin" eval '.local_only' "$gh_home/.config/gh/config.yml")"
+    gh_new_home=$(_tmpdir)
+    mkdir -p "$gh_new_home/.config/dot/merge-hooks.d"
+    cp -R "$gh_home/.config/dot/merge-hooks.d/gh" "$gh_new_home/.config/dot/merge-hooks.d/"
+    HOME="$gh_new_home" PATH="$gh_mock_bin:$PATH" _run_gh_merge_for_test
+    _assert_eq "gh merge: a new config gets every layer" "ssh|delta|vim" \
+      "$("$gh_yq_bin" eval '.git_protocol + "|" + .pager + "|" + .editor' "$gh_new_home/.config/gh/config.yml")"
+    unset -f _run_gh_merge_for_test merge 2>/dev/null
   else
     echo "  SKIP: GitHub CLI merge hook assertions (mikefarah/yq unavailable)"
   fi
