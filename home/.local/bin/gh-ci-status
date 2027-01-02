@@ -28,7 +28,7 @@ Options:
       --include-archived
                         Include archived repositories.
       --no-scheduled    Skip scheduled runs and missing-rollup recovery.
-      --stale-days <n>  Fail an active workflow whose newest scheduled run is
+      --stale-days <n>  Fail a workflow whose newest scheduled result is
                         older than this many days (default: 10). Workflows that
                         run less often need a higher value; 45 or higher
                         disables stale detection.
@@ -49,14 +49,16 @@ merge commit it is, when that pull request merged into the default branch
 and its final head has the same tree and a result other than EXPECTED.
 
 Repositories without a current CI result report "none" and never fail the run. Scheduled runs
-older than 45 days, from inactive workflows, from workflows whose file no
-longer has a schedule, or cancelled/skipped are ignored. A newer successful
+older than 45 days, from workflows that somebody disabled, from workflows
+whose file no longer has a schedule, or cancelled/skipped are ignored. A
+cancelled run does not hide the result of the run before it. A newer successful
 workflow_dispatch run replaces a failed scheduled run's result, and the
 scheduled advisory of a workflow that publishes advisories, when it ran on
 the default branch at the current head, or at an ancestor no protected file
 changed since; anything ambiguous keeps the scheduled result.
-A run older than --stale-days from an active workflow fails as stale, so a
-schedule that suddenly stops cannot keep reporting its last pass as ok.
+A newest result older than --stale-days fails as stale, also when GitHub disabled the
+workflow for inactivity, so a schedule that suddenly stops cannot keep
+reporting its last pass as ok.
 
 Exit status:
   0  Nothing failed. Checks still running do not count as failures.
@@ -523,14 +525,23 @@ _fetch() {
 # numeric run id breaking same-second ties. This only corrects misordering
 # within that page: a run the index places beyond it, or has not listed at
 # all yet, stays invisible.
+#
+# A cancelled run has no result and says nothing about the runs before it, so it
+# is chosen only when the page has no other. A skipped run is one that the
+# workflow itself left out, so it does stand for the newest result.
 # shellcheck disable=SC2016 # jq variables, not shell expansions.
 _sched_run_jq='
 def rec: map(tostring | gsub("[[:cntrl:]]"; " ")) | join("\u001f");
-(.workflow_runs // []) | max_by([.created_at, .id]) // empty
+(.workflow_runs // [])
+| ((map(select(.conclusion != "cancelled")) | max_by([.created_at, .id]))
+   // max_by([.created_at, .id])) // empty
 | [.workflow_id, .name, (.conclusion // .status), .created_at,
    (.created_at | fromdateiso8601), .html_url, (.updated_at // "")]
   + [.id // empty] | rec'
-_sched_workflows_jq='.workflows[] | select(.state == "active") | "\(.id) \(.path // "")"'
+# GitHub disables the schedules of a repository without activity. Nobody decided
+# that, so such a workflow still counts, and its last run goes stale.
+_sched_workflows_jq='.workflows[] | select(.state == "active" or .state == "disabled_inactivity")
+| "\(.id) \(.path // "")"'
 
 # Succeed when a workflow whose file is $1 can have scheduled runs, given the
 # files $2 of an `unscheduled` record. GitHub's own workflows have a `dynamic/`
@@ -1181,15 +1192,15 @@ _workflow_window=8
 # is known instead of after every workflow of the repository returns.
 #
 # Each query is dominated by API latency rather than payload, so asking for a
-# few runs per workflow, for _sched_run_jq to pick the newest, costs no extra
-# requests; the responses are only larger.
+# month of nightly runs per workflow, for _sched_run_jq to pick the newest with
+# a result, costs no extra requests; the responses are only larger.
 _fetch_workflow_one() {
   local repo=$1 branch=$2 id=$3 cutoff=$4 stale_cutoff=$5 out=$6 oid=$7
   local line name raw created epoch url updated run workflow_id=$id
   local dispatch dispatch_run dispatch_url messages status message
   # -X GET is required: gh switches to POST whenever fields are passed.
   line=$(_gh api -X GET "repos/$_owner/$repo/actions/workflows/$id/runs" \
-    -f event=schedule -f branch="$branch" -F per_page=5 \
+    -f event=schedule -f branch="$branch" -F per_page=30 \
     -F exclude_pull_requests=true --jq "$_sched_run_jq" 2>/dev/null) || return 0
   : >"$out" || return 0
   line=${line%%$'\n'*}
