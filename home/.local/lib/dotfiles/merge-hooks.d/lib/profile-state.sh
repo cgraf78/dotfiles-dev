@@ -1131,6 +1131,24 @@ dev_profile_state_publish_final() {
     }
 }
 
+# Apply one managed JSON layer to a file that is being built, like Dot's
+# `dot_json_layer`, which skips a layer that it cannot merge. Here the settings
+# of a skipped layer would count as removed and disappear from the live config,
+# so fail instead, and the last good config stays.
+#
+# Args: $1 = display label, $2 = layer, $3 = file to change, $4 = jq filter over
+#   $s[0] (the layer) and $d[0] (the file).
+dev_profile_state_json_layer() {
+  [[ $# -eq 4 ]] || return 2
+  local -a against=(--argjson d '[{}]')
+  [[ ! -s $3 ]] || against=(--slurpfile d "$3")
+  if ! jq -n --slurpfile s "$2" "${against[@]}" "$4" >/dev/null; then
+    dot_hook_warn "    warning: cannot merge $2 into the $1; they are left as they are"
+    return 1
+  fi
+  dot_json_layer "$@"
+}
+
 # Converge one live config in a single visible step.
 #
 # A running program reloads its config at any moment, and an agent that reads

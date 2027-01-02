@@ -26,11 +26,13 @@ _gh_merge_layer() {
   # Gh writes unset top-level options as blank YAML values, but reads a
   # serialized `null` such as `http_unix_socket: null` as the literal string
   # "null". Omit those empty defaults after yq materializes them.
-  merged=$("$yq_bin" eval-all \
+  # An empty layer, or one that is no mapping, would take everything along.
+  merged=$([[ $("$yq_bin" eval 'tag' "$src") == '!!map' ]] && "$yq_bin" eval-all \
     '(select(fileIndex == 0) * select(fileIndex == 1)) | with_entries(select(.value != null))' \
     "$dst" "$src") || {
-      dot_hook_warn "    warning: GitHub CLI merge failed for $src — skipping"
-      return 0
+      # Without this layer, its settings would count as removed.
+      dot_hook_warn "    warning: cannot merge $src into the GitHub CLI config; it is left as it is"
+      return 1
     }
 
   dot_write_text_if_changed "$dst" "$merged"
